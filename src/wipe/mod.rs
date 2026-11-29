@@ -1,6 +1,8 @@
 //! erases the free space of a filesystem: one pass per pass count, each pass fills the free blocks
 //! with temporary files that disappear by themselves.
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) mod facts;
 mod fill;
 mod release;
 mod temp;

@@ -2,7 +2,7 @@ mod disks;
 mod management;
 
 use std::ffi::OsString;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -35,7 +35,11 @@ pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
         )
         .open(path)
         .ok()?;
-    let volume_path = windows::volume_path_of(&handle).ok()?;
+    volume_of_open_directory(&handle)
+}
+
+pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
+    let volume_path = windows::volume_path_of(file).ok()?;
     let guid = volume_guid(&volume_path)?;
     let (solid_state, seek_penalty) = disks::facts(&guid).unwrap_or_default();
     let snapshots = management::snapshots(&guid);

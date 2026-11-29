@@ -132,6 +132,20 @@ pub(crate) fn volume_at(path: &Path) -> VolumeFacts {
     windows::volume_at(path).unwrap_or_default()
 }
 
+pub(crate) fn volume_of_open_directory(file: &std::fs::File) -> VolumeFacts {
+    #[cfg(target_os = "linux")]
+    let facts = {
+        use std::os::fd::AsRawFd;
+
+        linux::volume_at(Path::new(&format!("/proc/self/fd/{}", file.as_raw_fd())))
+    };
+    #[cfg(target_os = "macos")]
+    let facts = macos::volume_of_open_directory(file);
+    #[cfg(windows)]
+    let facts = windows::volume_of_open_directory(file);
+    facts.unwrap_or_default()
+}
+
 /// inspects the entry without opening or materializing its data.
 #[cfg(target_os = "macos")]
 pub(crate) fn placeholder_entry_at(path: &Path) -> Option<PlaceholderEntry> {

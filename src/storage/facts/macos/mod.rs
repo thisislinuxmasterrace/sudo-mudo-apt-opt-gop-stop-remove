@@ -2,7 +2,9 @@ mod plist;
 
 use std::collections::BTreeSet;
 use std::ffi::{CString, OsString, c_int};
+use std::fs::File;
 use std::mem::MaybeUninit;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -109,7 +111,10 @@ fn volume(path: &Path) -> Option<Volume> {
         return None;
     }
     // safety: statfs succeeded and initialized the structure.
-    let stat = unsafe { stat.assume_init() };
+    volume_from_stat(unsafe { stat.assume_init() })
+}
+
+fn volume_from_stat(stat: libc::statfs) -> Option<Volume> {
     if stat.f_flags & libc::MNT_LOCAL as u32 == 0 {
         return None;
     }
@@ -147,7 +152,23 @@ fn checked(command: &mut Command) -> Option<Vec<u8>> {
 }
 
 pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
-    let volume = volume(path)?;
+    volume(path).map(volume_facts)
+}
+
+pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
+    let mut stat = MaybeUninit::<libc::statfs>::uninit();
+    if without_materializing(|| {
+        // safety: file keeps the descriptor open and stat points to writable statfs storage.
+        unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) }
+    })? != 0
+    {
+        return None;
+    }
+    // safety: fstatfs succeeded and initialized the structure.
+    volume_from_stat(unsafe { stat.assume_init() }).map(volume_facts)
+}
+
+fn volume_facts(volume: Volume) -> VolumeFacts {
     let info = checked(Command::new("/usr/sbin/diskutil").args(["info", "-plist", &volume.device]));
     let (solid_state, protection) = info
         .as_deref()
@@ -158,7 +179,7 @@ pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
     } else {
         Evidence::Unknown
     };
-    Some(VolumeFacts {
+    VolumeFacts {
         volume: Some(VolumeId::Darwin {
             device: volume.device,
             mount: volume.mount,
@@ -166,7 +187,7 @@ pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
         solid_state,
         snapshots,
         protection,
-    })
+    }
 }
 
 fn disk_facts(

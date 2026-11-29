@@ -32,6 +32,8 @@ pub(crate) use fs_name::filesystem_name as assessment_filesystem;
 pub(crate) use fs_name::filesystem_name;
 pub(crate) use fs_name::opened_filesystem_name;
 use fs_name::remote_drive;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use space::free_and_reserved_bytes_of_open;
 #[cfg(unix)]
 pub use space::{free_bytes_of_open, total_bytes_of_open};
 

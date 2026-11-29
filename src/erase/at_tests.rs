@@ -41,6 +41,27 @@ fn fdinfo_finds_the_mount_of_an_open_file() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_replacement_fifo_is_refused_before_opening_for_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data");
+    std::fs::write(&path, b"data").unwrap();
+    let parent = File::open(dir.path()).unwrap();
+    let st = fstatat(&parent, c"data", AtFlags::AT_SYMLINK_NOFOLLOW).unwrap();
+    std::fs::rename(&path, dir.path().join("original")).unwrap();
+    nix::unistd::mkfifo(&path, Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+
+    let error = open_checked(
+        &parent,
+        c"data",
+        OFlag::O_WRONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK,
+        &st,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("entry changed"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn an_opened_bind_mount_is_refused_even_with_the_same_inode() {
     use std::process::{Command, Stdio};
 

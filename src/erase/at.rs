@@ -54,6 +54,13 @@ pub(super) fn open_checked(
 ) -> io::Result<File> {
     #[cfg(test)]
     seam::fire(seam::Stage::Open, name);
+    #[cfg(target_os = "linux")]
+    let file = if file_kind(st) == SFlag::S_IFREG && !flags.contains(OFlag::O_PATH) {
+        open_regular_file(parent, name, flags, st)?
+    } else {
+        File::from(openat(parent, name, flags, Mode::empty())?)
+    };
+    #[cfg(not(target_os = "linux"))]
     let file = File::from(openat(parent, name, flags, Mode::empty())?);
     if !same_entry(&fstat(&file)?, st) {
         return Err(io::Error::other("entry changed while it was being erased"));
@@ -67,6 +74,38 @@ pub(super) fn open_checked(
         ));
     }
     Ok(file)
+}
+
+#[cfg(target_os = "linux")]
+fn open_regular_file(parent: &File, name: &CStr, flags: OFlag, st: &FileStat) -> io::Result<File> {
+    // o_path pins the entry without opening a device driver or a pipe if the name was replaced.
+    let path_handle = File::from(openat(
+        parent,
+        name,
+        OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )?);
+    if !same_entry(&fstat(&path_handle)?, st) {
+        return Err(io::Error::other("entry changed while it was being erased"));
+    }
+    let path = format!("/proc/self/fd/{}", path_handle.as_raw_fd());
+    // the only link followed here is the kernel reference to the checked path handle.
+    let opened = openat(
+        parent,
+        path.as_str(),
+        flags - OFlag::O_NOFOLLOW,
+        Mode::empty(),
+    );
+    match opened {
+        Ok(fd) => Ok(File::from(fd)),
+        Err(Errno::ENOENT | Errno::ENOTDIR | Errno::EACCES | Errno::EPERM | Errno::EMFILE) => {
+            // a sandbox can hide this procfs path, and reopening needs one more descriptor.
+            // retain the direct, no-follow open on these systems; the caller still checks its identity.
+            drop(path_handle);
+            Ok(File::from(openat(parent, name, flags, Mode::empty())?))
+        }
+        Err(err) => Err(err.into()),
+    }
 }
 
 #[cfg(target_os = "linux")]

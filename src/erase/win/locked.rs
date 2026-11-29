@@ -24,8 +24,8 @@ fn no_holder_reason(err: &io::Error) -> &'static str {
     }
 }
 
-/// handles a file that another process holds open. the restart manager session that lists the
-/// holders stays open until they are closed, so only the processes that were listed are closed.
+/// handles a file that another process holds open. restart manager rechecks the file's holders
+/// and closes confirmed process identities in a separate session.
 pub(super) fn erase_locked(
     path: &Path,
     opts: &Options,

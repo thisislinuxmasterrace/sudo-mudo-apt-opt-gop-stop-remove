@@ -46,13 +46,18 @@ pub struct Summary {
     pub other: u64,
 }
 
+#[cfg(unix)]
+type DataId = (u64, u64);
+#[cfg(windows)]
+type DataId = crate::platform::windows::FileId;
+
 /// state shared by the walks of one `summarize` call.
 struct Walk<'a> {
     recursive: bool,
     refuse_hard_links: bool,
     excludes: &'a [String],
     /// data already counted, so hard links add their size once, also across paths.
-    seen: HashSet<(u64, u64)>,
+    seen: HashSet<DataId>,
     /// read again for each path, as the erase does.
     mounts: MountTable,
 }
@@ -185,7 +190,7 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
 
 /// identity of the data behind a file.
 #[cfg(unix)]
-fn data_id(_path: &Path, meta: &fs::Metadata) -> Option<(u64, u64)> {
+fn data_id(_path: &Path, meta: &fs::Metadata) -> Option<DataId> {
     use std::os::unix::fs::MetadataExt;
 
     Some((meta.dev(), meta.ino()))
@@ -193,10 +198,8 @@ fn data_id(_path: &Path, meta: &fs::Metadata) -> Option<(u64, u64)> {
 
 /// volume and file index, read from the entry without following links.
 #[cfg(not(unix))]
-fn data_id(path: &Path, _meta: &fs::Metadata) -> Option<(u64, u64)> {
-    crate::platform::windows::file_id(path, false)
-        .ok()
-        .map(crate::platform::windows::FileId::pair)
+fn data_id(path: &Path, _meta: &fs::Metadata) -> Option<DataId> {
+    crate::platform::windows::file_id(path, false).ok()
 }
 
 /// counts the entries of `dir`. returns true when something inside was excluded, at any depth, which

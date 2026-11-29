@@ -21,11 +21,15 @@ use windows_sys::Win32::Storage::FileSystem::{
     MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW, SetFileInformationByHandle, VOLUME_NAME_DOS,
 };
 use windows_sys::Win32::System::RestartManager::{
-    CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmForceShutdown, RmGetList,
-    RmRegisterResources, RmShutdown, RmStartSession,
+    CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RM_UNIQUE_PROCESS, RmEndSession, RmForceShutdown,
+    RmGetList, RmRegisterResources, RmShutdown, RmStartSession,
 };
 
 pub use super::console::set_interrupt_handler;
+
+#[path = "windows_identity.rs"]
+mod identity;
+pub use identity::{FileId, file_id_of, filesystem_name_of};
 
 /// access for `open_for_erase`: read and write to overwrite, delete to unlink later.
 const ERASE_ACCESS: u32 = GENERIC_READ | GENERIC_WRITE | DELETE;
@@ -48,8 +52,7 @@ pub fn holders(path: &Path) -> io::Result<Vec<Holder>> {
     list_holders(&registered_session(path)?)
 }
 
-/// a restart manager session that stays open after listing, so the processes that get closed are the
-/// ones that were listed.
+/// the read-only restart manager session used to list and recheck the file's holders.
 pub struct HolderSession(RmSession);
 
 /// lists the processes holding `path` open and keeps the session for `HolderSession::shut_down`.
@@ -60,16 +63,29 @@ pub fn holder_session(path: &Path) -> io::Result<(Vec<Holder>, HolderSession)> {
 }
 
 impl HolderSession {
-    /// force-closes the processes of this session, but only when every one that holds the file now
-    /// was in `shown`. a program the user saw and that has closed since is harmless; one that opened
-    /// the file after the listing was never shown.
+    /// close the confirmed holders in a session that has no file resources registered.
     pub fn shut_down(&self, shown: &[Holder]) -> io::Result<()> {
-        if !only_shown(shown, &list_holders(&self.0)?) {
+        let current = self.0.process_list()?;
+        let holders = current.iter().map(holder_from).collect::<Vec<_>>();
+        if !only_shown(shown, &holders) {
             return Err(io::Error::other(
                 "a process that was not listed holds the file now, none were closed and the file is kept",
             ));
         }
-        rm_force_shutdown(&self.0)
+        if current.is_empty() {
+            return Ok(());
+        }
+        // restart manager refreshes the list during shutdown, so register only the
+        // approved process identities, without the file whose holders can change.
+        let processes = current.iter().map(|info| info.Process).collect::<Vec<_>>();
+        let shutdown = RmSession::start()?;
+        shutdown.register_processes(&processes)?;
+        if !only_shown(&holders, &list_holders(&shutdown)?) {
+            return Err(io::Error::other(
+                "a process that was not listed holds the file now, none were closed and the file is kept",
+            ));
+        }
+        rm_force_shutdown(&shutdown)
     }
 }
 
@@ -183,20 +199,6 @@ fn rename_info(name: &[u16]) -> (Vec<u64>, usize) {
     (buf, size)
 }
 
-/// identity of a file or directory: its volume and its index on that volume.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FileId {
-    volume: u32,
-    index: u64,
-}
-
-impl FileId {
-    /// the identity as one comparable pair.
-    pub fn pair(self) -> (u64, u64) {
-        (u64::from(self.volume), self.index)
-    }
-}
-
 fn handle_info(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // safety: the handle is valid while `file` is borrowed and info is a writable output structure.
@@ -205,15 +207,6 @@ fn handle_info(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     } else {
         Ok(info)
     }
-}
-
-/// identity of the open file or directory.
-pub fn file_id_of(file: &File) -> io::Result<FileId> {
-    let info = handle_info(file)?;
-    Ok(FileId {
-        volume: info.dwVolumeSerialNumber,
-        index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-    })
 }
 
 /// number of names the open file has.
@@ -277,20 +270,8 @@ pub fn set_readonly(file: &File, readonly: bool) -> io::Result<bool> {
         },
         ..Default::default()
     };
-    // safety: the handle is borrowed and info is a valid structure for FileBasicInfo.
-    let result = unsafe {
-        SetFileInformationByHandle(
-            file.as_raw_handle(),
-            FileBasicInfo,
-            ptr::from_ref(&info).cast(),
-            size_of::<FILE_BASIC_INFO>() as u32,
-        )
-    };
-    if result == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(true)
-    }
+    set_info(file, FileBasicInfo, &info)?;
+    Ok(true)
 }
 
 /// whether the open entry is a reparse point: a link, a junction or a placeholder.
@@ -375,7 +356,24 @@ impl RmSession {
         check_rm(code)
     }
 
-    /// returns the processes using the registered files. queries the size first and
+    fn register_processes(&self, processes: &[RM_UNIQUE_PROCESS]) -> io::Result<()> {
+        let count = u32::try_from(processes.len()).map_err(io::Error::other)?;
+        // safety: processes holds count initialized entries and the unused resource lists are empty.
+        let code = unsafe {
+            RmRegisterResources(
+                self.0,
+                0,
+                ptr::null(),
+                count,
+                processes.as_ptr(),
+                0,
+                ptr::null(),
+            )
+        };
+        check_rm(code)
+    }
+
+    /// returns the processes using the registered resources. queries the size first and
     /// retries if the list grew in between.
     fn process_list(&self) -> io::Result<Vec<RM_PROCESS_INFO>> {
         let mut capacity = 0u32;

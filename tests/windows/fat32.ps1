@@ -62,6 +62,12 @@ function Invoke-VolumeCheck([int]$SizeMiB) {
             (Get-Volume -DriveLetter $partition.DriveLetter).FileSystem -ne 'FAT32') {
             throw 'wipe target identity changed'
         }
+        $file = Join-Path $target 'erase.txt'
+        [System.IO.File]::WriteAllText($file, 'disposable file')
+        & $sudo $Binary apt opt gop stop remove -f --verify $file
+        if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $file)) {
+            throw 'file erase on fat32 failed'
+        }
         $arguments = @(('"' + $Binary + '"'), 'apt', 'opt', 'gop', 'stop', 'remove', '--wipe-free', ('"' + $target + '"'), '-f', '-v')
         $process = Start-Process -FilePath $sudo -ArgumentList $arguments -PassThru -NoNewWindow `
             -RedirectStandardOutput $output -RedirectStandardError $errors

@@ -34,6 +34,18 @@ pub(super) fn read_text(path: &Path) -> Option<String> {
 pub(super) fn read_u64(path: &Path) -> Result<u64, String> {
     let text = fs::read_to_string(path)
         .map_err(|err| format!("could not read {}: {err}", crate::ui::shown(path)))?;
+    parse_u64(path, &text)
+}
+
+pub(super) fn read_optional_u64(path: &Path) -> Result<Option<u64>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => parse_u64(path, &text).map(Some),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("could not read {}: {err}", crate::ui::shown(path))),
+    }
+}
+
+fn parse_u64(path: &Path, text: &str) -> Result<u64, String> {
     text.trim()
         .parse()
         .map_err(|err| format!("could not parse {}: {err}", crate::ui::shown(path)))
@@ -57,4 +69,20 @@ pub(super) fn read_names(dir: &Path) -> Result<Vec<String>, String> {
                 .map_err(|err| format!("could not read {}: {err}", crate::ui::shown(dir)))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_attribute_distinguishes_missing_invalid_and_valid_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diskseq");
+        assert_eq!(read_optional_u64(&path).unwrap(), None);
+        fs::write(&path, "invalid\n").unwrap();
+        assert!(read_optional_u64(&path).is_err());
+        fs::write(&path, "42\n").unwrap();
+        assert_eq!(read_optional_u64(&path).unwrap(), Some(42));
+    }
 }

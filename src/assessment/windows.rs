@@ -2,14 +2,12 @@
 
 use std::fs::{Metadata, OpenOptions};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::os::windows::io::AsRawHandle;
 use std::path::Path;
-use std::ptr;
 
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, GetVolumeInformationByHandleW,
+    FILE_SHARE_WRITE,
 };
 
 use super::{NO_FACTS, StorageFacts};
@@ -32,28 +30,11 @@ pub(super) fn capture(path: &Path, initial: &Metadata) -> Option<(Metadata, Stor
     {
         return None;
     }
-    let mut name = [0u16; 64];
-    // safety: the handle is live and name is writable; unused outputs are null.
-    let ok = unsafe {
-        GetVolumeInformationByHandleW(
-            file.as_raw_handle(),
-            ptr::null_mut(),
-            0,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            name.as_mut_ptr(),
-            name.len() as u32,
-        )
-    };
     let mut facts = NO_FACTS;
     if meta.file_attributes() & FILE_ATTRIBUTE_COMPRESSED != 0 {
         facts.2 = crate::storage::Compression::Enabled;
     }
-    if ok != 0 {
-        let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-        facts.0 = Some(String::from_utf16_lossy(&name[..len]).to_ascii_lowercase());
-    }
+    facts.0 = crate::platform::windows::filesystem_name_of(&file);
     Some((meta, facts))
 }
 

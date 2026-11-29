@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::mounts::{read_mounts, read_swaps, source_is};
-use super::sysfs::{read_names, read_required, read_sectors, read_u64};
+use super::sysfs::{read_names, read_optional_u64, read_required, read_sectors, read_u64};
 use super::target::{Target, node_of};
 use super::{CHUNK, SECTOR};
 
@@ -43,6 +43,8 @@ impl Rotational {
 /// two readings that differ mean the device changed.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Facts {
+    /// distinguishes replacement disks even if the kernel reuses their major and minor numbers.
+    disk_sequence: Option<u64>,
     /// bytes. zero when there is no medium.
     pub(super) size: u64,
     pub(super) logical_block: u64,
@@ -113,6 +115,7 @@ impl Facts {
 /// reads what the device looks like now. errors here are not refusals: the state cannot be trusted.
 pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
     let disk = target.disk_dir();
+    let disk_sequence = read_optional_u64(&disk.join("diskseq"))?;
     let size = read_sectors(&target.sys)?;
     let logical_block = read_u64(&disk.join("queue/logical_block_size"))?;
     let rotational = Rotational::parse(&read_required(&disk.join("queue/rotational"))?);
@@ -193,6 +196,7 @@ pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
     holders.sort();
 
     Ok(Facts {
+        disk_sequence,
         size,
         logical_block,
         rotational,
@@ -232,6 +236,7 @@ mod tests {
 
     fn facts() -> Facts {
         Facts {
+            disk_sequence: None,
             size: 1 << 30,
             logical_block: 512,
             rotational: Rotational::Reported,
@@ -247,6 +252,19 @@ mod tests {
     #[test]
     fn a_clean_hard_disk_has_no_problems() {
         assert!(facts().problems().is_empty());
+    }
+
+    #[test]
+    fn a_replacement_disk_with_the_same_layout_changes_the_facts() {
+        let original = Facts {
+            disk_sequence: Some(41),
+            ..facts()
+        };
+        let replacement = Facts {
+            disk_sequence: Some(42),
+            ..facts()
+        };
+        assert_ne!(original, replacement);
     }
 
     #[test]

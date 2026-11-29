@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use crate::erase;
@@ -59,12 +60,16 @@ fn parse_swaps(table: &[u8]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// true when a mount source or a swap entry names `node`, as written or after resolving links.
-pub(super) fn source_is(source: &Path, node: &Path) -> bool {
+/// matches an absolute mount or swap source by block device number, including alternate node names.
+pub(super) fn source_is(source: &Path, node: &Path, number: &str) -> bool {
     if !source.is_absolute() {
         return false;
     }
-    source == node || fs::canonicalize(source).is_ok_and(|real| real.as_path() == node)
+    source == node
+        || fs::metadata(source).is_ok_and(|meta| {
+            meta.file_type().is_block_device()
+                && format!("{}:{}", libc::major(meta.rdev()), libc::minor(meta.rdev())) == number
+        })
 }
 
 #[cfg(test)]
@@ -109,8 +114,8 @@ mod tests {
     #[test]
     fn a_source_names_a_node_only_when_it_is_that_node() {
         let node = Path::new("/dev/sdb1");
-        assert!(source_is(Path::new("/dev/sdb1"), node));
-        assert!(!source_is(Path::new("tmpfs"), node));
-        assert!(!source_is(Path::new("/dev/sdb"), node));
+        assert!(source_is(Path::new("/dev/sdb1"), node, "8:17"));
+        assert!(!source_is(Path::new("tmpfs"), node, "8:17"));
+        assert!(!source_is(Path::new("/dev/null"), node, "1:3"));
     }
 }

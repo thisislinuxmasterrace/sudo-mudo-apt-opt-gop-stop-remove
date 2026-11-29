@@ -44,7 +44,7 @@ impl Rotational {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Facts {
     /// distinguishes replacement disks even if the kernel reuses their major and minor numbers.
-    disk_sequence: Option<u64>,
+    pub(super) disk_sequence: Option<u64>,
     /// bytes. zero when there is no medium.
     pub(super) size: u64,
     pub(super) logical_block: u64,
@@ -179,10 +179,10 @@ pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
         mounts.extend(
             table
                 .iter()
-                .filter(|mount| dev == mount.dev || source_is(&mount.source, &node))
+                .filter(|mount| dev == mount.dev || source_is(&mount.source, &node, &dev))
                 .map(|mount| (name.clone(), mount.point.clone())),
         );
-        if swaps.iter().any(|source| source_is(source, &node)) {
+        if swaps.iter().any(|source| source_is(source, &node, &dev)) {
             swap.push(name.clone());
         }
         holders.extend(

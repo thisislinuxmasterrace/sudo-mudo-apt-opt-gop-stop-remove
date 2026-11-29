@@ -4,6 +4,7 @@
 use std::alloc::{self, Layout};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::ptr::NonNull;
@@ -14,6 +15,9 @@ use crate::progress::Progress;
 use super::facts::{Facts, inspect};
 use super::target::Target;
 use super::{ALIGN, CHUNK};
+
+// blkgetdiskseq reads an unsigned 64-bit generation from linux's block device interface.
+nix::ioctl_read!(read_disk_sequence, 0x12, 128, u64);
 
 /// opens the device for writing with `O_DIRECT`, so the writes bypass the page cache. unless
 /// `allow_busy`, it is opened with `O_EXCL` too: the kernel then refuses a device that is mounted or
@@ -72,7 +76,17 @@ pub(super) fn unchanged(
         .rdev();
     let size =
         device_size(file).map_err(|err| format!("{shown}: could not read the size: {err}"))?;
-    Ok(now == *expected && opened == target.rdev && size == expected.size)
+    if now != *expected || opened != target.rdev || size != expected.size {
+        return Ok(false);
+    }
+    if let Some(expected) = expected.disk_sequence {
+        let mut sequence = 0u64;
+        // safety: file owns the block device descriptor and sequence is writable for the call.
+        unsafe { read_disk_sequence(file.as_raw_fd(), &mut sequence) }
+            .map_err(|err| format!("{shown}: could not read the disk sequence: {err}"))?;
+        return Ok(sequence == expected);
+    }
+    Ok(true)
 }
 
 /// the size of a block device, from the open file: seeking from the end gives the device size.

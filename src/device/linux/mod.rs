@@ -9,7 +9,6 @@ mod sysfs;
 mod target;
 mod write;
 
-use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,7 +20,7 @@ use crate::prompt;
 use crate::{EXIT_DECLINED, EXIT_INCOMPLETE, EXIT_INVALID, NAME};
 
 use facts::{inspect, layout_error};
-use log_check::{check_log, check_log_location};
+use log_check::{check_log, check_open_log};
 use summary::summary;
 use target::{Target, overlap_error};
 use write::{buffer_for, open_for_write, overwrite, unchanged};
@@ -101,7 +100,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
 
     if let Some(log_path) = &cli.log
         && !cli.dry_run
-        && let Err(err) = check_log(log_path, paths, &targets, &states)
+        && let Err(err) = check_log(log_path, paths, &targets)
     {
         crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
         return ExitCode::from(EXIT_INVALID);
@@ -173,9 +172,8 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         Some(path) => match crate::run::open_log(path, cli.passes, paths) {
             Ok(log) => {
                 // the location was checked before the confirmation; the mount table may have changed since.
-                if let Err(err) = check_log_location(path, &targets, &states) {
-                    drop(log);
-                    if fs::remove_file(path).is_err() {
+                if let Err(err) = check_open_log(path, &log, &targets) {
+                    if log.discard().is_err() {
                         crate::ui::failure!(
                             "{NAME}: {}: could not remove the log",
                             crate::ui::shown(path)

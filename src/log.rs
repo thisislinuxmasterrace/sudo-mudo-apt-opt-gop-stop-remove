@@ -66,6 +66,10 @@ impl Outcome {
 pub(crate) trait Sink: Write {
     /// cuts the output back to `len` bytes.
     fn cut_to(&mut self, len: u64) -> io::Result<()>;
+
+    fn file(&self) -> Option<&File> {
+        None
+    }
 }
 
 impl Sink for File {
@@ -73,11 +77,18 @@ impl Sink for File {
         self.set_len(len)?;
         self.seek(SeekFrom::Start(len)).map(|_| ())
     }
+
+    fn file(&self) -> Option<&File> {
+        Some(self)
+    }
 }
 
-/// identity of a directory or file: (device, inode) on unix, (volume serial, file index) on windows.
+/// identity of a directory or file on unix.
+#[cfg(not(windows))]
 #[derive(Debug, PartialEq, Eq)]
 struct Identity(u64, u64);
+#[cfg(windows)]
+type Identity = crate::platform::windows::FileId;
 
 /// the open log of one run. each line is written and flushed on its own.
 pub struct Log {
@@ -116,6 +127,25 @@ impl Log {
     /// true once a line could not be written. the erase then stops, so nothing is erased without its log.
     pub fn failed(&self) -> bool {
         self.failed.get()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn filesystem_device(&self) -> io::Result<u64> {
+        use std::os::unix::fs::MetadataExt;
+
+        let sink = self.sink.borrow();
+        let file = sink
+            .file()
+            .ok_or_else(|| io::Error::other("log has no file"))?;
+        Ok(file.metadata()?.dev())
+    }
+
+    pub(crate) fn discard(&self) -> io::Result<()> {
+        let sink = self.sink.borrow();
+        let file = sink
+            .file()
+            .ok_or_else(|| io::Error::other("log has no file"))?;
+        discard_created_file(&self.path, file)
     }
 
     /// appends one line and flushes it, so the lines written so far survive the process being killed.
@@ -220,6 +250,34 @@ impl Log {
     }
 }
 
+#[cfg(unix)]
+fn discard_created_file(path: &Path, file: &File) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let opened = file.metadata()?;
+    let current = fs::symlink_metadata(path)?;
+    if !current.is_file() || (opened.dev(), opened.ino()) != (current.dev(), current.ino()) {
+        return Err(io::Error::other("the log entry changed"));
+    }
+    fs::remove_file(path)
+}
+
+#[cfg(windows)]
+fn discard_created_file(path: &Path, file: &File) -> io::Result<()> {
+    use crate::platform::windows;
+
+    let handle = windows::open_for_delete(path)?;
+    if windows::file_id_of(&handle)? != windows::file_id_of(file)? {
+        return Err(io::Error::other("the log entry changed"));
+    }
+    windows::posix_delete(&handle).or_else(|_| windows::delete_on_close(&handle))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn discard_created_file(_path: &Path, _file: &File) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// checks the log path before the confirmation, so a refusal costs no question. the file itself is
 /// created later by `Log::create`, which fails if it exists by then, and `check_location` runs again.
 pub fn check_path(log: &Path, targets: &[PathBuf]) -> Result<(), String> {
@@ -287,27 +345,7 @@ fn identity(path: &Path) -> io::Result<Identity> {
 
 #[cfg(windows)]
 fn identity(path: &Path) -> io::Result<Identity> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
-    };
-
-    // directories can only be opened with backup semantics.
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(path)?;
-    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
-    // safety: the handle stays open while `file` lives, and `info` is a valid out pointer.
-    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // safety: GetFileInformationByHandle returned nonzero, so it filled `info`.
-    let info = unsafe { info.assume_init() };
-    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    Ok(Identity(u64::from(info.dwVolumeSerialNumber), index))
+    crate::platform::windows::file_id(path, true)
 }
 
 #[cfg(not(any(unix, windows)))]

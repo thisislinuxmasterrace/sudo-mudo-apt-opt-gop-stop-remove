@@ -56,10 +56,11 @@ fn final_zero_pass_is_verified_and_visible_through_retained_handle() {
 fn readback_mismatch_restores_the_file_and_fails_the_erase() {
     use super::at::seam::{self, Stage};
     use std::io::Write;
-    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 
     let dir = tempfile::tempdir().unwrap();
     let path = write_file(dir.path(), "verify.bin", b"data");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
     let parent = dir.path().to_path_buf();
     let mut opts = options(2);
     opts.zero = true;
@@ -78,6 +79,10 @@ fn readback_mismatch_restores_the_file_and_fails_the_erase() {
 
     assert!(err.to_string().contains("verify"), "{err}");
     assert_eq!(fs::read(&path).unwrap(), b"x\0\0\0");
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o400
+    );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
@@ -275,6 +280,9 @@ fn symlink_inside_tree_does_not_erase_outside_target() {
 
 #[test]
 fn excluded_directory_is_skipped_with_its_contents() {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     let skipped = tree.join("skip");
@@ -282,6 +290,8 @@ fn excluded_directory_is_skipped_with_its_contents() {
     let inside = write_file(&skipped, "inside.txt", b"keep me");
     let erased = write_file(&tree, "gone.txt", b"gone");
     let excludes = ["skip".to_owned()];
+    #[cfg(unix)]
+    fs::set_permissions(&tree, fs::Permissions::from_mode(0o500)).unwrap();
 
     let kept = super::erase_path(&tree, &options(1), &excludes, None).unwrap();
 
@@ -289,4 +299,10 @@ fn excluded_directory_is_skipped_with_its_contents() {
     assert_eq!(fs::read(&inside).unwrap(), b"keep me");
     assert!(!erased.exists());
     assert!(tree.exists());
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&tree).unwrap().permissions().mode() & 0o777;
+        fs::set_permissions(&tree, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(mode, 0o500);
+    }
 }

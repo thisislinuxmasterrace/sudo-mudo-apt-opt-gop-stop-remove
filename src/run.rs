@@ -414,8 +414,7 @@ pub fn open_log(path: &Path, passes: u32, targets: &[PathBuf]) -> Result<log::Lo
         ExitCode::from(EXIT_INVALID)
     })?;
     if let Err(err) = log::check_location(path, targets) {
-        drop(created);
-        if std::fs::remove_file(path).is_err() {
+        if created.discard().is_err() {
             crate::ui::failure!(
                 "{NAME}: {}: could not remove the log",
                 crate::ui::shown(path)

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
 use nix::fcntl::{AtFlags, OFlag, openat, renameat};
-use nix::sys::stat::{FchmodatFlags, FileStat, Mode, SFlag, fchmodat, fstat, fstatat};
+use nix::sys::stat::{FchmodatFlags, FileStat, Mode, SFlag, fchmod, fchmodat, fstat, fstatat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
 
 /// renames the entry to a random hidden name in `parent`, then checks it against `st`. the check
@@ -106,37 +106,76 @@ pub(super) fn file_kind(st: &FileStat) -> SFlag {
     SFlag::from_bits_truncate(st.st_mode) & SFlag::S_IFMT
 }
 
-/// adds `owner_bits` to the owner's permissions when they are missing; other bits are kept.
-/// works on mode-000 entries too, because it needs no read or write access to the entry.
+/// opens even mode-000 entries and restores any temporary permissions after the operation.
 #[cfg(unix)]
-pub(super) fn make_owner_accessible(
+pub(super) fn with_owner_access<T>(
     parent: &File,
     name: &CStr,
     st: &FileStat,
+    flags: OFlag,
     owner_bits: Mode,
-) -> io::Result<()> {
+    action: impl FnOnce(&mut File) -> io::Result<T>,
+) -> io::Result<T> {
     let mode = Mode::from_bits_truncate(st.st_mode);
     if mode.contains(owner_bits) {
-        return Ok(());
+        return action(&mut open_checked(parent, name, flags, st)?);
     }
-    set_mode_at(parent, name, st, mode | owner_bits)
-}
-
-/// changes the mode of the inode that `st` describes. linux goes through a path handle and
-/// /proc, so the change lands on that inode even if the name is swapped meanwhile.
-#[cfg(target_os = "linux")]
-fn set_mode_at(parent: &File, name: &CStr, st: &FileStat, mode: Mode) -> io::Result<()> {
-    // O_PATH needs no access to the entry, only search permission on `parent`.
-    let handle = open_checked(
+    let added = owner_bits - mode;
+    #[cfg(target_os = "linux")]
+    let mode_handle = open_checked(
         parent,
         name,
         OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
         st,
     )?;
+    #[cfg(target_os = "linux")]
+    set_mode_on_path_handle(&mode_handle, mode | added)?;
+    #[cfg(not(target_os = "linux"))]
+    set_mode_at(parent, name, st, mode | added)?;
+    let (result, restored) = match open_checked(parent, name, flags, st) {
+        Ok(mut file) => {
+            #[cfg(target_os = "linux")]
+            drop(mode_handle);
+            let result = action(&mut file);
+            // preserve changes made by the filesystem during the operation, such as clearing setuid.
+            let restored = fstat(&file)
+                .and_then(|now| fchmod(&file, Mode::from_bits_truncate(now.st_mode) - added))
+                .map_err(io::Error::from);
+            (result, restored)
+        }
+        Err(err) => {
+            #[cfg(target_os = "linux")]
+            let restored = set_mode_on_path_handle(&mode_handle, mode);
+            #[cfg(not(target_os = "linux"))]
+            let restored = set_mode_at(parent, name, st, mode);
+            (Err(err), restored)
+        }
+    };
+    match (result, restored) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(err)) => Err(io::Error::new(
+            err.kind(),
+            format!("could not restore permissions: {err}"),
+        )),
+        (Err(err), Err(restore)) => Err(io::Error::new(
+            if restore.kind() == io::ErrorKind::Interrupted {
+                restore.kind()
+            } else {
+                err.kind()
+            },
+            format!("{err}; could not restore permissions: {restore}"),
+        )),
+    }
+}
+
+/// changes the mode of the inode that `st` describes. linux goes through a path handle and
+/// /proc, so the change lands on that inode even if the name is swapped meanwhile.
+#[cfg(target_os = "linux")]
+fn set_mode_on_path_handle(handle: &File, mode: Mode) -> io::Result<()> {
     let proc_path = format!("/proc/self/fd/{}", handle.as_raw_fd());
     // the path is absolute, so the dirfd is ignored; the /proc link resolves to the checked inode.
     fchmodat(
-        parent,
+        handle,
         proc_path.as_str(),
         mode,
         FchmodatFlags::FollowSymlink,
@@ -145,11 +184,11 @@ fn set_mode_at(parent: &File, name: &CStr, st: &FileStat, mode: Mode) -> io::Res
 }
 
 /// other unix systems have no path handle without access to the entry, so the change goes by
-/// name. the identity is checked just before it, which leaves a small race. it ignores the file type.
+/// name, with an identity check immediately before the change.
 #[cfg(all(unix, not(target_os = "linux")))]
 fn set_mode_at(parent: &File, name: &CStr, st: &FileStat, mode: Mode) -> io::Result<()> {
     let now = fstatat(parent, name, AtFlags::AT_SYMLINK_NOFOLLOW)?;
-    if now.st_dev != st.st_dev || now.st_ino != st.st_ino {
+    if !same_entry(&now, st) {
         return Err(io::Error::other("entry changed while it was being erased"));
     }
     fchmodat(parent, name, mode, FchmodatFlags::NoFollowSymlink).map_err(io::Error::from)
@@ -193,8 +232,9 @@ pub(super) fn remove_hidden(
     } else {
         UnlinkatFlags::NoRemoveDir
     };
-    unlinkat(parent, hidden, flags)
-        .map_err(|err| restore_name(parent, name, hidden, shown, io::Error::from(err)))
+    super::check_interrupted()
+        .and_then(|()| unlinkat(parent, hidden, flags).map_err(io::Error::from))
+        .map_err(|err| restore_name(parent, name, hidden, shown, err))
 }
 
 /// renames the hidden entry back to `name`, unless `name` was taken meanwhile. on failure returns

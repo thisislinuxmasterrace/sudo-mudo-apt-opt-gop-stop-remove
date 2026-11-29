@@ -20,8 +20,8 @@ use crate::log::{Kind, Log, Outcome};
 use crate::verify::{self, Expected};
 
 use super::at::{
-    file_kind, hide_entry, is_directory_at, keep_partly_overwritten, make_owner_accessible,
-    open_checked, remove_checked, remove_hidden,
+    file_kind, hide_entry, is_directory_at, keep_partly_overwritten, remove_checked, remove_hidden,
+    with_owner_access,
 };
 use super::hard_link::{HardLinkRule, check_hard_links, hard_link_rule, running_as_root};
 use super::interrupt::check_interrupted;
@@ -270,19 +270,20 @@ fn erase_dir_at(
     walk: Walk<'_>,
     opts: &Options,
 ) -> io::Result<bool> {
-    make_owner_accessible(parent, name, st, Mode::S_IRWXU)?;
-    let dir = open_checked(
+    if with_owner_access(
         parent,
         name,
-        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
         st,
-    )?;
-    if erase_contents(&dir, st, shown, real, walk, opts)? {
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::S_IRWXU,
+        |dir| erase_contents(dir, st, shown, real, walk, opts),
+    )? {
         return Ok(true);
     }
     if opts.verbose {
         crate::ui::message!(plain, "  removing directory {}", crate::ui::shown(shown));
     }
+    check_interrupted()?;
     remove_checked(parent, name, st, shown).map(|()| false)
 }
 
@@ -421,15 +422,6 @@ fn erase_file_at(
         Mode::S_IWUSR
     };
     let hidden = hide_entry(parent, name, st, shown)?;
-    make_owner_accessible(parent, &hidden, st, owner_bits)
-        .map_err(|err| keep_partly_overwritten(parent, name, &hidden, shown, err))?;
-    overwrite_hidden(parent, &hidden, st, opts)
-        .map_err(|err| keep_partly_overwritten(parent, name, &hidden, shown, err))?;
-    remove_hidden(parent, name, &hidden, st, shown)
-}
-
-/// overwrites the contents of the renamed entry `hidden`, through a descriptor checked against `st`.
-fn overwrite_hidden(parent: &File, hidden: &CStr, st: &FileStat, opts: &Options) -> io::Result<()> {
     let access = if opts.verify {
         OFlag::O_RDWR
     } else {
@@ -437,20 +429,28 @@ fn overwrite_hidden(parent: &File, hidden: &CStr, st: &FileStat, opts: &Options)
     };
     // nonblock: a fifo swapped in must not block the open. noctty: a tty swapped in must not become
     // the controlling terminal.
-    let mut file = open_checked(
+    with_owner_access(
         parent,
-        hidden,
-        access | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_NOCTTY | OFlag::O_CLOEXEC,
+        &hidden,
         st,
-    )?;
+        access | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_NOCTTY | OFlag::O_CLOEXEC,
+        owner_bits,
+        |file| overwrite_hidden(file, &hidden, opts),
+    )
+    .map_err(|err| keep_partly_overwritten(parent, name, &hidden, shown, err))?;
+    remove_hidden(parent, name, &hidden, st, shown)
+}
+
+/// overwrites the contents of the renamed entry through its checked descriptor.
+fn overwrite_hidden(file: &mut File, _hidden: &CStr, opts: &Options) -> io::Result<()> {
     if !opts.allow_protected {
-        check_hard_links(Path::new("opened file"), fstat(&file)?.st_nlink > 1, opts)?;
+        check_hard_links(Path::new("opened file"), fstat(&*file)?.st_nlink > 1, opts)?;
     }
     // length from the open handle, not from a second lookup.
     let len = file.metadata()?.len();
-    let ranges = super::sparse::data_ranges(&file, len)?;
+    let ranges = super::sparse::data_ranges(file, len)?;
     let expected = opts.verify.then(|| Expected::new(opts.zero));
-    overwrite(&mut file, &ranges, opts, expected.as_ref()).map_err(|err| {
+    overwrite(file, &ranges, opts, expected.as_ref()).map_err(|err| {
         io::Error::new(
             err.kind(),
             format!("{err}; the contents may be partly overwritten"),
@@ -458,11 +458,11 @@ fn overwrite_hidden(parent: &File, hidden: &CStr, st: &FileStat, opts: &Options)
     })?;
     if let Some(expected) = &expected {
         #[cfg(test)]
-        super::at::seam::fire(super::at::seam::Stage::BeforeVerify, hidden);
-        verify::check_ranges(&mut file, expected, len, &ranges)?;
+        super::at::seam::fire(super::at::seam::Stage::BeforeVerify, _hidden);
+        verify::check_ranges(file, expected, len, &ranges)?;
     }
     #[cfg(test)]
-    super::at::seam::fire(super::at::seam::Stage::Written, hidden);
+    super::at::seam::fire(super::at::seam::Stage::Written, _hidden);
     // another writer may have appended meanwhile: its tail was never overwritten, so the file stays.
     if file.metadata()?.len() != len {
         return Err(io::Error::other(

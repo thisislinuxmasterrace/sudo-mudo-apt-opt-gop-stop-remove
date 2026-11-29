@@ -11,6 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::json;
 
+mod opened;
+
 /// the kind of object a line is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -145,7 +147,29 @@ impl Log {
         let file = sink
             .file()
             .ok_or_else(|| io::Error::other("log has no file"))?;
-        discard_created_file(&self.path, file)
+        opened::discard(&self.path, file)
+    }
+
+    pub(crate) fn check_open_location(
+        &self,
+        targets: &[PathBuf],
+        #[cfg(unix)] selected: &[crate::erase::Selected],
+    ) -> Result<(), String> {
+        let sink = self.sink.borrow();
+        let chain = sink
+            .file()
+            .ok_or_else(|| io::Error::other("log has no file"))
+            .and_then(|file| opened::directory_chain(&self.path, file))
+            .map_err(|err| format!("{}: {err}", crate::ui::shown(&self.path)))?;
+        #[cfg(unix)]
+        let identify = |index: usize, _: &Path| {
+            Ok(selected[index]
+                .directory_identity()
+                .map(|(dev, ino)| Identity(dev, ino)))
+        };
+        #[cfg(not(unix))]
+        let identify = |_: usize, path: &Path| directory_identity(path);
+        check_directory_chain(&crate::ui::shown(&self.path), &chain, targets, identify)
     }
 
     /// appends one line and flushes it, so the lines written so far survive the process being killed.
@@ -250,34 +274,6 @@ impl Log {
     }
 }
 
-#[cfg(unix)]
-fn discard_created_file(path: &Path, file: &File) -> io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-
-    let opened = file.metadata()?;
-    let current = fs::symlink_metadata(path)?;
-    if !current.is_file() || (opened.dev(), opened.ino()) != (current.dev(), current.ino()) {
-        return Err(io::Error::other("the log entry changed"));
-    }
-    fs::remove_file(path)
-}
-
-#[cfg(windows)]
-fn discard_created_file(path: &Path, file: &File) -> io::Result<()> {
-    use crate::platform::windows;
-
-    let handle = windows::open_for_delete(path)?;
-    if windows::file_id_of(&handle)? != windows::file_id_of(file)? {
-        return Err(io::Error::other("the log entry changed"));
-    }
-    windows::posix_delete(&handle).or_else(|_| windows::delete_on_close(&handle))
-}
-
-#[cfg(not(any(unix, windows)))]
-fn discard_created_file(_path: &Path, _file: &File) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
 /// checks the log path before the confirmation, so a refusal costs no question. the file itself is
 /// created later by `Log::create`, which fails if it exists by then, and `check_location` runs again.
 pub fn check_path(log: &Path, targets: &[PathBuf]) -> Result<(), String> {
@@ -296,20 +292,23 @@ pub fn check_path(log: &Path, targets: &[PathBuf]) -> Result<(), String> {
     check_location(log, targets)
 }
 
-/// refuses a log that lies inside one of the targets, or whose directory is one of them. the
-/// directories are compared by identity, so `./`, extra `/` and letter case do not get around it.
-/// a target that is a link is erased as a link, nothing behind it is touched, so it is not compared.
-pub fn check_location(log: &Path, targets: &[PathBuf]) -> Result<(), String> {
+fn check_location(log: &Path, targets: &[PathBuf]) -> Result<(), String> {
     let shown = crate::ui::shown(log);
     let chain = log_dir_chain(log).map_err(|err| format!("{shown}: {err}"))?;
-    for target in targets {
-        let meta = fs::symlink_metadata(target)
+    check_directory_chain(&shown, &chain, targets, |_, path| directory_identity(path))
+}
+
+/// refuses a log in one of the directories selected for erasure, independently of spelling.
+fn check_directory_chain(
+    shown: &str,
+    chain: &[Identity],
+    targets: &[PathBuf],
+    identify: impl Fn(usize, &Path) -> io::Result<Option<Identity>>,
+) -> Result<(), String> {
+    for (index, target) in targets.iter().enumerate() {
+        let id = identify(index, target)
             .map_err(|err| format!("{}: {err}", crate::ui::shown(target)))?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            continue;
-        }
-        let id = identity(target).map_err(|err| format!("{}: {err}", crate::ui::shown(target)))?;
-        if chain.contains(&id) {
+        if id.is_some_and(|id| chain.contains(&id)) {
             return Err(format!(
                 "{shown}: the log would be erased with {}, choose another file",
                 crate::ui::shown(target)
@@ -317,6 +316,14 @@ pub fn check_location(log: &Path, targets: &[PathBuf]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn directory_identity(path: &Path) -> io::Result<Option<Identity>> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Ok(None);
+    }
+    identity(path).map(Some)
 }
 
 /// identities of the directory that holds the log and of all its ancestors. the path is canonical,

@@ -19,6 +19,12 @@ pub struct Selected {
 }
 
 impl Selected {
+    #[allow(clippy::unnecessary_cast)]
+    pub(crate) fn directory_identity(&self) -> Option<(u64, u64)> {
+        (super::at::file_kind(&self.st) == nix::sys::stat::SFlag::S_IFDIR)
+            .then_some((self.st.st_dev as u64, self.st.st_ino as u64))
+    }
+
     pub fn check(&self, recursive: bool, allow_protected: bool) -> io::Result<()> {
         if super::at::file_kind(&self.st) == nix::sys::stat::SFlag::S_IFDIR && !recursive {
             return Err(io::Error::other(
@@ -41,7 +47,7 @@ impl Selected {
         };
         // the parent comes from the user, so links in it are followed; everything below it goes through
         // the open descriptor.
-        let dir = File::open(parent)?;
+        let dir = crate::platform::unix::open_directory(parent)?;
         let entry = CString::new(name.as_bytes()).map_err(io::Error::other)?;
         let st = fstatat(&dir, entry.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW)?;
         #[cfg(target_os = "linux")]

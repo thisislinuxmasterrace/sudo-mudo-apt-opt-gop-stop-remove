@@ -169,23 +169,13 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         Err(code) => return code,
     };
     let log_file = match &cli.log {
-        Some(path) => match crate::run::open_log(path, cli.passes, paths) {
-            Ok(log) => {
-                // the location was checked before the confirmation; the mount table may have changed since.
-                if let Err(err) = check_open_log(path, &log, &targets) {
-                    if log.discard().is_err() {
-                        crate::ui::failure!(
-                            "{NAME}: {}: could not remove the log",
-                            crate::ui::shown(path)
-                        );
-                    }
-                    crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
-                    return ExitCode::from(EXIT_INVALID);
-                }
-                Some(log)
+        Some(path) => {
+            match crate::run::open_log(path, cli.passes, |log| check_open_log(path, log, &targets))
+            {
+                Ok(log) => Some(log),
+                Err(code) => return code,
             }
-            Err(code) => return code,
-        },
+        }
         None => None,
     };
 

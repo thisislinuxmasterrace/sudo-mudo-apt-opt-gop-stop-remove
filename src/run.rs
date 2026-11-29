@@ -197,7 +197,13 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         Err(code) => return code,
     };
     let log_file = match &cli.log {
-        Some(log_path) => match open_log(log_path, cli.passes, paths) {
+        Some(log_path) => match open_log(log_path, cli.passes, |log| {
+            log.check_open_location(
+                paths,
+                #[cfg(unix)]
+                &selected,
+            )
+        }) {
             Ok(log) => Some(log),
             Err(code) => return code,
         },
@@ -398,7 +404,11 @@ pub fn start_interrupt_guard() -> Result<erase::InterruptGuard, ExitCode> {
 
 /// creates the `--log` file once the erase is confirmed. the note comes first: the log holds names.
 /// the location is checked again once the file exists; if the check fails, the new file is removed.
-pub fn open_log(path: &Path, passes: u32, targets: &[PathBuf]) -> Result<log::Log, ExitCode> {
+pub fn open_log(
+    path: &Path,
+    passes: u32,
+    check_location: impl FnOnce(&log::Log) -> Result<(), String>,
+) -> Result<log::Log, ExitCode> {
     if cfg!(unix) {
         crate::ui::message!(
             warning,
@@ -413,7 +423,7 @@ pub fn open_log(path: &Path, passes: u32, targets: &[PathBuf]) -> Result<log::Lo
         );
         ExitCode::from(EXIT_INVALID)
     })?;
-    if let Err(err) = log::check_location(path, targets) {
+    if let Err(err) = check_location(&created) {
         if created.discard().is_err() {
             crate::ui::failure!(
                 "{NAME}: {}: could not remove the log",

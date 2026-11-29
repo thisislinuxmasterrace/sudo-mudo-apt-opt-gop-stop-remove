@@ -210,6 +210,29 @@ try {
             Add-Result $Name 'FAIL' "exit $($result.ExitCode), tree removed: $gone"
         }
     }
+
+    Invoke-Scenario '7. read-only file held with FileShare.Read' {
+        $file = New-RandomFile 'read-only-held.bin'
+        $hashBefore = Get-Sha256 $file
+        Set-ItemProperty -LiteralPath $file -Name IsReadOnly -Value $true
+        $holder = Start-Holder -Path $file -Share ([System.IO.FileShare]::Read) -Name 'readonly-held'
+        $refused = Invoke-Binary @('-f', $file)
+        Show-Result $Name $refused
+        $kept = (Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).IsReadOnly
+        if ($refused.ExitCode -ne 4 -or -not $kept -or (Get-Sha256 $file) -ne $hashBefore) {
+            Add-Result $Name 'FAIL' 'refusal did not preserve the file and its read-only flag'
+            return
+        }
+        $result = Invoke-Binary @('--kill-holders', '-f', $file)
+        Show-Result $Name $result
+        $gone = -not (Test-Path -LiteralPath $file)
+        $holderExited = $holder.WaitForExit(10000)
+        if ($result.ExitCode -eq 0 -and $gone -and $holderExited) {
+            Add-Result $Name 'PASS' 'refusal restored read-only, then the confirmed holder closed'
+        } else {
+            Add-Result $Name 'FAIL' "exit $($result.ExitCode), file removed: $gone, holder exited: $holderExited"
+        }
+    }
 }
 finally {
     foreach ($holder in $holders) {

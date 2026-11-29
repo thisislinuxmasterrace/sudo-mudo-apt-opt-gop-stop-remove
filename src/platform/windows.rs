@@ -49,7 +49,11 @@ pub struct Holder {
 
 /// processes holding `path` open, according to the restart manager. read-only.
 pub fn holders(path: &Path) -> io::Result<Vec<Holder>> {
-    list_holders(&registered_session(path)?)
+    Ok(registered_session(path)?
+        .file_holders()?
+        .iter()
+        .map(holder_from)
+        .collect())
 }
 
 /// the read-only restart manager session used to list and recheck the file's holders.
@@ -58,14 +62,14 @@ pub struct HolderSession(RmSession);
 /// lists the processes holding `path` open and keeps the session for `HolderSession::shut_down`.
 pub fn holder_session(path: &Path) -> io::Result<(Vec<Holder>, HolderSession)> {
     let session = registered_session(path)?;
-    let listed = list_holders(&session)?;
+    let listed = session.file_holders()?.iter().map(holder_from).collect();
     Ok((listed, HolderSession(session)))
 }
 
 impl HolderSession {
     /// close the confirmed holders in a session that has no file resources registered.
     pub fn shut_down(&self, shown: &[Holder]) -> io::Result<()> {
-        let current = self.0.process_list()?;
+        let current = self.0.file_holders()?;
         let holders = current.iter().map(holder_from).collect::<Vec<_>>();
         if !only_shown(shown, &holders) {
             return Err(io::Error::other(
@@ -371,6 +375,14 @@ impl RmSession {
             )
         };
         check_rm(code)
+    }
+
+    fn file_holders(&self) -> io::Result<Vec<RM_PROCESS_INFO>> {
+        let mut holders = self.process_list()?;
+        let current_pid = std::process::id();
+        // the read-only guard can hold an attribute handle while restart manager lists the file.
+        holders.retain(|info| info.Process.dwProcessId != current_pid);
+        Ok(holders)
     }
 
     /// returns the processes using the registered resources. queries the size first and

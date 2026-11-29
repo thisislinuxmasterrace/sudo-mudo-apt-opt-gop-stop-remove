@@ -18,14 +18,18 @@ fn target_is_mount_point(path: &Path) -> bool {
     match preview::is_target_boundary(path) {
         Ok(false) => false,
         Ok(true) => {
-            crate::ui::message!(
+            crate::ui::failure!(
                 "{NAME}: {}: is a mount point or on another filesystem, refusing to erase it",
                 crate::ui::shown(path)
             );
             true
         }
         Err(err) => {
-            crate::ui::message!("{NAME}: {}: {err}", crate::ui::shown(path));
+            crate::ui::failure!(
+                "{NAME}: {}: {err}",
+                crate::ui::shown(path),
+                err = crate::ui::error_reason(&err)
+            );
             true
         }
     }
@@ -43,7 +47,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         }
         Ok(false) => {}
         Err(err) => {
-            crate::ui::message!("{NAME}: {err}");
+            crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
             return ExitCode::from(EXIT_INVALID);
         }
     }
@@ -55,12 +59,13 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             Ok(protected) => {
                 if protected {
                     crate::ui::message!(
+                        warning,
                         "{NAME}: warning: {}: protected system path, erasing it because --i-know-what-i-am-doing was given",
                         crate::ui::shown(path)
                     );
                 }
                 if let Err(err) = erase::validate_hard_link(path, cli.allow_protected) {
-                    crate::ui::message!("{NAME}: {err}");
+                    crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
                     invalid = true;
                 }
                 if target_is_mount_point(path) {
@@ -68,7 +73,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
                 }
             }
             Err(err) => {
-                crate::ui::message!("{NAME}: {err}");
+                crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
                 invalid = true;
             }
         }
@@ -88,7 +93,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     {
         Ok(selected) => selected,
         Err(err) => {
-            crate::ui::message!("{NAME}: could not retain selected paths: {err}");
+            crate::ui::failure!(
+                "{NAME}: could not retain selected paths: {err}",
+                err = crate::ui::error_reason(&err)
+            );
             return ExitCode::from(EXIT_INVALID);
         }
     };
@@ -96,7 +104,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         && !cli.dry_run
         && let Err(err) = log::check_path(log_path, paths)
     {
-        crate::ui::message!("{NAME}: {err}");
+        crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
         return ExitCode::from(EXIT_INVALID);
     }
 
@@ -124,10 +132,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
 
     if cli.dry_run {
         for warning in &warnings {
-            crate::ui::message!("{warning}");
+            crate::ui::message!(warning, "{warning}");
         }
         if cli.log.is_some() {
-            crate::ui::message!("note: --log is not written by --dry-run");
+            crate::ui::message!(warning, "note: --log is not written by --dry-run");
         }
         if let Some(total) = total.as_ref().filter(|_| cli.json) {
             println!("{}", preview::to_json(paths, cli.passes, total));
@@ -180,7 +188,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         crate::ui::risks(if cli.quiet { &warnings } else { &notes }, false);
     }
     if !cli.force && !confirm(paths, &summary, &strict, &notes) {
-        crate::ui::message!("aborted, nothing was erased.");
+        crate::ui::message!(warning, "aborted, nothing was erased.");
         return ExitCode::from(EXIT_DECLINED);
     }
 
@@ -201,17 +209,17 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     let mut kept = 0;
     for (index, path) in paths.iter().enumerate() {
         if log_file.as_ref().is_some_and(|log| log.failed()) {
-            crate::ui::message!(
+            crate::ui::failure!(
                 "{NAME}: the log could not be written: the remaining paths were not erased"
             );
             break;
         }
         if erase::interrupted() {
             if index == 0 {
-                crate::ui::message!("aborted, nothing was erased.");
+                crate::ui::message!(warning, "aborted, nothing was erased.");
                 return ExitCode::from(EXIT_DECLINED);
             }
-            crate::ui::message!(
+            crate::ui::failure!(
                 "interrupted: {}: not erased, the remaining paths were skipped",
                 crate::ui::shown(path)
             );
@@ -219,6 +227,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         }
         if cli.verbose {
             crate::ui::message!(
+                info,
                 "erasing {} ({})",
                 crate::ui::shown(path),
                 crate::ui::count(cli.passes.into(), "pass", "passes")
@@ -242,16 +251,24 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         if let Err(err) = result {
             if err.kind() == std::io::ErrorKind::Interrupted {
                 if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
-                    crate::ui::message!(
+                    crate::ui::failure!(
                         "interrupted: {}: an entry may be partly overwritten, the rest was kept",
                         crate::ui::shown(path)
                     );
                 } else {
-                    crate::ui::message!("interrupted: {}: {err}", crate::ui::shown(path));
+                    crate::ui::failure!(
+                        "interrupted: {}: {err}",
+                        crate::ui::shown(path),
+                        err = crate::ui::error_reason(&err)
+                    );
                 }
                 return ExitCode::from(EXIT_INCOMPLETE);
             }
-            crate::ui::message!("{NAME}: {}: {err}", crate::ui::shown(path));
+            crate::ui::failure!(
+                "{NAME}: {}: {err}",
+                crate::ui::shown(path),
+                err = crate::ui::error_reason(&err)
+            );
             failed = true;
         }
     }
@@ -270,12 +287,17 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
     let selected = match wipe::Directory::open(dir, cli.allow_protected) {
         Ok(selected) => selected,
         Err(err) => {
-            crate::ui::message!("{NAME}: {}: {err}", crate::ui::shown(dir));
+            crate::ui::failure!(
+                "{NAME}: {}: {err}",
+                crate::ui::shown(dir),
+                err = crate::ui::error_reason(&err)
+            );
             return ExitCode::from(EXIT_INVALID);
         }
     };
     if selected.is_protected() {
         crate::ui::message!(
+            warning,
             "{NAME}: warning: {}: protected system path, filling it because --i-know-what-i-am-doing was given",
             crate::ui::shown(dir)
         );
@@ -284,7 +306,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
     // warnings describe the filesystem that gets filled, so a link is resolved first.
     let filled = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     for warning in storage::warnings(&[filled]) {
-        crate::ui::message!("{NAME}: warning: {warning}");
+        crate::ui::message!(warning, "{NAME}: warning: {warning}");
     }
 
     let space = space_lines(dir);
@@ -304,7 +326,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
     }
 
     if !cli.force && !confirm_wipe(dir, cli.passes, &space) {
-        crate::ui::message!("aborted, nothing was erased.");
+        crate::ui::message!(warning, "aborted, nothing was erased.");
         return ExitCode::from(EXIT_DECLINED);
     }
 
@@ -313,27 +335,27 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
         Err(code) => return code,
     };
     if erase::interrupted() {
-        crate::ui::message!("aborted, nothing was erased.");
+        crate::ui::message!(warning, "aborted, nothing was erased.");
         return ExitCode::from(EXIT_DECLINED);
     }
 
     match wipe::wipe_selected(&selected, opts) {
         Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
-            crate::ui::message!(
+            crate::ui::failure!(
                 "interrupted: {}: free space was partly wiped, the temporary files are removed",
                 crate::ui::shown(dir)
             );
             ExitCode::from(EXIT_INCOMPLETE)
         }
         Ok(outcome) if outcome.exceeded_pass.is_some() => {
-            crate::ui::message!(
+            crate::ui::failure!(
                 "{NAME}: {}: free space may not be wiped, the temporary files are removed",
                 crate::ui::shown(dir)
             );
             ExitCode::from(EXIT_INCOMPLETE)
         }
         Ok(outcome) if outcome.written == 0 => {
-            crate::ui::message!(
+            crate::ui::failure!(
                 "{NAME}: {}: no free space was written, nothing was wiped (the volume has no free blocks left)",
                 crate::ui::shown(dir)
             );
@@ -345,6 +367,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
                 crate::ui::section("result", true);
             }
             crate::ui::message!(
+                success,
                 "free space of {} erased ({} written)",
                 crate::ui::shown(dir),
                 preview::human_bytes(written)
@@ -352,7 +375,11 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            crate::ui::message!("{NAME}: {}: {err}", crate::ui::shown(dir));
+            crate::ui::failure!(
+                "{NAME}: {}: {err}",
+                crate::ui::shown(dir),
+                err = crate::ui::error_reason(&err)
+            );
             ExitCode::from(EXIT_INCOMPLETE)
         }
     }
@@ -361,7 +388,10 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
 /// routes ctrl+c, sigterm and sighup to the interrupt flag for the erase that follows the confirmation.
 pub fn start_interrupt_guard() -> Result<erase::InterruptGuard, ExitCode> {
     erase::InterruptGuard::install().map_err(|err| {
-        crate::ui::message!("{NAME}: could not install the interrupt handler: {err}");
+        crate::ui::failure!(
+            "{NAME}: could not install the interrupt handler: {err}",
+            err = crate::ui::error_reason(&err)
+        );
         ExitCode::from(EXIT_INVALID)
     })
 }
@@ -370,24 +400,28 @@ pub fn start_interrupt_guard() -> Result<erase::InterruptGuard, ExitCode> {
 /// the location is checked again once the file exists; if the check fails, the new file is removed.
 pub fn open_log(path: &Path, passes: u32, targets: &[PathBuf]) -> Result<log::Log, ExitCode> {
     if cfg!(unix) {
-        crate::ui::message!("note: the log contains file names; it is created with mode 0600");
+        crate::ui::message!(
+            warning,
+            "note: the log contains file names; it is created with mode 0600"
+        );
     }
     let created = log::Log::create(path, passes).map_err(|err| {
-        crate::ui::message!(
+        crate::ui::failure!(
             "{NAME}: {}: could not create the log: {err}",
-            crate::ui::shown(path)
+            crate::ui::shown(path),
+            err = crate::ui::error_reason(&err)
         );
         ExitCode::from(EXIT_INVALID)
     })?;
     if let Err(err) = log::check_location(path, targets) {
         drop(created);
         if std::fs::remove_file(path).is_err() {
-            crate::ui::message!(
+            crate::ui::failure!(
                 "{NAME}: {}: could not remove the log",
                 crate::ui::shown(path)
             );
         }
-        crate::ui::message!("{NAME}: {err}");
+        crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
         return Err(ExitCode::from(EXIT_INVALID));
     }
     Ok(created)

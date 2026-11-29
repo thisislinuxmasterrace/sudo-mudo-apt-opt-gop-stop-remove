@@ -281,7 +281,7 @@ fn erase_dir_at(
         return Ok(true);
     }
     if opts.verbose {
-        crate::ui::message!("  removing directory {}", crate::ui::shown(shown));
+        crate::ui::message!(plain, "  removing directory {}", crate::ui::shown(shown));
     }
     remove_checked(parent, name, st, shown).map(|()| false)
 }
@@ -355,11 +355,19 @@ fn erase_contents(
                 // it just pass the error up.
                 if err.kind() == io::ErrorKind::Interrupted {
                     if !is_directory_at(dir, name) {
-                        crate::ui::failure!("{}: {err}", crate::ui::shown(&entry_shown));
+                        crate::ui::failure!(
+                            "{}: {err}",
+                            crate::ui::shown(&entry_shown),
+                            err = crate::ui::error_reason(&err)
+                        );
                     }
                     return Err(err);
                 }
-                crate::ui::failure!("{}: {err}", crate::ui::shown(&entry_shown));
+                crate::ui::failure!(
+                    "{}: {err}",
+                    crate::ui::shown(&entry_shown),
+                    err = crate::ui::error_reason(&err)
+                );
                 failed += 1;
             }
         }
@@ -372,6 +380,7 @@ fn erase_contents(
     }
     if excluded > 0 {
         crate::ui::message!(
+            warning,
             "kept {}: {} excluded by --exclude",
             crate::ui::shown(shown),
             crate::ui::count(excluded as u64, "entry", "entries")
@@ -411,11 +420,12 @@ fn erase_file_at(
     } else {
         Mode::S_IWUSR
     };
-    make_owner_accessible(parent, name, st, owner_bits)?;
     let hidden = hide_entry(parent, name, st, shown)?;
+    make_owner_accessible(parent, &hidden, st, owner_bits)
+        .map_err(|err| keep_partly_overwritten(parent, name, &hidden, shown, err))?;
     overwrite_hidden(parent, &hidden, st, opts)
         .map_err(|err| keep_partly_overwritten(parent, name, &hidden, shown, err))?;
-    remove_hidden(parent, name, &hidden, false, shown)
+    remove_hidden(parent, name, &hidden, st, shown)
 }
 
 /// overwrites the contents of the renamed entry `hidden`, through a descriptor checked against `st`.

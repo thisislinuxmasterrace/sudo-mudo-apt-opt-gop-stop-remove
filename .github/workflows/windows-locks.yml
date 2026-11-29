@@ -2,7 +2,7 @@ name: windows locks
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev-0.3]
   pull_request:
     branches: [main]
   workflow_dispatch:

@@ -196,11 +196,19 @@ fn erase_dir(
             Err(err) => {
                 if err.kind() == io::ErrorKind::Interrupted {
                     if !entry_path.is_dir() {
-                        crate::ui::failure!("{}: {err}", crate::ui::shown(&entry_path));
+                        crate::ui::failure!(
+                            "{}: {err}",
+                            crate::ui::shown(&entry_path),
+                            err = crate::ui::error_reason(&err)
+                        );
                     }
                     return Err(err);
                 }
-                crate::ui::failure!("{}: {err}", crate::ui::shown(&entry_path));
+                crate::ui::failure!(
+                    "{}: {err}",
+                    crate::ui::shown(&entry_path),
+                    err = crate::ui::error_reason(&err)
+                );
                 failed += 1;
             }
         }
@@ -213,6 +221,7 @@ fn erase_dir(
     }
     if excluded > 0 {
         crate::ui::message!(
+            warning,
             "kept {}: {} excluded by --exclude",
             crate::ui::shown(path),
             crate::ui::count(excluded as u64, "entry", "entries")
@@ -223,13 +232,14 @@ fn erase_dir(
     }
 
     if opts.verbose {
-        crate::ui::message!("  removing directory {}", crate::ui::shown(path));
+        crate::ui::message!(plain, "  removing directory {}", crate::ui::shown(path));
     }
     if !super::streams::names(path)?.is_empty() {
         return Err(io::Error::other(
             "directory acquired named data streams; the directory is kept",
         ));
     }
+    crate::erase::check_interrupted()?;
     unlink_with_random_name(path, true)?;
     keep.done();
     Ok(false)

@@ -33,8 +33,11 @@ pub(crate) fn shown(path: &Path) -> String {
 }
 
 macro_rules! message {
-    () => { $crate::ui::diagnostic(format_args!("")) };
-    ($($arg:tt)*) => { $crate::ui::diagnostic(format_args!($($arg)*)) };
+    () => { $crate::ui::diagnostic($crate::ui::Tone::Plain, format_args!("")) };
+    (plain, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Plain, format_args!($($arg)*)) };
+    (info, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Info, format_args!($($arg)*)) };
+    (warning, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Warning, format_args!($($arg)*)) };
+    (success, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Success, format_args!($($arg)*)) };
 }
 pub(crate) use message;
 
@@ -44,7 +47,7 @@ macro_rules! failure {
 pub(crate) use failure;
 
 #[derive(Clone, Copy)]
-enum Tone {
+pub(crate) enum Tone {
     Plain,
     Heading,
     Info,
@@ -112,37 +115,13 @@ fn styled(text: &str, tone: Tone, color: bool) -> String {
     format!("\x1b[{code}m{text}\x1b[0m")
 }
 
-fn tone_of(text: &str) -> Tone {
-    if text.starts_with("note:")
-        || text.starts_with("warning:")
-        || text.contains(": warning:")
-        || text.starts_with("kept ")
-        || text.starts_with("aborted")
-    {
-        Tone::Warning
-    } else if text.starts_with("erasing ")
-        || text.starts_with("  pass ")
-        || text.starts_with("    ")
-    {
-        Tone::Info
-    } else if text.is_empty() || text.starts_with("  ") || text.starts_with("the following ") {
-        Tone::Plain
-    } else if text.starts_with("erased ")
-        || text.starts_with("processed ")
-        || text.starts_with("free space of ")
-    {
-        Tone::Success
-    } else {
-        Tone::Error
-    }
-}
-
 /// os error texts start with a capital and end with ` (os error N)`; the messages here are lowercase and
 /// the number does not help a reader.
-fn tidy(text: &str) -> String {
+pub(crate) fn error_reason(error: &impl fmt::Display) -> String {
     const MARK: &str = " (os error ";
+    let text = error.to_string();
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+    let mut rest = text.as_str();
     while let Some(at) = rest.find(MARK) {
         let tail = &rest[at + MARK.len()..];
         let Some(end) = tail
@@ -168,20 +147,15 @@ fn tidy(text: &str) -> String {
 
 fn write_stderr(text: &str, tone: Tone) {
     mark_used(true);
-    let _ = writeln!(
-        io::stderr().lock(),
-        "{}",
-        styled(&tidy(text), tone, colors(true))
-    );
+    let _ = writeln!(io::stderr().lock(), "{}", styled(text, tone, colors(true)));
 }
 
-pub(crate) fn diagnostic(args: fmt::Arguments<'_>) {
-    let text = args.to_string();
-    write_stderr(&text, tone_of(&text));
+pub(crate) fn diagnostic(tone: Tone, args: fmt::Arguments<'_>) {
+    write_stderr(&args.to_string(), tone);
 }
 
 pub(crate) fn error(args: fmt::Arguments<'_>) {
-    write_stderr(&args.to_string(), Tone::Error);
+    diagnostic(Tone::Error, args);
 }
 
 pub(crate) fn section(title: &str, stderr: bool) {
@@ -321,24 +295,20 @@ mod tests {
 
     #[test]
     fn os_error_numbers_are_dropped_and_the_reason_is_lowercase() {
+        let path = "Some/Path (os error 2)";
         assert_eq!(
-            tidy("mudo: Some/Path: No such file or directory (os error 2)"),
-            "mudo: Some/Path: no such file or directory"
+            format!(
+                "mudo: {path}: {}",
+                error_reason(&"No such file or directory (os error 2)")
+            ),
+            "mudo: Some/Path (os error 2): no such file or directory"
         );
         assert_eq!(
-            tidy("mudo: x: Access is denied. (os error 5); the rest was kept"),
-            "mudo: x: access is denied; the rest was kept"
+            error_reason(&"Access is denied. (os error 5); the rest was kept"),
+            "access is denied; the rest was kept"
         );
-        assert_eq!(tidy("mudo: x (os error y)"), "mudo: x (os error y)");
-        assert_eq!(tidy("plain text"), "plain text");
-    }
-
-    #[test]
-    fn listed_paths_are_plain_and_pass_details_are_dim() {
-        assert!(matches!(tone_of("  venom.exe"), Tone::Plain));
-        assert!(matches!(tone_of("  pass 1/2: zeros"), Tone::Info));
-        assert!(matches!(tone_of("erased venom.exe"), Tone::Success));
-        assert!(matches!(tone_of("note: x"), Tone::Warning));
+        assert_eq!(error_reason(&"x (os error y)"), "x (os error y)");
+        assert_eq!(error_reason(&"plain text"), "plain text");
     }
 
     #[test]

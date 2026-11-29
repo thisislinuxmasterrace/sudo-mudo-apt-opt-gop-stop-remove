@@ -145,7 +145,7 @@ pub(super) fn erase_open(
 ) -> io::Result<()> {
     // length from the open handle, not from a second lookup.
     let len = file.metadata()?.len();
-    check_hard_links(path, windows::link_count_of(&file).unwrap_or(1) > 1, opts)?;
+    check_hard_links(path, windows::link_count_of(&file)? > 1, opts)?;
     let (names, mut streams) = streams::open_named(path, &file)?;
     // what the path-based delete must find at the name before it removes anything.
     let id = windows::file_id_of(&file)?;
@@ -154,7 +154,9 @@ pub(super) fn erase_open(
         .as_ref()
         .map_or(path, |hidden| hidden.hidden.as_path());
     keep.moved(at);
-    if let Err(err) = overwrite_all(at, &mut file, len, &names, &mut streams, opts) {
+    if let Err(err) = overwrite_all(at, &mut file, len, &names, &mut streams, opts)
+        .and_then(|()| check_interrupted())
+    {
         return Err(keep_under_name(hidden.as_ref(), &file, keep, err));
     }
     // the stream handles are not needed any more; the delete should not depend on them.
@@ -194,8 +196,11 @@ fn overwrite_all(
     streams: &mut [File],
     opts: &Options,
 ) -> io::Result<()> {
-    for (name, stream) in names.iter().zip(streams) {
-        let size = stream.metadata()?.len();
+    let sizes = streams
+        .iter()
+        .map(|stream| stream.metadata().map(|meta| meta.len()))
+        .collect::<io::Result<Vec<_>>>()?;
+    for ((name, stream), &size) in names.iter().zip(streams.iter_mut()).zip(&sizes) {
         overwrite_in_place(stream, size, opts)
             .and_then(|()| unchanged_len(stream, size))
             .map_err(|err| {
@@ -214,6 +219,9 @@ fn overwrite_all(
         return Err(io::Error::other(
             "data streams changed during overwrite; the file is kept",
         ));
+    }
+    for (stream, size) in streams.iter().zip(sizes) {
+        unchanged_len(stream, size)?;
     }
     Ok(())
 }

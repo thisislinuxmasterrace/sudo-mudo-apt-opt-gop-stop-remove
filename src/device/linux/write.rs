@@ -19,11 +19,13 @@ use super::{ALIGN, CHUNK};
 /// `allow_busy`, it is opened with `O_EXCL` too: the kernel then refuses a device that is mounted or
 /// claimed by another exclusive user, and keeps others from claiming it while it is open.
 pub(super) fn open_for_write(target: &Target, allow_busy: bool) -> Result<File, String> {
-    let flags = if allow_busy {
+    let access = if allow_busy {
         libc::O_DIRECT
     } else {
         libc::O_DIRECT | libc::O_EXCL
     };
+    // a replaced node must not redirect the open through a link or block it on a fifo.
+    let flags = access | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
     let file = OpenOptions::new()
         .write(true)
         .custom_flags(flags)
@@ -130,7 +132,13 @@ fn overwrite_passes(
         let pattern = opts.pattern(pass);
         if opts.verbose {
             progress.finish();
-            crate::ui::message!("  pass {}/{}: {}", pass + 1, opts.passes, pattern.name());
+            crate::ui::message!(
+                info,
+                "  pass {}/{}: {}",
+                pass + 1,
+                opts.passes,
+                pattern.name()
+            );
         }
         file.seek(SeekFrom::Start(0))?;
         let mut offset = 0u64;

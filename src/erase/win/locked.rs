@@ -60,7 +60,7 @@ pub(super) fn erase_locked_with(
 ) -> io::Result<()> {
     let holders = listing.as_deref().unwrap_or_default();
     for holder in holders {
-        crate::ui::message!(
+        crate::ui::failure!(
             "{}: locked by {} (pid {})",
             crate::ui::shown(path),
             holder.name,
@@ -82,6 +82,7 @@ pub(super) fn erase_locked_with(
             check_interrupted,
             || {
                 crate::ui::message!(
+                    warning,
                     "warning: closing {} process(es) may lose unsaved data and stop services",
                     holders.len()
                 );
@@ -97,7 +98,7 @@ pub(super) fn erase_locked_with(
                 // the forced shutdown can leave holders or let new ones open the file: list them again.
                 let remaining = windows::holders(path);
                 for holder in remaining.as_deref().unwrap_or_default() {
-                    crate::ui::message!(
+                    crate::ui::failure!(
                         "{}: still locked by {} (pid {})",
                         crate::ui::shown(path),
                         holder.name,

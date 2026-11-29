@@ -42,7 +42,7 @@ const EXIT_INCOMPLETE: u8 = 4;
 
 fn main() -> ExitCode {
     if let Err(err) = invocation::check() {
-        crate::ui::message!("mudo: {err}");
+        crate::ui::failure!("mudo: {err}", err = crate::ui::error_reason(&err));
         return ExitCode::from(EXIT_INVALID);
     }
     let mut cli = cli::parse();
@@ -50,20 +50,20 @@ fn main() -> ExitCode {
     cli.dry_run |= cli.explain;
     if cli.zero {
         let Some(passes) = cli.passes.checked_add(1) else {
-            crate::ui::message!("{NAME}: --zero needs room for one extra pass; reduce --passes");
+            crate::ui::failure!("{NAME}: --zero needs room for one extra pass; reduce --passes");
             return ExitCode::from(EXIT_ARGS);
         };
         cli.passes = passes;
     }
 
     if !cfg!(windows) && cli.kill_holders {
-        crate::ui::message!("{NAME}: --kill-holders is only supported on windows");
+        crate::ui::failure!("{NAME}: --kill-holders is only supported on windows");
         return ExitCode::from(EXIT_ARGS);
     }
 
     // the question after the list would read stdin, which the list has already used up.
     if cli.files_from.as_deref() == Some(Path::new("-")) && !cli.force && !cli.dry_run {
-        crate::ui::message!(
+        crate::ui::failure!(
             "{NAME}: reading the list from stdin needs -f: the answer to the question cannot come from stdin"
         );
         return ExitCode::from(EXIT_ARGS);
@@ -85,6 +85,7 @@ fn main() -> ExitCode {
         match read_paths(source, cli.null) {
             Ok(read) => {
                 crate::ui::message!(
+                    warning,
                     "note: {} read from {}",
                     crate::ui::count(read.len() as u64, "path", "paths"),
                     list_label(source)
@@ -92,7 +93,7 @@ fn main() -> ExitCode {
                 given.extend(read);
             }
             Err(err) => {
-                crate::ui::message!("{NAME}: {err}");
+                crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
                 return ExitCode::from(EXIT_INVALID);
             }
         }
@@ -115,7 +116,7 @@ fn main() -> ExitCode {
     match &cli.wipe_free {
         Some(dir) => run_wipe_free(&normalize(dir), &cli, &opts),
         None if paths.is_empty() => {
-            crate::ui::message!("{NAME}: no paths were given");
+            crate::ui::failure!("{NAME}: no paths were given");
             ExitCode::from(EXIT_INVALID)
         }
         None => run_erase(&paths, &cli, &opts),

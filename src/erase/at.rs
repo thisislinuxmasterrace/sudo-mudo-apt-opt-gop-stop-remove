@@ -5,7 +5,7 @@
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::File;
 use std::io;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -59,7 +59,40 @@ pub(super) fn open_checked(
     if !same_entry(&fstat(&file)?, st) {
         return Err(io::Error::other("entry changed while it was being erased"));
     }
+    #[cfg(target_os = "linux")]
+    if let (Some(parent_mount), Some(entry_mount)) = (mount_id(parent)?, mount_id(&file)?)
+        && parent_mount != entry_mount
+    {
+        return Err(io::Error::other(
+            "is a mount point or on another filesystem, skipped",
+        ));
+    }
     Ok(file)
+}
+
+#[cfg(target_os = "linux")]
+fn mount_id(file: &File) -> io::Result<Option<u64>> {
+    let mut stat = std::mem::MaybeUninit::<libc::statx>::uninit();
+    // safety: file keeps the descriptor valid and stat points to writable storage.
+    let result = unsafe {
+        libc::statx(
+            file.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_EMPTY_PATH | libc::AT_STATX_DONT_SYNC,
+            libc::STATX_MNT_ID,
+            stat.as_mut_ptr(),
+        )
+    };
+    match Errno::result(result) {
+        Ok(_) => {
+            // safety: a successful statx call initializes the structure.
+            let stat = unsafe { stat.assume_init() };
+            Ok((stat.stx_mask & libc::STATX_MNT_ID != 0).then_some(stat.stx_mnt_id))
+        }
+        // the callers also check the device id and mount table for older kernels.
+        Err(Errno::ENOSYS | Errno::EINVAL) => Ok(None),
+        Err(err) => Err(err.into()),
+    }
 }
 
 /// true when `now` is the entry `st` describes: same device, inode and file type.
@@ -134,26 +167,23 @@ pub(super) fn remove_checked(
     shown: &Path,
 ) -> io::Result<()> {
     let hidden = hide_entry(parent, name, st, shown)?;
-    remove_hidden(
-        parent,
-        name,
-        &hidden,
-        file_kind(st) == SFlag::S_IFDIR,
-        shown,
-    )
+    remove_hidden(parent, name, &hidden, st, shown)
 }
 
-/// deletes the entry under `hidden`. the hidden name was checked by `hide_entry`; the delete itself
-/// goes by that name. if it fails, the name is put back.
+/// checks the hidden entry again before the final unlink. if unlink fails, the name is put back.
 #[cfg(unix)]
 pub(super) fn remove_hidden(
     parent: &File,
     name: &CStr,
     hidden: &CStr,
-    is_dir: bool,
+    st: &FileStat,
     shown: &Path,
 ) -> io::Result<()> {
-    let flags = if is_dir {
+    let now = fstatat(parent, hidden, AtFlags::AT_SYMLINK_NOFOLLOW)?;
+    if !same_entry(&now, st) {
+        return Err(io::Error::other("entry changed while it was being erased"));
+    }
+    let flags = if file_kind(st) == SFlag::S_IFDIR {
         UnlinkatFlags::RemoveDir
     } else {
         UnlinkatFlags::NoRemoveDir
@@ -232,8 +262,26 @@ fn rename_noreplace(parent: &File, from: &CStr, to: &CStr) -> Result<bool, Errno
     }
 }
 
-/// no linux renameat2 here: the callers use check-then-rename.
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn rename_noreplace(parent: &File, from: &CStr, to: &CStr) -> Result<bool, Errno> {
+    // safety: parent owns both descriptors and both names remain valid for the call.
+    let result = unsafe {
+        libc::renameatx_np(
+            parent.as_raw_fd(),
+            from.as_ptr(),
+            parent.as_raw_fd(),
+            to.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
+    match Errno::result(result) {
+        Ok(_) => Ok(true),
+        Err(Errno::ENOTSUP) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 fn rename_noreplace(_parent: &File, _from: &CStr, _to: &CStr) -> Result<bool, Errno> {
     Ok(false)
 }

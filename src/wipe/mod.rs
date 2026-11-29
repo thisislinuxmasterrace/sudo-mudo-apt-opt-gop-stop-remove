@@ -167,13 +167,26 @@ fn wipe_each_pass(
         let pattern = pattern_for_pass(pass, opts.passes, opts.zero);
         if opts.verbose {
             progress.finish();
-            crate::ui::message!("  pass {}/{}: {}", pass + 1, opts.passes, pattern.name());
+            crate::ui::message!(
+                info,
+                "  pass {}/{}: {}",
+                pass + 1,
+                opts.passes,
+                pattern.name()
+            );
         }
         let done = fill::fill_pass(dir, pattern, limit, bound, opts.verbose, progress)?;
+        if done.written == 0 {
+            if pass == 0 {
+                break;
+            }
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         total += done.written;
         if done.exceeded {
             progress.finish();
             crate::ui::message!(
+                warning,
                 "{}: warning: pass {}/{} stopped after writing more than the volume size: the filesystem probably compresses or deduplicates the data, free space may not be wiped",
                 crate::ui::shown(&dir.path),
                 pass + 1,
@@ -187,6 +200,7 @@ fn wipe_each_pass(
         if opts.verbose {
             progress.finish();
             crate::ui::message!(
+                info,
                 "  pass {}/{} done: {} written",
                 pass + 1,
                 opts.passes,
@@ -221,6 +235,7 @@ fn space_given_back(
             if opts.verbose {
                 progress.finish();
                 crate::ui::message!(
+                    plain,
                     "  waiting for the filesystem to free the space of pass {pass}"
                 );
             }
@@ -243,6 +258,7 @@ fn space_given_back(
         };
         progress.finish();
         crate::ui::message!(
+            warning,
             "{}: warning: the space of pass {pass} was not freed within {} seconds, {effect}",
             crate::ui::shown(&dir.path),
             release::TIMEOUT.as_secs()

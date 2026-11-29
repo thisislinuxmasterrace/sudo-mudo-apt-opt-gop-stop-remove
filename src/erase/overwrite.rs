@@ -41,7 +41,13 @@ fn overwrite_passes(
         let pattern = opts.pattern(pass);
         if opts.verbose {
             progress.finish();
-            crate::ui::message!("  pass {}/{}: {}", pass + 1, opts.passes, pattern.name());
+            crate::ui::message!(
+                info,
+                "  pass {}/{}: {}",
+                pass + 1,
+                opts.passes,
+                pattern.name()
+            );
         }
         // the last pass is always random, so it is the one the read-back can reproduce.
         let source = if pass + 1 == opts.passes {

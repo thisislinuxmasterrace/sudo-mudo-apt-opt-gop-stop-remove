@@ -190,10 +190,11 @@ impl Log {
                 } else {
                     "; the last line may be partly written"
                 };
-                crate::ui::message!(
+                crate::ui::failure!(
                     "{}: could not write the log {}: {err}{note}",
                     crate::NAME,
-                    crate::ui::shown(&self.path)
+                    crate::ui::shown(&self.path),
+                    err = crate::ui::error_reason(&err)
                 );
             }
         }

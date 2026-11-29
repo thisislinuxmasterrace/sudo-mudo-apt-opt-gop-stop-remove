@@ -39,7 +39,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         match Target::resolve(shown) {
             Ok(target) => targets.push(target),
             Err(err) => {
-                crate::ui::message!("{NAME}: {err}");
+                crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
                 invalid = true;
             }
         }
@@ -48,7 +48,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         return ExitCode::from(EXIT_INVALID);
     }
     if let Some(err) = overlap_error(&targets) {
-        crate::ui::message!("{NAME}: {err}");
+        crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
         return ExitCode::from(EXIT_INVALID);
     }
 
@@ -59,28 +59,35 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         let facts = match inspect(target) {
             Ok(facts) => facts,
             Err(err) => {
-                crate::ui::message!("{NAME}: {shown}: {err}");
+                crate::ui::failure!(
+                    "{NAME}: {shown}: {err}",
+                    err = crate::ui::error_reason(&err)
+                );
                 return ExitCode::from(EXIT_INVALID);
             }
         };
         if let Some(err) = layout_error(&facts) {
-            crate::ui::message!("{NAME}: {shown}: {err}");
+            crate::ui::failure!(
+                "{NAME}: {shown}: {err}",
+                err = crate::ui::error_reason(&err)
+            );
             return ExitCode::from(EXIT_INVALID);
         }
         if cli.explain {
             crate::ui::section("device advice", true);
-            crate::ui::message!("  {}:", crate::ui::shown(&target.shown));
+            crate::ui::message!(plain, "  {}:", crate::ui::shown(&target.shown));
             for line in super::advice::lines(target.partition, !facts.reported_rotating()) {
-                crate::ui::message!("  - {line}");
+                crate::ui::message!(plain, "  - {line}");
             }
         }
         for problem in facts.problems() {
             if cli.allow_protected {
                 crate::ui::message!(
+                    warning,
                     "{NAME}: warning: {shown}: {problem}, erasing it because --i-know-what-i-am-doing was given"
                 );
             } else {
-                crate::ui::message!(
+                crate::ui::failure!(
                     "{NAME}: {shown}: {problem}, refusing to erase it (--i-know-what-i-am-doing allows it)"
                 );
                 refused = true;
@@ -96,17 +103,17 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         && !cli.dry_run
         && let Err(err) = check_log(log_path, paths, &targets, &states)
     {
-        crate::ui::message!("{NAME}: {err}");
+        crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
         return ExitCode::from(EXIT_INVALID);
     }
 
     if cli.dry_run {
         if cli.json {
-            crate::ui::message!("{NAME}: --dry-run --json is not supported for devices yet");
+            crate::ui::failure!("{NAME}: --dry-run --json is not supported for devices yet");
             return ExitCode::from(EXIT_INVALID);
         }
         if cli.log.is_some() {
-            crate::ui::message!("note: --log is not written by --dry-run");
+            crate::ui::message!(warning, "note: --log is not written by --dry-run");
         }
         for (target, facts) in targets.iter().zip(&states) {
             crate::ui::section("dry run: would erase device", false);
@@ -121,13 +128,14 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
 
     // the path is typed at the keyboard: a pipe cannot answer it, and -f does not skip it.
     if !io::stdin().is_terminal() {
-        crate::ui::message!(
+        crate::ui::failure!(
             "{NAME}: stdin is not a terminal: the device path must be typed at a terminal, nothing was erased"
         );
         return ExitCode::from(EXIT_DECLINED);
     }
     if cli.force {
         crate::ui::message!(
+            warning,
             "note: -f does not skip the confirmation for devices: each one is asked for by its path"
         );
     }
@@ -137,7 +145,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         match open_for_write(target, cli.allow_protected) {
             Ok(file) => files.push(file),
             Err(err) => {
-                crate::ui::message!("{NAME}: {err}");
+                crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
                 return ExitCode::from(EXIT_INVALID);
             }
         }
@@ -145,14 +153,14 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
 
     for (target, facts) in targets.iter().zip(&states) {
         crate::ui::section("device", true);
-        crate::ui::message!("the following device will be irreversibly erased:");
+        crate::ui::message!(plain, "the following device will be irreversibly erased:");
         for line in summary(target, facts, cli.passes) {
-            crate::ui::message!("  {line}");
+            crate::ui::message!(plain, "  {line}");
         }
         let question = format!("type the device path ({}) to erase it:", target.typed);
         crate::ui::message!();
         if !prompt::ask_exact(&question, &target.typed) {
-            crate::ui::message!("aborted, nothing was erased.");
+            crate::ui::message!(warning, "aborted, nothing was erased.");
             return ExitCode::from(EXIT_DECLINED);
         }
     }
@@ -168,12 +176,12 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                 if let Err(err) = check_log_location(path, &targets, &states) {
                     drop(log);
                     if fs::remove_file(path).is_err() {
-                        crate::ui::message!(
+                        crate::ui::failure!(
                             "{NAME}: {}: could not remove the log",
                             crate::ui::shown(path)
                         );
                     }
-                    crate::ui::message!("{NAME}: {err}");
+                    crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
                     return ExitCode::from(EXIT_INVALID);
                 }
                 Some(log)
@@ -196,15 +204,15 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
             "this device and any later targets were not erased"
         };
         if log_file.as_ref().is_some_and(|log| log.failed()) {
-            crate::ui::message!("{NAME}: the log could not be written: {rest}");
+            crate::ui::failure!("{NAME}: the log could not be written: {rest}");
             return ExitCode::from(EXIT_INCOMPLETE);
         }
         if erase::interrupted() {
             if index == 0 {
-                crate::ui::message!("aborted, nothing was erased.");
+                crate::ui::message!(warning, "aborted, nothing was erased.");
                 return ExitCode::from(EXIT_DECLINED);
             }
-            crate::ui::message!(
+            crate::ui::failure!(
                 "interrupted: {shown}: this device and any later targets were skipped"
             );
             return ExitCode::from(EXIT_INCOMPLETE);
@@ -213,24 +221,25 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         match unchanged(target, facts, file) {
             Ok(true) => {}
             Ok(false) if index == 0 => {
-                crate::ui::message!(
+                crate::ui::failure!(
                     "{NAME}: {shown}: device state changed while waiting for confirmation, nothing was written"
                 );
                 return ExitCode::from(EXIT_INVALID);
             }
             Ok(false) => {
-                crate::ui::message!(
+                crate::ui::failure!(
                     "{NAME}: {shown}: device state changed; this device and any later targets were not erased"
                 );
                 return ExitCode::from(EXIT_INCOMPLETE);
             }
             Err(err) if index == 0 => {
-                crate::ui::message!("{NAME}: {err}");
+                crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
                 return ExitCode::from(EXIT_INVALID);
             }
             Err(err) => {
-                crate::ui::message!(
-                    "{NAME}: {err}; this device and any later targets were not erased"
+                crate::ui::failure!(
+                    "{NAME}: {err}; this device and any later targets were not erased",
+                    err = crate::ui::error_reason(&err)
                 );
                 return ExitCode::from(EXIT_INCOMPLETE);
             }
@@ -253,7 +262,10 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                         &err.to_string(),
                     );
                 }
-                crate::ui::message!("{NAME}: {shown}: {err}; {rest}");
+                crate::ui::failure!(
+                    "{NAME}: {shown}: {err}; {rest}",
+                    err = crate::ui::error_reason(&err)
+                );
                 return ExitCode::from(if index == 0 {
                     EXIT_INVALID
                 } else {
@@ -263,6 +275,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         };
         if cli.verbose {
             crate::ui::message!(
+                info,
                 "erasing {shown} ({})",
                 crate::ui::count(cli.passes.into(), "pass", "passes")
             );
@@ -283,6 +296,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                 }
                 crate::ui::section("result", true);
                 crate::ui::message!(
+                    success,
                     "erased {shown} ({})",
                     crate::ui::count(cli.passes.into(), "pass", "passes")
                 );
@@ -291,7 +305,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                 if let Some(log) = &log_file {
                     log.record_interrupted(&target.shown, kind, facts.size);
                 }
-                crate::ui::message!(
+                crate::ui::failure!(
                     "interrupted: {shown}: device partly overwritten, the data cannot be restored"
                 );
                 return ExitCode::from(EXIT_INCOMPLETE);
@@ -306,7 +320,10 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                         &err.to_string(),
                     );
                 }
-                crate::ui::message!("{NAME}: {shown}: {err}");
+                crate::ui::failure!(
+                    "{NAME}: {shown}: {err}",
+                    err = crate::ui::error_reason(&err)
+                );
                 return ExitCode::from(EXIT_INCOMPLETE);
             }
         }

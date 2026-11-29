@@ -45,7 +45,7 @@ pub(super) fn fill_pass(
 fn fill_pass_with(
     limit: Option<u64>,
     bound: Option<u64>,
-    mut fill_file: impl FnMut(Option<u64>) -> io::Result<Fill>,
+    mut fill_file: impl FnMut(Option<u64>) -> Result<Fill, FillError>,
 ) -> io::Result<Done> {
     // one byte past the bound is enough to prove the pass went beyond the volume.
     let past_bound = bound.map(|size| size.saturating_add(1));
@@ -62,8 +62,9 @@ fn fill_pass_with(
             break;
         }
         let fill = match fill_file(remaining) {
-            Err(err) if total > 0 && is_out_of_space(&err) => break,
-            result => result?,
+            Ok(fill) => fill,
+            Err(FillError::Create(err)) if total > 0 && is_out_of_space(&err) => break,
+            Err(FillError::Create(err) | FillError::Write(err)) => return Err(err),
         };
         total += fill.written;
         files.push(fill.file);
@@ -83,6 +84,18 @@ struct Fill {
     file_too_large: bool,
 }
 
+#[derive(Debug)]
+enum FillError {
+    Create(io::Error),
+    Write(io::Error),
+}
+
+impl From<io::Error> for FillError {
+    fn from(error: io::Error) -> Self {
+        Self::Write(error)
+    }
+}
+
 /// writes `pattern` into a new temporary file until the volume is full, the file reaches the
 /// filesystem's size limit, or `limit` bytes are written. the caller keeps the file until the pass ends.
 fn fill_file(
@@ -92,9 +105,9 @@ fn fill_file(
     file_limit: Option<u64>,
     verbose: bool,
     progress: &mut Progress,
-) -> io::Result<Fill> {
+) -> Result<Fill, FillError> {
     dir.check()?;
-    let mut file = temp::create(dir)?;
+    let mut file = temp::create(dir).map_err(FillError::Create)?;
     let mut buf = vec![0u8; CHUNK];
     let mut written = 0u64;
     let mut reported_gib = 0u64;
@@ -120,7 +133,7 @@ fn fill_file(
                 if verbose && written / GIB > reported_gib {
                     reported_gib = written / GIB;
                     progress.finish();
-                    crate::ui::message!("    {} written", human_bytes(written));
+                    crate::ui::message!(info, "    {} written", human_bytes(written));
                 }
             }
             Err(err) if is_out_of_space(&err) => break,
@@ -128,20 +141,17 @@ fn fill_file(
                 file_too_large = true;
                 break;
             }
-            Err(err) => return Err(err),
+            Err(err) => return Err(err.into()),
         }
     }
 
-    // the data must reach the disk before the file goes away. the tail that got no blocks is
-    // dropped, which is fine: there was no free space there to wipe.
-    match file.sync_all() {
-        Err(err) if !is_out_of_space(&err) => Err(err),
-        _ => Ok(Fill {
-            file,
-            written,
-            file_too_large,
-        }),
-    }
+    // writes may be buffered, so only a successful flush establishes that the blocks were written.
+    file.sync_all()?;
+    Ok(Fill {
+        file,
+        written,
+        file_too_large,
+    })
 }
 
 fn write_chunk(file: &mut impl Write, buf: &[u8]) -> io::Result<usize> {
@@ -151,19 +161,9 @@ fn write_chunk(file: &mut impl Write, buf: &[u8]) -> io::Result<usize> {
     }
 }
 
-#[cfg(target_os = "linux")]
-const QUOTA_EXCEEDED: i32 = 122; // edquot
-
-#[cfg(all(unix, not(target_os = "linux")))]
-const QUOTA_EXCEEDED: i32 = 69; // edquot on macos and the bsds
-
 #[cfg(unix)]
 fn is_out_of_space(err: &io::Error) -> bool {
-    // enospc, or the user's quota is used up
-    err.kind() == io::ErrorKind::StorageFull
-        || err
-            .raw_os_error()
-            .is_some_and(|code| code == 28 || code == QUOTA_EXCEEDED)
+    err.kind() == io::ErrorKind::StorageFull || err.raw_os_error() == Some(libc::ENOSPC)
 }
 
 #[cfg(unix)]
@@ -174,8 +174,8 @@ fn is_file_too_large(err: &io::Error) -> bool {
 
 #[cfg(windows)]
 fn is_out_of_space(err: &io::Error) -> bool {
-    // error_disk_full, error_handle_disk_full and error_disk_quota_exceeded
-    err.kind() == io::ErrorKind::StorageFull || matches!(err.raw_os_error(), Some(112 | 39 | 1295))
+    // error_disk_full and error_handle_disk_full
+    err.kind() == io::ErrorKind::StorageFull || matches!(err.raw_os_error(), Some(112 | 39))
 }
 
 #[cfg(windows)]
@@ -247,7 +247,14 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
 
         let dir = tempfile::tempdir().unwrap();
-        for failure in [libc::ENOSPC, libc::EIO, libc::EINTR, libc::EMFILE] {
+        for (failure, creating) in [
+            (libc::ENOSPC, true),
+            (libc::ENOSPC, false),
+            (libc::EDQUOT, true),
+            (libc::EIO, false),
+            (libc::EINTR, false),
+            (libc::EMFILE, true),
+        ] {
             let mut originals = Vec::new();
             let mut clones = Vec::new();
             let mut calls = 0;
@@ -258,7 +265,12 @@ mod tests {
                 }
                 calls += 1;
                 if calls == 3 {
-                    return Err(io::Error::from_raw_os_error(failure));
+                    let error = io::Error::from_raw_os_error(failure);
+                    return Err(if creating {
+                        FillError::Create(error)
+                    } else {
+                        FillError::Write(error)
+                    });
                 }
                 let mut file = tempfile::tempfile_in(dir.path()).unwrap();
                 file.write_all(b"x").unwrap();
@@ -271,7 +283,7 @@ mod tests {
                     file_too_large: true,
                 })
             });
-            if failure == libc::ENOSPC {
+            if failure == libc::ENOSPC && creating {
                 assert_eq!(result.unwrap().written, 2);
             } else {
                 assert_eq!(result.err().unwrap().raw_os_error(), Some(failure));
@@ -304,9 +316,11 @@ mod tests {
 
     #[test]
     fn first_allocation_storage_full_is_an_error() {
-        let error = fill_pass_with(None, None, |_| Err(io::ErrorKind::StorageFull.into()))
-            .err()
-            .unwrap();
+        let error = fill_pass_with(None, None, |_| {
+            Err(FillError::Create(io::ErrorKind::StorageFull.into()))
+        })
+        .err()
+        .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::StorageFull);
     }
 

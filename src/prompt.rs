@@ -100,14 +100,17 @@ fn report_answer(result: io::Result<(usize, String)>, eof_hint: &str) -> Option<
         Ok((0, _)) => {
             crate::ui::message!();
             if !io::stdin().is_terminal() {
-                crate::ui::message!("{eof_hint}");
+                crate::ui::failure!("{eof_hint}");
             }
             None
         }
         Ok((_, answer)) => Some(answer.trim().to_owned()),
         Err(err) => {
             crate::ui::message!();
-            crate::ui::message!("could not read the answer: {err}");
+            crate::ui::failure!(
+                "could not read the answer: {err}",
+                err = crate::ui::error_reason(&err)
+            );
             None
         }
     }

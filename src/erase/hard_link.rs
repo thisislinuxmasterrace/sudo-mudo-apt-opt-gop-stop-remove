@@ -37,6 +37,7 @@ pub(super) fn check_hard_links(shown: &Path, hard_linked: bool, opts: &Options) 
         HardLinkRule::Erase => Ok(()),
         HardLinkRule::EraseWithWarning => {
             crate::ui::message!(
+                warning,
                 "{}: warning: hard-linked file under root, erasing it because --i-know-what-i-am-doing was given",
                 crate::ui::shown(shown)
             );

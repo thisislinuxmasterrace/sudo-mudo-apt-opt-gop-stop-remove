@@ -15,8 +15,8 @@ use crate::erase::interrupt::check_interrupted;
 use crate::erase::overwrite::overwrite;
 use crate::erase::{Options, streams};
 
-/// the read-only flag cleared before an erase. it is put back when the guard is dropped, unless
-/// `done` was called because the entry is gone, so an entry that stays keeps its flag.
+/// the read-only flag cleared before an erase. normal exits report restoration failures through
+/// `restore_after`; drop handles early exits.
 pub(super) struct ReadOnly(Option<File>);
 
 impl ReadOnly {
@@ -51,6 +51,20 @@ impl ReadOnly {
     pub(super) fn done(&mut self) {
         self.0 = None;
     }
+
+    pub(super) fn restore_after<T>(mut self, result: io::Result<T>) -> io::Result<T> {
+        let Some(file) = self.0.take() else {
+            return result;
+        };
+        let Err(restore) = windows::set_readonly(&file, true) else {
+            return result;
+        };
+        let detail = format!("could not restore the read-only flag: {restore}");
+        match result {
+            Ok(_) => Err(io::Error::new(restore.kind(), detail)),
+            Err(err) => Err(io::Error::new(err.kind(), format!("{err}; {detail}"))),
+        }
+    }
 }
 
 impl Drop for ReadOnly {
@@ -65,11 +79,12 @@ impl Drop for ReadOnly {
 /// gone and the file remains.
 pub(super) fn erase_file(path: &Path, opts: &Options) -> io::Result<()> {
     let mut keep = ReadOnly::clear(path)?;
-    match open_for_overwrite(path) {
+    let result = match open_for_overwrite(path) {
         Ok(file) => erase_open(path, file, opts, &mut keep),
         Err(err) if is_locked(&err) => super::locked::erase_locked(path, opts, err, &mut keep),
         Err(err) => Err(err),
-    }
+    };
+    keep.restore_after(result)
 }
 
 /// the new name of a renamed file, and the name to give back.
@@ -263,11 +278,15 @@ fn is_locked(err: &io::Error) -> bool {
 /// deletes the entry by path, when the open handle could not: posix delete first (removes the name
 /// when the handle closes, even while other handles are open), then rename and delete, then deletion
 /// at the next reboot (asked first; never with `-f`). the entry at the path, not a link's target, must
-/// be the erased file, `expected`; anything else is left alone. the later steps go by path, so a swap
-/// between this check and them is not prevented.
+/// be the erased file, `expected`. the path-based unlink and reboot request still depend on the name
+/// remaining stable after the last check.
 fn remove_entry(path: &Path, expected: FileId, opts: &Options) -> io::Result<()> {
-    match windows::file_id(path, false) {
-        Ok(id) if id == expected => {}
+    let opened = windows::open_entry(path).and_then(|file| {
+        let id = windows::file_id_of(&file)?;
+        Ok((file, id))
+    });
+    let selected = match opened {
+        Ok((file, id)) if id == expected => file,
         Ok(_) => return Err(not_the_erased_file()),
         Err(err) => {
             return Err(io::Error::new(
@@ -277,7 +296,7 @@ fn remove_entry(path: &Path, expected: FileId, opts: &Options) -> io::Result<()>
                 ),
             ));
         }
-    }
+    };
     if let Ok(handle) = windows::open_for_delete(path) {
         if windows::file_id_of(&handle).ok() != Some(expected) {
             return Err(not_the_erased_file());
@@ -286,10 +305,17 @@ fn remove_entry(path: &Path, expected: FileId, opts: &Options) -> io::Result<()>
             return Ok(());
         }
     }
-    let delete_err = match unlink_with_random_name(path, false) {
+    let delete_err = match unlink_with_random_name(path, &selected) {
         Ok(()) => return Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::Interrupted => return Err(err),
         Err(err) => err,
     };
+    let expected = match check_selected_name(path, &selected) {
+        Ok(id) => id,
+        Err(err) if err.kind() == io::ErrorKind::Interrupted => return Err(err),
+        Err(_) => return Err(delete_err),
+    };
+    drop(selected);
 
     if !prompt::confirmed_action(
         || {
@@ -317,9 +343,20 @@ fn not_the_erased_file() -> io::Error {
     io::Error::other("the entry at this name is not the file that was erased, it is kept")
 }
 
-/// renames the entry to a random hidden name in the same directory, then deletes it, so the
-/// original name does not stay. by path, with no identity check.
-pub(super) fn unlink_with_random_name(path: &Path, is_dir: bool) -> io::Result<()> {
+pub(super) fn check_selected_name(path: &Path, selected: &File) -> io::Result<FileId> {
+    // the index reported by some filesystems changes when the name changes.
+    let id = windows::file_id_of(selected)?;
+    if windows::file_id(path, false)? != id {
+        return Err(io::Error::other("entry changed while it was being erased"));
+    }
+    check_interrupted()?;
+    Ok(id)
+}
+
+/// renames the entry to a random hidden name, checking the name against the opened entry
+/// before and after the rename. the final path check and removal are separate operations.
+pub(super) fn unlink_with_random_name(path: &Path, selected: &File) -> io::Result<()> {
+    let is_dir = selected.metadata()?.is_dir();
     let dir = path.parent().unwrap_or(Path::new(""));
     let hidden = loop {
         let candidate = dir.join(format!(".{:016x}", rand::random::<u64>()));
@@ -328,12 +365,15 @@ pub(super) fn unlink_with_random_name(path: &Path, is_dir: bool) -> io::Result<(
         }
     };
 
+    check_selected_name(path, selected)?;
     windows::rename_no_replace(path, &hidden)?;
-    let removed = if is_dir {
-        fs::remove_dir(&hidden)
-    } else {
-        fs::remove_file(&hidden)
-    };
+    let removed = check_selected_name(&hidden, selected).and_then(|_| {
+        if is_dir {
+            fs::remove_dir(&hidden)
+        } else {
+            fs::remove_file(&hidden)
+        }
+    });
     match removed {
         Ok(()) => Ok(()),
         Err(remove_err) => {

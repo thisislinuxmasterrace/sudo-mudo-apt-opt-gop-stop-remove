@@ -4,6 +4,7 @@
 //! exercised on windows ci and a windows vm, not on real windows hardware.
 
 use std::fs;
+use std::fs::File;
 use std::io;
 use std::path::Path;
 
@@ -18,7 +19,7 @@ use super::walk::{Walk, is_excluded};
 mod file;
 mod locked;
 
-use file::{ReadOnly, erase_file, unlink_with_random_name};
+use file::{ReadOnly, check_selected_name, erase_file, unlink_with_random_name};
 
 /// erases a file, a directory tree, or a symbolic link.
 ///
@@ -147,19 +148,32 @@ fn erase_dir(
     protected: &Protected,
 ) -> io::Result<bool> {
     // the identity of every directory the walk enters, so a protected one is kept however it is reached.
-    protected.check_dir(path, opts.allow_protected)?;
+    let selected = protected.check_dir(path, opts.allow_protected)?;
     if !super::streams::names(path)?.is_empty() {
         return Err(io::Error::other(
             "directory has named data streams; refusing to erase it without full stream coverage",
         ));
     }
-    // dropped armed on every return but the removal, so a directory that stays keeps its flag.
     let mut keep = ReadOnly::clear(path)?;
+    let result = erase_dir_contents(path, &selected, walk, opts, protected);
+    if matches!(result, Ok(false)) {
+        keep.done();
+    }
+    keep.restore_after(result)
+}
 
+fn erase_dir_contents(
+    path: &Path,
+    selected: &File,
+    walk: Walk<'_>,
+    opts: &Options,
+    protected: &Protected,
+) -> io::Result<bool> {
     // list first, so the directory is not changed while it is iterated.
     let entries: Vec<fs::DirEntry> = fs::read_dir(path)?.collect::<io::Result<_>>()?;
-    // entries on another device (a mount) are skipped, not erased.
-    let parent_dev = device(&fs::symlink_metadata(path)?);
+    check_selected_name(path, selected)?;
+    // entries on another device (a mount) are skipped.
+    let parent_dev = device(&selected.metadata()?);
     let mut failed = 0usize;
     let mut excluded = 0usize;
     let mut kept_inside = false;
@@ -240,8 +254,7 @@ fn erase_dir(
         ));
     }
     crate::erase::check_interrupted()?;
-    unlink_with_random_name(path, true)?;
-    keep.done();
+    unlink_with_random_name(path, selected)?;
     Ok(false)
 }
 

@@ -2,6 +2,27 @@ use super::*;
 use std::fs::OpenOptions;
 use std::io::Write;
 
+#[test]
+fn read_only_restore_failure_keeps_the_original_error_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    fs::write(&path, b"data").unwrap();
+    let keep = ReadOnly(Some(windows::open_entry(&path).unwrap()));
+
+    let err = keep
+        .restore_after::<()>(Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "interrupted",
+        )))
+        .unwrap_err();
+
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert!(
+        err.to_string()
+            .contains("could not restore the read-only flag")
+    );
+}
+
 fn kept(path: &Path) -> ReadOnly {
     ReadOnly::clear(path).unwrap()
 }
@@ -152,6 +173,22 @@ fn path_delete_refuses_a_file_that_is_not_the_erased_one() {
     // nothing at the name to check: nothing is deleted or scheduled.
     let err = remove_entry(&stranger, id, &options()).unwrap_err();
     assert!(err.to_string().contains("could not check"), "{err}");
+}
+
+#[test]
+fn path_fallback_keeps_a_replacement_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("selected");
+    let moved = root.path().join("moved");
+    fs::create_dir(&path).unwrap();
+    let selected = windows::open_entry(&path).unwrap();
+    fs::rename(&path, &moved).unwrap();
+    fs::create_dir(&path).unwrap();
+
+    assert!(unlink_with_random_name(&path, &selected).is_err());
+    assert!(moved.is_dir());
+    assert!(path.is_dir());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
 }
 
 #[test]

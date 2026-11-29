@@ -2,6 +2,7 @@
 //! and the verbatim-prefix handling the path checks share.
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::OnceLock;
@@ -50,7 +51,7 @@ impl Protected {
     /// refuses `dir` when it is a protected directory, unless `allow`. `dir` is opened itself and not
     /// followed, so a link to a protected directory is not one. a directory that is a reparse point
     /// is refused whatever `allow` says: listing it would follow the link, and the walk never enters links.
-    pub(crate) fn check_dir(&self, dir: &Path, allow: bool) -> io::Result<()> {
+    pub(crate) fn check_dir(&self, dir: &Path, allow: bool) -> io::Result<File> {
         let handle = open_entry(dir)?;
         if is_reparse_point(&handle)? {
             return Err(io::Error::new(
@@ -58,8 +59,11 @@ impl Protected {
                 "directory is a link or reparse point, it is kept",
             ));
         }
+        if !handle.metadata()?.is_dir() {
+            return Err(io::Error::other("entry is not a directory"));
+        }
         if allow || !self.0.contains(&file_id_of(&handle)?) {
-            return Ok(());
+            return Ok(handle);
         }
         Err(io::Error::other(
             "refusing to change a protected system path (--i-know-what-i-am-doing allows it)",

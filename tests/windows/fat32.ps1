@@ -72,6 +72,12 @@ function Invoke-VolumeCheck([int]$SizeMiB) {
         if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $file)) {
             throw 'file erase on fat32 failed'
         }
+        $empty = Join-Path $target 'empty'
+        New-Item -ItemType Directory -Path $empty | Out-Null
+        & $sudo $Binary apt opt gop stop remove -r -f $empty
+        if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $empty)) {
+            throw 'directory erase on fat32 failed'
+        }
         $arguments = @(('"' + $Binary + '"'), 'apt', 'opt', 'gop', 'stop', 'remove', '--wipe-free', ('"' + $target + '"'), '-f', '-v')
         $process = Start-Process -FilePath $sudo -ArgumentList $arguments -PassThru -NoNewWindow `
             -RedirectStandardOutput $output -RedirectStandardError $errors

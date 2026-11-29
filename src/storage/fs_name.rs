@@ -96,6 +96,11 @@ pub(crate) fn opened_filesystem_name(file: &std::fs::File) -> Option<String> {
     magic_name(magic_bits(raw)).map(str::to_owned)
 }
 
+#[cfg(windows)]
+pub(crate) fn opened_filesystem_name(file: &std::fs::File) -> Option<String> {
+    crate::platform::windows::filesystem_name_of(file)
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn opened_filesystem_name(file: &std::fs::File) -> Option<String> {
     Some(

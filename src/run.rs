@@ -315,7 +315,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
         crate::ui::message!(warning, "{NAME}: warning: {warning}");
     }
 
-    let space = space_lines(dir);
+    let space = space_lines(selected.free_bytes());
 
     if cli.dry_run {
         crate::ui::section("dry run: would fill the free space of", false);
@@ -438,8 +438,8 @@ pub fn open_log(
 
 /// the space a wipe can use on this volume, for the dry run and the prompt. the run is root, so
 /// the figure includes the blocks reserved for root.
-fn space_lines(dir: &Path) -> Vec<String> {
-    match storage::free_bytes(dir) {
+fn space_lines(free_bytes: Option<u64>) -> Vec<String> {
+    match free_bytes {
         Some(0) => vec!["free space: none, a wipe would write nothing".to_owned()],
         Some(bytes) => {
             let label = if cfg!(unix) {

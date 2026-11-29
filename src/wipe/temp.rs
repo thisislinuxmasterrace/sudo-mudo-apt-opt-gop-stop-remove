@@ -1,8 +1,6 @@
 //! creates temporary fill files before any data is written to them.
 
 use std::fs::File;
-#[cfg(windows)]
-use std::fs::OpenOptions;
 use std::io;
 
 use super::Directory;
@@ -174,18 +172,7 @@ fn open_unlinked(dir: &File, name: &str) -> io::Result<File> {
 
 #[cfg(windows)]
 fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    use windows_sys::Win32::Foundation::GENERIC_WRITE;
-    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_DELETE_ON_CLOSE};
-
-    // std rejects create_new without write(true) before it looks at access_mode, which sets the real rights.
-    OpenOptions::new()
-        .write(true)
-        .access_mode(GENERIC_WRITE | DELETE)
-        .create_new(true)
-        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-        .open(dir.path.join(name))
+    super::windows::create_temporary(&dir.file, name)
 }
 
 #[cfg(all(test, unix))]

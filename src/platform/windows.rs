@@ -19,6 +19,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_WRITE_ATTRIBUTES, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx,
     FileRenameInfo, GetFileInformationByHandle, GetFinalPathNameByHandleW,
     MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW, SetFileInformationByHandle, VOLUME_NAME_DOS,
+    VOLUME_NAME_GUID,
 };
 use windows_sys::Win32::System::RestartManager::{
     CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RM_UNIQUE_PROCESS, RmEndSession, RmForceShutdown,
@@ -219,7 +220,7 @@ pub fn link_count_of(file: &File) -> io::Result<u32> {
 }
 
 /// opens `path` for attribute queries only, with full sharing. a link is opened itself unless `follow`.
-fn open_for_query(path: &Path, follow: bool) -> io::Result<File> {
+pub(crate) fn open_for_query(path: &Path, follow: bool) -> io::Result<File> {
     let flags = if follow {
         FILE_FLAG_BACKUP_SEMANTICS
     } else {
@@ -286,6 +287,14 @@ pub fn is_reparse_point(file: &File) -> io::Result<bool> {
 /// the current full path of the open file, in the `\\?\` form. it names the entry as it is now, even
 /// when the path the handle was opened with has been replaced since.
 pub fn final_path_of(file: &File) -> io::Result<PathBuf> {
+    path_with_volume(file, VOLUME_NAME_DOS)
+}
+
+pub(crate) fn volume_path_of(file: &File) -> io::Result<PathBuf> {
+    path_with_volume(file, VOLUME_NAME_GUID)
+}
+
+fn path_with_volume(file: &File, volume: u32) -> io::Result<PathBuf> {
     let mut buf = vec![0u16; 512];
     for _ in 0..PATH_ATTEMPTS {
         // safety: the handle is valid while `file` is borrowed; buf is writable for its whole length.
@@ -294,7 +303,7 @@ pub fn final_path_of(file: &File) -> io::Result<PathBuf> {
                 file.as_raw_handle(),
                 buf.as_mut_ptr(),
                 buf.len() as u32,
-                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+                FILE_NAME_NORMALIZED | volume,
             )
         } as usize;
         if len == 0 {

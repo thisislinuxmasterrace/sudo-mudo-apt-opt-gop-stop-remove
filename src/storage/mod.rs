@@ -6,6 +6,7 @@ mod flash;
 mod fs_name;
 #[cfg(target_os = "linux")]
 pub(crate) mod mountinfo;
+#[cfg(unix)]
 mod space;
 
 use std::path::{Path, PathBuf};
@@ -24,15 +25,11 @@ use flash::is_flash;
 pub(crate) use flash::medium as assessment_medium;
 #[cfg(target_os = "linux")]
 pub(crate) use flash::untrusted_reason as untrusted_medium_reason;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "linux")]
 pub(crate) use fs_name::filesystem_name as assessment_filesystem;
 pub(crate) use fs_name::filesystem_name;
-#[cfg(unix)]
 pub(crate) use fs_name::opened_filesystem_name;
 use fs_name::remote_drive;
-pub use space::free_bytes;
-#[cfg(not(unix))]
-pub use space::total_bytes;
 #[cfg(unix)]
 pub use space::{free_bytes_of_open, total_bytes_of_open};
 
@@ -151,23 +148,11 @@ fn wipe_refusal_for(kind: Kind) -> Option<&'static str> {
     }
 }
 
-/// why filling the free space of `path` is refused: network filesystems and remote drives, memory
-/// filesystems, fuse mounts and types this module cannot classify. erasing there is allowed with a
-/// warning; filling the free space is not. unix fills check the opened directory instead
-/// (`opened_wipe_refusal`), so this is the path-based check for the other platforms.
-#[cfg(not(unix))]
-pub fn wipe_refused(path: &Path) -> Option<&'static str> {
-    if remote_drive(path) {
+/// why filling the filesystem behind this directory is refused.
+pub(crate) fn opened_wipe_refusal(file: &std::fs::File, remote: bool) -> Option<&'static str> {
+    if remote {
         return Some(REFUSE_NETWORK);
     }
-    match filesystem_name(path) {
-        Some(name) => wipe_refusal_for(classify(&name)),
-        None => Some(REFUSE_UNKNOWN),
-    }
-}
-
-#[cfg(unix)]
-pub(crate) fn opened_wipe_refusal(file: &std::fs::File) -> Option<&'static str> {
     match fs_name::opened_filesystem_name(file) {
         Some(name) => wipe_refusal_for(classify(&name)),
         None => Some(REFUSE_UNKNOWN),
@@ -390,6 +375,6 @@ mod tests {
     fn a_device_filesystem_is_refused_for_a_wipe() {
         // /dev is tmpfs-like or devfs: never a filesystem this module lists as safe to fill.
         let dev_null = std::fs::File::open("/dev/null").unwrap();
-        assert!(opened_wipe_refusal(&dev_null).is_some());
+        assert!(opened_wipe_refusal(&dev_null, false).is_some());
     }
 }

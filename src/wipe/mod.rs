@@ -4,8 +4,9 @@
 mod fill;
 mod release;
 mod temp;
+#[cfg(windows)]
+mod windows;
 
-#[cfg(unix)]
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,6 @@ use crate::progress::Progress;
 /// keeps every fill file on the directory selected before confirmation.
 pub struct Directory {
     path: PathBuf,
-    #[cfg(unix)]
     file: File,
     allow_protected: bool,
     /// the directory is a protected system path that `--i-know-what-i-am-doing` let through.
@@ -28,9 +28,10 @@ impl Directory {
     pub fn open(path: &Path, allow_protected: bool) -> io::Result<Self> {
         #[cfg(unix)]
         let file = open_directory(path)?;
+        #[cfg(windows)]
+        let file = windows::open_directory(path)?;
         let mut selected = Self {
             path: path.to_path_buf(),
-            #[cfg(unix)]
             file,
             allow_protected,
             protected: false,
@@ -43,16 +44,15 @@ impl Directory {
         self.protected
     }
 
-    /// free bytes of the volume, including the blocks reserved for root. on unix from the opened
-    /// directory.
-    fn free_bytes(&self) -> Option<u64> {
+    /// free bytes of the opened volume, including the blocks reserved for root.
+    pub fn free_bytes(&self) -> Option<u64> {
         #[cfg(unix)]
         {
             crate::storage::free_bytes_of_open(&self.file)
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            crate::storage::free_bytes(&self.path)
+            windows::volume_space(&self.file).map(|(_, free)| free)
         }
     }
 
@@ -69,20 +69,21 @@ impl Directory {
                         .replacen("refusing to change", "refusing to fill", 1),
                 )
             })?;
-            if let Some(reason) = crate::storage::opened_wipe_refusal(&self.file) {
+            if let Some(reason) = crate::storage::opened_wipe_refusal(&self.file, false) {
                 return Err(io::Error::other(format!("refusing to fill {reason}")));
             }
             // with the flag the first check passes anything but a root; ask again without it.
             Ok(self.allow_protected && crate::safety::unix::check_wipe(&self.file, false).is_err())
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            let protected = crate::safety::validate_wipe_dir(&self.path, self.allow_protected)
-                .map_err(io::Error::other)?;
-            if let Some(reason) = crate::storage::wipe_refused(&self.path) {
+            let remote = windows::is_remote(&self.file)?;
+            if let Some(reason) = crate::storage::opened_wipe_refusal(&self.file, remote) {
                 return Err(io::Error::other(format!("refusing to fill {reason}")));
             }
-            Ok(protected)
+            let location = windows::checked_location(&self.file)?;
+            crate::safety::validate_wipe_location(&self.path, &location, self.allow_protected)
+                .map_err(io::Error::other)
         }
     }
 }
@@ -122,11 +123,10 @@ pub struct Outcome {
 /// the blocks reserved for root are filled too: sudo is mandatory, so this runs as root.
 pub fn wipe_selected(dir: &Directory, opts: &Options) -> io::Result<Outcome> {
     // without a readable size a pass has no bound and runs until the volume is full, as before.
-    // on unix the size comes from the retained descriptor, so a swapped path cannot change it.
     #[cfg(unix)]
     let bound = crate::storage::total_bytes_of_open(&dir.file);
-    #[cfg(not(unix))]
-    let bound = crate::storage::total_bytes(&dir.path);
+    #[cfg(windows)]
+    let bound = windows::volume_space(&dir.file).map(|(total, _)| total);
     wipe_passes(dir, opts, None, bound)
 }
 

@@ -31,7 +31,7 @@ pub(super) fn fill_pass(
 ) -> io::Result<Done> {
     #[cfg(windows)]
     // fat32 reports disk full when a write crosses its per-file limit, even with free space left.
-    let file_limit = match crate::storage::assessment_filesystem(&dir.path).as_deref() {
+    let file_limit = match crate::storage::opened_filesystem_name(&dir.file).as_deref() {
         Some("fat32") | None => Some(4 * GIB - CHUNK as u64),
         _ => None,
     };
@@ -108,6 +108,9 @@ fn fill_file(
 ) -> Result<Fill, FillError> {
     dir.check()?;
     let mut file = temp::create(dir).map_err(FillError::Create)?;
+    #[cfg(windows)]
+    // the handle fixes the directory identity, but its ancestry can change during creation.
+    dir.check()?;
     let mut buf = vec![0u8; CHUNK];
     let mut written = 0u64;
     let mut reported_gib = 0u64;

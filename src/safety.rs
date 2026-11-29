@@ -64,7 +64,7 @@ pub fn validate_target(
 /// the home directory is not checked: filling its free space changes no existing file.
 /// a symlink to a directory is accepted: only the filesystem behind it is used, nothing is removed.
 /// unix checks the retained directory descriptor instead (`safety::unix::check_wipe`).
-#[cfg(any(not(unix), test))]
+#[cfg(test)]
 pub fn validate_wipe_dir(path: &Path, allow_protected: bool) -> Result<bool, String> {
     // follows a symlink on purpose: the filesystem behind the link is the one that gets filled.
     let meta = fs::metadata(path).map_err(|err| format!("{}: {err}", crate::ui::shown(path)))?;
@@ -73,13 +73,22 @@ pub fn validate_wipe_dir(path: &Path, allow_protected: bool) -> Result<bool, Str
     }
     let location =
         fs::canonicalize(path).map_err(|err| format!("{}: {err}", crate::ui::shown(path)))?;
+    validate_wipe_location(path, &location, allow_protected)
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn validate_wipe_location(
+    path: &Path,
+    location: &Path,
+    allow_protected: bool,
+) -> Result<bool, String> {
     if location.parent().is_none() {
         return Err(format!(
             "{}: refusing to fill a filesystem root",
             crate::ui::shown(path)
         ));
     }
-    if !is_system_protected(&location) {
+    if !is_system_protected(location) {
         return Ok(false);
     }
     if allow_protected {

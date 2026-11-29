@@ -1,6 +1,8 @@
 # the windows checks, run elevated in the vm by runner.ps1: what the windows ci jobs run, plus the
 # parts hosted runners skip because they have no native sudo. `run.sh` puts the binaries next to it.
 
+param([string]$SharePath = '\\host.lan\Data')
+
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $shell = (Get-Process -Id $PID).Path
@@ -31,6 +33,14 @@ Write-Output "$([Environment]::OSVersion.VersionString)"
 Invoke-Step 'unit tests' { & (Join-Path $here 'unit.exe') }
 Invoke-Step 'invocation tests' { & (Join-Path $here 'invocation.exe') }
 Invoke-Step 'native sudo' { & "$env:SystemRoot\System32\sudo.exe" $release apt opt gop stop remove --version }
+Invoke-Step 'remote wipe refusal' {
+    $output = & "$env:SystemRoot\System32\sudo.exe" $release apt opt gop stop remove --wipe-free $SharePath --dry-run 2>&1
+    $output | Write-Output
+    if ($LASTEXITCODE -ne 1 -or ($output -join "`n") -notmatch 'refusing to fill a network filesystem') {
+        throw 'remote wipe dry run was not refused'
+    }
+    $global:LASTEXITCODE = 0
+}
 Invoke-Step 'locked file scenarios' {
     & $shell -NoProfile -File (Join-Path $here 'locks.ps1') -Binary $release
 }

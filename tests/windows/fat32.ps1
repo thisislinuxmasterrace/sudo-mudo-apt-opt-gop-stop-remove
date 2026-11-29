@@ -48,6 +48,10 @@ function Invoke-VolumeCheck([int]$SizeMiB) {
             throw 'formatted volume identity mismatch'
         }
         $root = "$($partition.DriveLetter):\"
+        $refused = & $sudo $Binary apt opt gop stop remove --wipe-free $root --dry-run 2>&1
+        if ($LASTEXITCODE -ne 1 -or ($refused -join "`n") -notmatch 'refusing to fill a filesystem root') {
+            throw 'volume root wipe dry run was not refused'
+        }
         $sentinel = Join-Path $root 'sentinel.txt'
         [System.IO.File]::WriteAllText($sentinel, 'disposable volume sentinel')
         $target = Join-Path $root 'wipe-test'

@@ -29,7 +29,7 @@ while ($true) {
                 $output = Join-Path $dir.FullName 'output.txt'
                 Push-Location -LiteralPath $work
                 try {
-                    & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $work 'job.ps1') *>&1 |
+                    & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $work 'job.ps1') -SharePath $dir.FullName *>&1 |
                         Out-File -LiteralPath $output -Encoding utf8
                     $code = $LASTEXITCODE
                 } finally {

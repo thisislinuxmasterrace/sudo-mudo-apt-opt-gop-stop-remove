@@ -259,10 +259,11 @@ fn expected_value<'a>(case: &'a Value, field: &str, color: bool, quiet: bool) ->
 fn wipe_flash_warning(color: bool, stderr: &Value) -> Value {
     let warning = "mudo: warning: <tmp>: on a flash (non-rotational) device, the device may keep old data in blocks it remapped";
     let rest = stderr.as_str().unwrap();
+    let gap = if rest.is_empty() { "" } else { "\n" };
     if color {
-        format!("\x1b[33m{warning}\x1b[0m\n{rest}").into()
+        format!("\x1b[33m{warning}\x1b[0m\n{gap}{rest}").into()
     } else {
-        format!("{warning}\n{rest}").into()
+        format!("{warning}\n{gap}{rest}").into()
     }
 }
 

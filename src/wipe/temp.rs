@@ -1,4 +1,4 @@
-//! creates the temporary fill files so that none can outlive the process.
+//! creates temporary fill files before any data is written to them.
 
 use std::fs::File;
 #[cfg(windows)]
@@ -57,6 +57,8 @@ fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
     ) {
         return open_unlinked(&dir.file, name);
     }
+    let device = fstat(&dir.file)?.st_dev;
+    let owner = geteuid().as_raw();
     let path = dir.path.join(name);
     mkdirat(&dir.file, name, Mode::S_IRWXU)?;
     let leftover = |err: nix::errno::Errno| {
@@ -65,32 +67,39 @@ fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
             crate::ui::shown(&path),
         ))
     };
-    let private = File::from(
-        openat(
-            &dir.file,
-            name,
-            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(leftover)?,
-    );
-    let opened = fstat(&private).map_err(leftover)?;
+    let created = fstatat(&dir.file, name, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(leftover)?;
+    if created.st_dev != device
+        || created.st_uid != owner
+        || SFlag::from_bits_truncate(created.st_mode) & SFlag::S_IFMT != SFlag::S_IFDIR
+        || Mode::from_bits_truncate(created.st_mode).intersects(Mode::S_IWGRP | Mode::S_IWOTH)
+    {
+        return Err(leftover(nix::errno::Errno::ESTALE));
+    }
+    let private = openat(
+        &dir.file,
+        name,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )
+    .map(File::from);
     let result = (|| {
-        if opened.st_dev != fstat(&dir.file)?.st_dev
-            || opened.st_uid != geteuid().as_raw()
+        let private = private.as_ref().map_err(|err| io::Error::from(*err))?;
+        let opened = fstat(private)?;
+        if (opened.st_dev, opened.st_ino) != (created.st_dev, created.st_ino)
+            || opened.st_uid != owner
             || Mode::from_bits_truncate(opened.st_mode).intersects(Mode::S_IWGRP | Mode::S_IWOTH)
         {
             return Err(io::Error::other("fill directory is not private"));
         }
         #[cfg(target_os = "macos")]
-        if has_extended_acl(&private)? {
+        if has_extended_acl(private)? {
             return Err(io::Error::other("fill directory has an extended acl"));
         }
-        open_unlinked(&private, "data")
+        open_unlinked(private, "data")
     })();
 
     let removed = fstatat(&dir.file, name, AtFlags::AT_SYMLINK_NOFOLLOW).and_then(|current| {
-        if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
+        if (created.st_dev, created.st_ino) != (current.st_dev, current.st_ino)
             || SFlag::from_bits_truncate(current.st_mode) & SFlag::S_IFMT != SFlag::S_IFDIR
         {
             return Err(nix::errno::Errno::ESTALE);
@@ -104,7 +113,7 @@ fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
         );
         return match result {
             Ok(_) => Err(io::Error::other(cleanup)),
-            Err(err) => Err(io::Error::new(err.kind(), format!("{err}; {cleanup}"))),
+            Err(err) => Err(io::Error::other(format!("{err}; {cleanup}"))),
         };
     }
     result
@@ -152,7 +161,11 @@ fn open_unlinked(dir: &File, name: &str) -> io::Result<File> {
     if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino) {
         return Err(io::Error::other("temporary fill entry changed"));
     }
-    unlinkat(dir, name, UnlinkatFlags::NoRemoveDir)?;
+    unlinkat(dir, name, UnlinkatFlags::NoRemoveDir).map_err(|err| {
+        io::Error::other(format!(
+            "could not unlink temporary fill file {name}: {err}"
+        ))
+    })?;
     if fstat(&file)?.st_nlink != 0 {
         return Err(io::Error::other("temporary fill file is still linked"));
     }

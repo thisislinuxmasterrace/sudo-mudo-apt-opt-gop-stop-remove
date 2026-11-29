@@ -1,25 +1,25 @@
-//! windows named data streams. enumeration is advisory; opened streams must match the base file.
+//! windows named data streams, enumerated through the retained base file or directory.
 
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
+use std::mem::{offset_of, size_of_val};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr;
 
-use windows_sys::Win32::Foundation::{ERROR_HANDLE_EOF, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    ERROR_HANDLE_EOF, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FindClose, FindFirstStreamW,
-    FindNextStreamW, FindStreamInfoStandard, GetVolumeInformationByHandleW, WIN32_FIND_STREAM_DATA,
+    FILE_STREAM_INFO, FileStreamInfo, GetFileInformationByHandleEx, GetVolumeInformationByHandleW,
 };
 use windows_sys::Win32::System::SystemServices::FILE_NAMED_STREAMS;
 
 use crate::platform::windows::file_id_of;
 
-/// the unnamed main stream, as `FindFirstStreamW` reports it.
+/// the unnamed main stream, as windows reports it.
 const DEFAULT_STREAM: &str = "::$DATA";
 /// what every stream name ends with.
 const STREAM_SUFFIX: &str = ":$DATA";
@@ -29,20 +29,7 @@ fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-struct Search(HANDLE);
-
-impl Drop for Search {
-    fn drop(&mut self) {
-        // safety: this search handle was returned by FindFirstStreamW and is closed once.
-        unsafe {
-            FindClose(self.0);
-        }
-    }
-}
-
-pub(super) fn names(path: &Path) -> io::Result<Vec<OsString>> {
-    super::check_interrupted()?;
-    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+pub(super) fn check_base_path(path: &Path) -> io::Result<()> {
     if path.components().any(|part| {
         matches!(part, std::path::Component::Normal(name)
         if name.encode_wide().any(|ch| ch == b':' as u16))
@@ -51,11 +38,11 @@ pub(super) fn names(path: &Path) -> io::Result<Vec<OsString>> {
             "name the base file, not an individual data stream",
         ));
     }
-    let file = OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-        .open(path)?;
+    Ok(())
+}
+
+pub(super) fn names(file: &File) -> io::Result<Vec<OsString>> {
+    super::check_interrupted()?;
     let mut flags = 0;
     // safety: the file handle is live, flags is writable, and unused outputs are null.
     let ok = unsafe {
@@ -76,64 +63,89 @@ pub(super) fn names(path: &Path) -> io::Result<Vec<OsString>> {
     if flags & FILE_NAMED_STREAMS == 0 {
         return Ok(Vec::new());
     }
-    let mut wide = wide;
-    wide.push(0);
-    let mut data = WIN32_FIND_STREAM_DATA::default();
-    // safety: wide is nul terminated and data is a correctly sized writable output.
-    let handle = unsafe {
-        FindFirstStreamW(
-            wide.as_ptr(),
-            FindStreamInfoStandard,
-            (&mut data as *mut WIN32_FIND_STREAM_DATA).cast(),
-            0,
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        let err = io::Error::last_os_error();
-        return if err.raw_os_error() == Some(ERROR_HANDLE_EOF as i32) {
-            Ok(Vec::new())
-        } else {
-            Err(err)
+    // file stream records require eight-byte alignment. cap the buffer and fail closed if
+    // windows cannot return the entire list within it.
+    let mut data = vec![0u64; 512];
+    loop {
+        super::check_interrupted()?;
+        let bytes = size_of_val(data.as_slice());
+        // safety: the handle is live, and the aligned, writable buffer holds bytes bytes.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileStreamInfo,
+                data.as_mut_ptr().cast(),
+                bytes as u32,
+            )
         };
+        if ok != 0 {
+            // safety: the initialized vector holds bytes readable bytes for this borrow.
+            let records = unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), bytes) };
+            return parse_records(records);
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error().map(|code| code as u32) {
+            Some(ERROR_HANDLE_EOF) => return Ok(Vec::new()),
+            Some(ERROR_MORE_DATA | ERROR_INSUFFICIENT_BUFFER) if bytes < 16 * 1024 * 1024 => {
+                data.resize(data.len() * 2, 0);
+                data.fill(0);
+            }
+            _ => return Err(error),
+        }
     }
-    let search = Search(handle);
+}
+
+fn parse_records(mut records: &[u8]) -> io::Result<Vec<OsString>> {
+    const HEADER: usize = offset_of!(FILE_STREAM_INFO, StreamName);
+    // a filesystem may represent a lone unnamed stream with a zero-length name.
+    if records.len() >= HEADER && records[..8] == [0; 8] {
+        return Ok(Vec::new());
+    }
+    let invalid = || io::Error::other("invalid data stream information; the file is kept");
     let mut names = Vec::new();
     let default_stream = utf16(DEFAULT_STREAM);
     let suffix = utf16(STREAM_SUFFIX);
     let separators = utf16("/\\:");
     loop {
         super::check_interrupted()?;
-        let end = data
-            .cStreamName
+        let (next, rest) = records.split_first_chunk::<4>().ok_or_else(invalid)?;
+        let bytes = rest.first_chunk::<4>().ok_or_else(invalid)?;
+        let next = u32::from_ne_bytes(*next) as usize;
+        let bytes = u32::from_ne_bytes(*bytes) as usize;
+        let end = HEADER.checked_add(bytes).ok_or_else(invalid)?;
+        if !bytes.is_multiple_of(2)
+            || (next != 0 && (next < end || !next.is_multiple_of(8) || next >= records.len()))
+        {
+            return Err(invalid());
+        }
+        let name: Vec<u16> = records
+            .get(HEADER..end)
+            .ok_or_else(invalid)?
+            .as_chunks::<2>()
+            .0
             .iter()
-            .position(|&c| c == 0)
-            .ok_or_else(|| io::Error::other("invalid data stream name"))?;
-        let name = &data.cStreamName[..end];
-        if name != default_stream.as_slice() {
+            .copied()
+            .map(u16::from_ne_bytes)
+            .collect();
+        if name != default_stream {
             // a named stream is `:name:$DATA`, and the name holds no path or stream separator.
             if name.len() < 8
                 || name.first() != Some(&u16::from(b':'))
                 || !name.ends_with(&suffix)
                 || name[1..name.len().saturating_sub(suffix.len())]
                     .iter()
-                    .any(|c| separators.contains(c))
+                    .any(|c| *c == 0 || separators.contains(c))
             {
                 return Err(io::Error::other(
                     "unsupported data stream name; the file is kept",
                 ));
             }
-            names.push(OsString::from_wide(name));
+            names.push(OsString::from_wide(&name));
         }
-        // safety: search is live and data is writable for the next record.
-        if unsafe { FindNextStreamW(search.0, (&mut data as *mut WIN32_FIND_STREAM_DATA).cast()) }
-            == 0
-        {
-            let err = io::Error::last_os_error();
-            if err.raw_os_error() != Some(ERROR_HANDLE_EOF as i32) {
-                return Err(err);
-            }
+        if next == 0 {
             break;
         }
+        records = &records[next..];
     }
     names.sort();
     Ok(names)
@@ -141,7 +153,8 @@ pub(super) fn names(path: &Path) -> io::Result<Vec<OsString>> {
 
 /// opens all streams before any content is touched; a locked stream keeps the entire file.
 pub(super) fn open_named(path: &Path, base: &File) -> io::Result<(Vec<OsString>, Vec<File>)> {
-    let names = names(path)?;
+    check_base_path(path)?;
+    let names = names(base)?;
     let expected = file_id_of(base)?;
     let mut files = Vec::new();
     for name in &names {
@@ -186,6 +199,35 @@ mod tests {
     }
 
     #[test]
+    fn truncated_and_overlapping_stream_records_are_refused() {
+        const HEADER: usize = offset_of!(FILE_STREAM_INFO, StreamName);
+        let mut record = [0; HEADER + 4];
+        record[4..8].copy_from_slice(&6u32.to_ne_bytes());
+        assert!(parse_records(&record).is_err());
+
+        record[..4].copy_from_slice(&8u32.to_ne_bytes());
+        record[4..8].copy_from_slice(&4u32.to_ne_bytes());
+        assert!(parse_records(&record).is_err());
+    }
+
+    #[test]
+    fn an_empty_stream_name_is_valid_only_as_the_single_record() {
+        const HEADER: usize = offset_of!(FILE_STREAM_INFO, StreamName);
+        const NEXT: usize = 40;
+        let mut records = [0; NEXT + HEADER];
+        assert!(parse_records(&records).unwrap().is_empty());
+
+        let default = utf16(DEFAULT_STREAM);
+        records[..4].copy_from_slice(&(NEXT as u32).to_ne_bytes());
+        records[4..8].copy_from_slice(&((default.len() * 2) as u32).to_ne_bytes());
+        for (offset, code) in default.into_iter().enumerate() {
+            let start = HEADER + offset * 2;
+            records[start..start + 2].copy_from_slice(&code.to_ne_bytes());
+        }
+        assert!(parse_records(&records).is_err());
+    }
+
+    #[test]
     fn named_stream_is_opened_as_the_same_file_and_kept_on_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("file");
@@ -197,7 +239,38 @@ mod tests {
         assert_eq!(names, [OsString::from(":secret:$DATA")]);
         assert_eq!(files.len(), 1);
         assert_eq!(file_id_of(&base).unwrap(), file_id_of(&files[0]).unwrap());
-        assert!(self::names(&stream).is_err());
+        assert!(open_named(&stream, &base).is_err());
         assert_eq!(std::fs::read(&stream).unwrap(), b"secret");
+    }
+
+    #[test]
+    fn stream_listing_follows_the_handle_after_a_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("original");
+        let moved = dir.path().join("moved");
+        std::fs::write(&path, b"file").unwrap();
+        std::fs::write(dir.path().join("original:retained"), b"stream").unwrap();
+        let base = crate::platform::windows::open_for_erase(&path).unwrap();
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::write(&path, b"other file").unwrap();
+        std::fs::write(dir.path().join("original:other"), b"other stream").unwrap();
+
+        assert_eq!(names(&base).unwrap(), [OsString::from(":retained:$DATA")]);
+    }
+
+    #[test]
+    fn stream_listing_grows_past_its_initial_buffer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        std::fs::write(&path, b"file").unwrap();
+        let expected: Vec<_> = (0..128)
+            .map(|index| {
+                let name = format!("stream-{index:03}");
+                std::fs::write(dir.path().join(format!("file:{name}")), b"stream").unwrap();
+                OsString::from(format!(":{name}:$DATA"))
+            })
+            .collect();
+        let base = crate::platform::windows::open_for_erase(&path).unwrap();
+        assert_eq!(names(&base).unwrap(), expected);
     }
 }

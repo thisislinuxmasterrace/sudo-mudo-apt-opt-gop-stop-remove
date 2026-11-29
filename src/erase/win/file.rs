@@ -160,11 +160,8 @@ pub(super) fn erase_open(
         return Err(io::Error::other("entry changed while it was being erased"));
     }
     let hidden = hide(&file);
-    let at = hidden
-        .as_ref()
-        .map_or(path, |hidden| hidden.hidden.as_path());
-    if let Err(err) = overwrite_all(at, &mut file, len, &names, &mut streams, opts)
-        .and_then(|()| check_interrupted())
+    if let Err(err) =
+        overwrite_all(&mut file, len, &names, &mut streams, opts).and_then(|()| check_interrupted())
     {
         return Err(keep_under_name(hidden.as_ref(), &file, err));
     }
@@ -199,9 +196,8 @@ pub(super) fn erase_open(
     Ok(())
 }
 
-/// overwrites the named streams and then the main stream. `at` is where the file is now.
+/// overwrites the named streams and then the main stream.
 fn overwrite_all(
-    at: &Path,
     file: &mut File,
     len: u64,
     names: &[OsString],
@@ -227,7 +223,7 @@ fn overwrite_all(
     }
     overwrite_in_place(file, len, opts)?;
     unchanged_len(file, len)?;
-    if streams::open_named(at, file)?.0 != names {
+    if streams::names(file)? != names {
         return Err(io::Error::other(
             "data streams changed during overwrite; the file is kept",
         ));

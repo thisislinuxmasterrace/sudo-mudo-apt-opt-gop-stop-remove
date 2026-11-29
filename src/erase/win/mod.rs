@@ -148,8 +148,9 @@ fn erase_dir(
     protected: &Protected,
 ) -> io::Result<bool> {
     // the identity of every directory the walk enters, so a protected one is kept however it is reached.
+    super::streams::check_base_path(path)?;
     let selected = protected.check_dir(path, opts.allow_protected)?;
-    if !super::streams::names(path)?.is_empty() {
+    if !super::streams::names(&selected)?.is_empty() {
         return Err(io::Error::other(
             "directory has named data streams; refusing to erase it without full stream coverage",
         ));
@@ -248,7 +249,7 @@ fn erase_dir_contents(
     if opts.verbose {
         crate::ui::message!(plain, "  removing directory {}", crate::ui::shown(path));
     }
-    if !super::streams::names(path)?.is_empty() {
+    if !super::streams::names(selected)?.is_empty() {
         return Err(io::Error::other(
             "directory acquired named data streams; the directory is kept",
         ));

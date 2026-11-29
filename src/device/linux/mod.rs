@@ -156,7 +156,10 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         for line in summary(target, facts, cli.passes) {
             crate::ui::message!(plain, "  {line}");
         }
-        let question = format!("type the device path ({}) to erase it:", target.typed);
+        let question = format!(
+            "type the device path ({}) to erase it:",
+            crate::ui::shown_str(&target.typed)
+        );
         crate::ui::message!();
         if !prompt::ask_exact(&question, &target.typed) {
             crate::ui::message!(warning, "aborted, nothing was erased.");

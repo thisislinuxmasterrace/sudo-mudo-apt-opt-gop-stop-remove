@@ -42,7 +42,8 @@ pub(super) fn summary(target: &Target, facts: &Facts, passes: u32) -> Vec<String
         if facts.partitions.is_empty() {
             lines.push("  none".to_owned());
         }
-        for (name, size) in &facts.partitions {
+        for partition in &facts.partitions {
+            let name = &partition.name;
             let points: Vec<String> = facts
                 .mounts
                 .iter()
@@ -54,7 +55,10 @@ pub(super) fn summary(target: &Target, facts: &Facts, passes: u32) -> Vec<String
             } else {
                 format!("mounted at {}", points.join(", "))
             };
-            lines.push(format!("  /dev/{name}: {}, {state}", human_bytes(*size)));
+            lines.push(format!(
+                "  /dev/{name}: {}, {state}",
+                human_bytes(partition.size)
+            ));
         }
     }
     lines.push(format!(

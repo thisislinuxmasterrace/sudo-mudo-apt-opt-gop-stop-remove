@@ -45,6 +45,8 @@ impl Rotational {
 pub(super) struct Facts {
     /// distinguishes replacement disks even if the kernel reuses their major and minor numbers.
     pub(super) disk_sequence: Option<u64>,
+    /// the start of a selected partition in 512-byte sectors.
+    start_sector: Option<u64>,
     /// bytes. zero when there is no medium.
     pub(super) size: u64,
     pub(super) logical_block: u64,
@@ -52,8 +54,7 @@ pub(super) struct Facts {
     pub(super) rotational: Rotational,
     /// why a report of "1" cannot be trusted: usb transport, removable media or a virtual disk.
     pub(super) untrusted: Option<&'static str>,
-    /// partitions of a whole disk, with their sizes in bytes.
-    pub(super) partitions: Vec<(String, u64)>,
+    pub(super) partitions: Vec<Partition>,
     /// (name of the device or partition, mount point).
     pub(super) mounts: Vec<(String, PathBuf)>,
     /// names of the devices or partitions in use as swap.
@@ -64,6 +65,14 @@ pub(super) struct Facts {
     /// use this device, and its other members are not all in the mount table (a bcachefs source lists
     /// its members joined by `:`).
     pub(super) multi_device_fs: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Partition {
+    pub(super) name: String,
+    start_sector: u64,
+    /// bytes.
+    pub(super) size: u64,
 }
 
 impl Facts {
@@ -116,6 +125,10 @@ impl Facts {
 pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
     let disk = target.disk_dir();
     let disk_sequence = read_optional_u64(&disk.join("diskseq"))?;
+    let start_sector = target
+        .partition
+        .then(|| read_u64(&target.sys.join("start")))
+        .transpose()?;
     let size = read_sectors(&target.sys)?;
     let logical_block = read_u64(&disk.join("queue/logical_block_size"))?;
     let rotational = Rotational::parse(&read_required(&disk.join("queue/rotational"))?);
@@ -149,7 +162,11 @@ pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            partitions.push((name.clone(), read_sectors(&sys)?));
+            partitions.push(Partition {
+                name: name.clone(),
+                start_sector: read_u64(&sys.join("start"))?,
+                size: read_sectors(&sys)?,
+            });
             members.push((name, sys));
         }
     }
@@ -197,6 +214,7 @@ pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
 
     Ok(Facts {
         disk_sequence,
+        start_sector,
         size,
         logical_block,
         rotational,
@@ -237,6 +255,7 @@ mod tests {
     fn facts() -> Facts {
         Facts {
             disk_sequence: None,
+            start_sector: None,
             size: 1 << 30,
             logical_block: 512,
             rotational: Rotational::Reported,
@@ -265,6 +284,19 @@ mod tests {
             ..facts()
         };
         assert_ne!(original, replacement);
+    }
+
+    #[test]
+    fn partition_start_changes_the_facts_even_when_size_is_unchanged() {
+        let before = Facts {
+            start_sector: Some(2048),
+            ..facts()
+        };
+        let after = Facts {
+            start_sector: Some(4096),
+            ..facts()
+        };
+        assert_ne!(before, after);
     }
 
     #[test]

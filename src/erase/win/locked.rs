@@ -63,7 +63,7 @@ pub(super) fn erase_locked_with(
         crate::ui::failure!(
             "{}: locked by {} (pid {})",
             crate::ui::shown(path),
-            holder.name,
+            crate::ui::shown_str(&holder.name),
             holder.pid
         );
     }
@@ -101,7 +101,7 @@ pub(super) fn erase_locked_with(
                     crate::ui::failure!(
                         "{}: still locked by {} (pid {})",
                         crate::ui::shown(path),
-                        holder.name,
+                        crate::ui::shown_str(&holder.name),
                         holder.pid
                     );
                 }

@@ -321,20 +321,9 @@ fn remove_hidden_with(
 fn put_back(parent: &File, name: &CStr, hidden: &CStr, shown: &Path) -> Result<(), PathBuf> {
     #[cfg(test)]
     seam::fire(seam::Stage::PutBack, name);
-    match rename_noreplace(parent, hidden, name) {
-        Ok(true) => return Ok(()),
-        Ok(false) => {
-            // no RENAME_NOREPLACE: check-then-rename, so a name created in between could still be
-            // replaced.
-            let name_free = matches!(
-                fstatat(parent, name, AtFlags::AT_SYMLINK_NOFOLLOW),
-                Err(Errno::ENOENT)
-            );
-            if name_free && renameat(parent, hidden, parent, name).is_ok() {
-                return Ok(());
-            }
-        }
-        Err(_) => {}
+    // the original name may have been reused, so only a no-replace rename can restore it.
+    if matches!(rename_noreplace(parent, hidden, name), Ok(true)) {
+        return Ok(());
     }
     Err(shown.with_file_name(OsStr::from_bytes(hidden.to_bytes())))
 }

@@ -23,24 +23,34 @@ nix::ioctl_read!(read_disk_sequence, 0x12, 128, u64);
 /// `allow_busy`, it is opened with `O_EXCL` too: the kernel then refuses a device that is mounted or
 /// claimed by another exclusive user, and keeps others from claiming it while it is open.
 pub(super) fn open_for_write(target: &Target, allow_busy: bool) -> Result<File, String> {
+    // verify the node without opening the device driver, then reopen that inode through procfs.
+    let node = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+        .open(&target.path)
+        .map_err(|err| open_error(&target.shown, &err))?;
+    check_node(&node, target)?;
     let access = if allow_busy {
         libc::O_DIRECT
     } else {
         libc::O_DIRECT | libc::O_EXCL
     };
-    // a replaced node must not redirect the open through a link or block it on a fifo.
-    let flags = access | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
     let file = OpenOptions::new()
         .write(true)
-        .custom_flags(flags)
-        .open(&target.path)
+        .custom_flags(access | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(format!("/proc/self/fd/{}", node.as_raw_fd()))
         .map_err(|err| open_error(&target.shown, &err))?;
+    check_node(&file, target)?;
+    Ok(file)
+}
+
+fn check_node(file: &File, target: &Target) -> Result<(), String> {
     let shown = crate::ui::shown(&target.shown);
     let meta = file.metadata().map_err(|err| format!("{shown}: {err}"))?;
     if !meta.file_type().is_block_device() || meta.rdev() != target.rdev {
         return Err(format!("{shown}: the device changed while it was opened"));
     }
-    Ok(file)
+    Ok(())
 }
 
 /// the message for a device that could not be opened. EBUSY is the kernel's refusal of an exclusive

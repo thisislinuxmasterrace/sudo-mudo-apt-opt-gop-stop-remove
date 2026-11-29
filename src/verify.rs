@@ -178,7 +178,7 @@ fn read_up_to(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
         match file.read(&mut buf[filled..]) {
             Ok(0) => break,
             Ok(n) => filled += n,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => check_interrupted()?,
             Err(err) => return Err(err),
         }
     }

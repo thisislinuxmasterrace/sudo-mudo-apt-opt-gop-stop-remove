@@ -41,6 +41,7 @@ impl Drop for Search {
 }
 
 pub(super) fn names(path: &Path) -> io::Result<Vec<OsString>> {
+    super::check_interrupted()?;
     let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     if path.components().any(|part| {
         matches!(part, std::path::Component::Normal(name)
@@ -144,6 +145,7 @@ pub(super) fn open_named(path: &Path, base: &File) -> io::Result<(Vec<OsString>,
     let expected = file_id_of(base)?;
     let mut files = Vec::new();
     for name in &names {
+        super::check_interrupted()?;
         let mut stream_path = path.as_os_str().to_os_string();
         stream_path.push(name);
         let file =
@@ -163,6 +165,7 @@ pub(super) fn open_named(path: &Path, base: &File) -> io::Result<(Vec<OsString>,
         }
         files.push(file);
     }
+    super::check_interrupted()?;
     let current = crate::platform::windows::open_for_erase(path)?;
     if file_id_of(&current)? != expected {
         return Err(io::Error::other(

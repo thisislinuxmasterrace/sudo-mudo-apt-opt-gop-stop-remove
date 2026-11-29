@@ -231,13 +231,38 @@ pub(super) fn remove_hidden(
     st: &FileStat,
     shown: &Path,
 ) -> io::Result<()> {
-    let now = fstatat(parent, hidden, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|err| {
-        let location = shown.with_file_name(OsStr::from_bytes(hidden.to_bytes()));
-        io::Error::other(format!(
-            "could not check the hidden entry {}: {err}",
-            crate::ui::shown(&location)
-        ))
-    })?;
+    remove_hidden_with(parent, name, hidden, st, shown, || {
+        fstatat(parent, hidden, AtFlags::AT_SYMLINK_NOFOLLOW)
+    })
+}
+
+fn remove_hidden_with(
+    parent: &File,
+    name: &CStr,
+    hidden: &CStr,
+    st: &FileStat,
+    shown: &Path,
+    mut inspect: impl FnMut() -> nix::Result<FileStat>,
+) -> io::Result<()> {
+    let now = match inspect() {
+        Ok(now) => now,
+        Err(err) => {
+            let location = shown.with_file_name(OsStr::from_bytes(hidden.to_bytes()));
+            let failure = io::Error::new(
+                io::Error::from(err).kind(),
+                format!(
+                    "could not check the hidden entry {}: {err}",
+                    crate::ui::shown(&location)
+                ),
+            );
+            // a transient lookup failure can leave the entry staged. only restore a known inode.
+            return Err(if inspect().is_ok_and(|now| same_entry(&now, st)) {
+                restore_name(parent, name, hidden, shown, failure)
+            } else {
+                failure
+            });
+        }
+    };
     if !same_entry(&now, st) {
         return Err(io::Error::other("entry changed while it was being erased"));
     }
@@ -462,6 +487,34 @@ pub(super) mod seam {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transient_hidden_lookup_error_restores_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data");
+        std::fs::write(&path, b"data").unwrap();
+        let parent = File::open(dir.path()).unwrap();
+        let st = fstatat(&parent, c"data", AtFlags::AT_SYMLINK_NOFOLLOW).unwrap();
+        let hidden = hide_entry(&parent, c"data", &st, &path).unwrap();
+        let mut first = true;
+
+        let error = remove_hidden_with(&parent, c"data", &hidden, &st, &path, || {
+            if std::mem::take(&mut first) {
+                Err(Errno::EIO)
+            } else {
+                fstatat(&parent, hidden.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW)
+            }
+        })
+        .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("could not check the hidden entry")
+        );
+        assert_eq!(std::fs::read(path).unwrap(), b"data");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

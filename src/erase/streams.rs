@@ -87,7 +87,14 @@ pub(super) fn names(file: &File) -> io::Result<Vec<OsString>> {
         match error.raw_os_error().map(|code| code as u32) {
             Some(ERROR_HANDLE_EOF) => return Ok(Vec::new()),
             Some(ERROR_MORE_DATA | ERROR_INSUFFICIENT_BUFFER) if bytes < 16 * 1024 * 1024 => {
-                data.resize(data.len() * 2, 0);
+                let words = data.len();
+                data.try_reserve_exact(words).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::OutOfMemory,
+                        "could not allocate the data stream information buffer",
+                    )
+                })?;
+                data.resize(words * 2, 0);
                 data.fill(0);
             }
             _ => return Err(error),

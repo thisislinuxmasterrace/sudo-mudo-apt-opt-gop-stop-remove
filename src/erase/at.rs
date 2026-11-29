@@ -86,12 +86,26 @@ fn mount_id(file: &File) -> io::Result<Option<u64>> {
         Ok(_) => {
             // safety: a successful statx call initializes the structure.
             let stat = unsafe { stat.assume_init() };
-            Ok((stat.stx_mask & libc::STATX_MNT_ID != 0).then_some(stat.stx_mnt_id))
+            if stat.stx_mask & libc::STATX_MNT_ID != 0 {
+                return Ok(Some(stat.stx_mnt_id));
+            }
         }
-        // the callers also check the device id and mount table when statx is unavailable.
-        Err(Errno::ENOSYS | Errno::EINVAL | Errno::EPERM) => Ok(None),
-        Err(err) => Err(err.into()),
+        Err(Errno::ENOSYS | Errno::EINVAL | Errno::EPERM) => {}
+        Err(err) => return Err(err.into()),
     }
+    // older kernels and sandboxed processes may still have fdinfo when statx is unavailable.
+    // without either, callers also check the device id and mount table.
+    Ok(mount_id_from_fdinfo(file))
+}
+
+#[cfg(target_os = "linux")]
+fn mount_id_from_fdinfo(file: &File) -> Option<u64> {
+    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd())).ok()?;
+    info.lines()
+        .find_map(|line| line.strip_prefix("mnt_id:"))?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// true when `now` is the entry `st` describes: same device, inode and file type.
@@ -448,6 +462,17 @@ pub(super) mod seam {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fdinfo_finds_the_mount_of_an_open_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = File::open(dir.path()).unwrap();
+        let child = File::create(dir.path().join("child")).unwrap();
+        let id = mount_id_from_fdinfo(&parent).unwrap();
+        assert_eq!(mount_id_from_fdinfo(&child), Some(id));
+        assert_eq!(mount_id(&parent).unwrap(), Some(id));
+    }
 
     #[test]
     fn rename_noreplace_refuses_a_taken_name_and_keeps_both_entries() {

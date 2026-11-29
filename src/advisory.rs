@@ -25,7 +25,7 @@ pub(crate) fn checked_output(command: &mut Command) -> Result<(ExitStatus, Vec<u
     output_with_timeout(command, Duration::from_secs(2))
 }
 
-fn output_with_timeout(
+pub(crate) fn output_with_timeout(
     command: &mut Command,
     timeout: Duration,
 ) -> Result<(ExitStatus, Vec<u8>), Failure> {

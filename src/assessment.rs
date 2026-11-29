@@ -10,6 +10,45 @@ use crate::{json, storage};
 #[cfg(windows)]
 mod windows;
 
+/// storage observations collected separately from erase diagnostics.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct StorageObservation {
+    pub(crate) volume: storage::facts::VolumeFacts,
+    #[cfg(any(target_os = "macos", windows))]
+    pub(crate) placeholder: storage::facts::Evidence<storage::facts::Placeholder>,
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn observe_storage(path: &Path) -> StorageObservation {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return StorageObservation::default();
+    };
+    if metadata.is_symlink() || !(metadata.is_file() || metadata.is_dir()) {
+        return StorageObservation::default();
+    }
+    StorageObservation {
+        volume: storage::facts::volume_at(path),
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn observe_storage(path: &Path) -> StorageObservation {
+    let Some(entry) = storage::facts::placeholder_entry_at(path).filter(|entry| !entry.skip) else {
+        return StorageObservation::default();
+    };
+    let volume =
+        if entry.reparse || matches!(entry.evidence, storage::facts::Evidence::Reported { .. }) {
+            storage::facts::VolumeFacts::default()
+        } else {
+            storage::facts::volume_at(path)
+        };
+    StorageObservation {
+        volume,
+        placeholder: entry.evidence,
+    }
+}
+
 /// how far an erase can be trusted for an object. an assessment is never better than weak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verdict {

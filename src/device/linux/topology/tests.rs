@@ -100,6 +100,10 @@ fn resolves_partition_and_device_mapper_edges_without_following_siblings() {
     );
     assert_eq!(graph.links[&block("8:1")].len(), 1);
     assert_eq!(
+        graph.backing_devices(&block("253:1")),
+        [number("8:0"), number("253:0"), number("253:1")].into()
+    );
+    assert_eq!(
         graph.indirect_mount_points(),
         ["/alias mount", "/logical", "/other", "/raw"]
             .map(Path::new)
@@ -230,6 +234,10 @@ fn a_btrfs_mount_on_one_member_is_visible_from_the_other() {
     assert_eq!(graph.indirect_mount_points(), [Path::new("/btrfs")].into());
     assert!(graph.reaches_multi_device_filesystem());
     assert!(graph.gaps.is_empty());
+    assert_eq!(
+        graph.backing_devices(&group),
+        [number("8:0"), number("8:16")].into()
+    );
     assert!(
         !fixture
             .graph("8:32", mounts)

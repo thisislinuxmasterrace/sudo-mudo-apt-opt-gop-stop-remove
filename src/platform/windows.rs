@@ -513,7 +513,7 @@ fn move_file_delay_until_reboot(wide: &[u16]) -> io::Result<()> {
 }
 
 /// nul-terminated UTF-16 form of `s`.
-fn wide_nul(s: impl AsRef<OsStr>) -> Vec<u16> {
+pub(crate) fn wide_nul(s: impl AsRef<OsStr>) -> Vec<u16> {
     let s: &OsStr = s.as_ref();
     s.encode_wide().chain(once(0)).collect()
 }

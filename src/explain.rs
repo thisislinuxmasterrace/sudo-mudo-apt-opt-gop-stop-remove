@@ -16,6 +16,33 @@ pub(crate) struct Targets<'a> {
     pub excludes: &'a [String],
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct StorageObservations {
+    /// one observation per explicitly selected path, in argument order.
+    pub(crate) entries: Vec<crate::assessment::StorageObservation>,
+    #[cfg(any(target_os = "macos", windows))]
+    pub(crate) placeholders: storage::facts::PlaceholderTally,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[expect(dead_code, reason = "reserved for future user-facing reporting")]
+pub(crate) fn observe_storage(targets: &Targets<'_>) -> StorageObservations {
+    StorageObservations {
+        entries: targets
+            .paths
+            .iter()
+            .map(|path| crate::assessment::observe_storage(path))
+            .collect(),
+        #[cfg(any(target_os = "macos", windows))]
+        placeholders: storage::facts::count_placeholders(
+            targets.paths,
+            targets.recursive,
+            targets.excludes,
+        ),
+    }
+}
+
 const GENERAL: &str = "  - an overwrite is best effort: it replaces what the filesystem keeps for this name, not copies made elsewhere. a disk that held secrets is best protected by full-disk encryption whose key is destroyed. nothing printed here proves that data is unrecoverable.";
 
 const REWRITE_HISTORY: &str = "to remove them, rewrite history in a fresh clone (for example `git filter-repo --path <file> --invert-paths`), then run `git reflog expire --expire=now --all` and `git gc --prune=now`. clones and remotes keep their own copies.";

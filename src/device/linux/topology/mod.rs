@@ -141,7 +141,7 @@ pub(crate) enum Gap {
 
 #[derive(Debug)]
 pub(crate) struct Topology {
-    pub(crate) target: DeviceNumber,
+    pub(crate) target: Option<DeviceNumber>,
     pub(crate) nodes: BTreeMap<NodeId, Node>,
     pub(crate) links: BTreeMap<NodeId, BTreeSet<Link>>,
     /// a missing edge or mount is not evidence of non-use.
@@ -153,10 +153,7 @@ impl Topology {
     /// are read separately, so the observation does not certify a stable topology.
     #[cfg_attr(
         not(test),
-        expect(
-            dead_code,
-            reason = "wired by the 0.3 user-facing follow-up, see the knowledge base"
-        )
+        expect(dead_code, reason = "reserved for future user-facing reporting")
     )]
     pub(crate) fn resolve(path: &Path) -> io::Result<Self> {
         let target = DeviceNumber::from_block_node(path)?;
@@ -165,19 +162,25 @@ impl Topology {
     }
 
     fn read(target: DeviceNumber, sys: &Path, mount_table: Option<&[u8]>) -> io::Result<Self> {
-        let mut topology = Self {
-            target,
-            nodes: BTreeMap::new(),
-            links: BTreeMap::new(),
-            gaps: BTreeSet::new(),
-        };
-        sysfs::collect(sys, &mut topology)?;
+        let mut topology = Self::read_inventory(sys, mount_table)?;
         if !topology.nodes.contains_key(&NodeId::Block(target)) {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "target is absent from sysfs",
             ));
         }
+        topology.target = Some(target);
+        Ok(topology)
+    }
+
+    fn read_inventory(sys: &Path, mount_table: Option<&[u8]>) -> io::Result<Self> {
+        let mut topology = Self {
+            target: None,
+            nodes: BTreeMap::new(),
+            links: BTreeMap::new(),
+            gaps: BTreeSet::new(),
+        };
+        sysfs::collect(sys, &mut topology)?;
         let mounts = mount_table.and_then(|table| mountinfo::parse(table).ok());
         if mounts.is_none() {
             topology.gaps.insert(Gap::MountTable);
@@ -323,7 +326,10 @@ impl Topology {
 
     fn reachable(&self) -> BTreeSet<NodeId> {
         let mut visited = BTreeSet::new();
-        let mut pending = vec![(NodeId::Block(self.target), false)];
+        let Some(target) = self.target else {
+            return BTreeSet::new();
+        };
+        let mut pending = vec![(NodeId::Block(target), false)];
         while let Some((id, parent_only)) = pending.pop() {
             if !visited.insert((id.clone(), parent_only)) {
                 continue;
@@ -352,15 +358,12 @@ impl Topology {
     /// mounted uses reached through partitions, whole-disk consumers, holders or filesystems.
     #[cfg_attr(
         not(test),
-        expect(
-            dead_code,
-            reason = "wired by the 0.3 user-facing follow-up, see the knowledge base"
-        )
+        expect(dead_code, reason = "reserved for future user-facing reporting")
     )]
     pub(crate) fn indirect_mount_points(&self) -> BTreeSet<&Path> {
         self.reachable()
             .iter()
-            .filter(|id| **id != NodeId::Block(self.target))
+            .filter(|id| Some(*id) != self.target.map(NodeId::Block).as_ref())
             .filter_map(|id| self.nodes.get(id))
             .flat_map(|node| node.mounts.iter().map(PathBuf::as_path))
             .collect()
@@ -369,10 +372,7 @@ impl Topology {
     /// an observed member path to an active filesystem with multiple members or vdevs.
     #[cfg_attr(
         not(test),
-        expect(
-            dead_code,
-            reason = "wired by the 0.3 user-facing follow-up, see the knowledge base"
-        )
+        expect(dead_code, reason = "reserved for future user-facing reporting")
     )]
     pub(crate) fn reaches_multi_device_filesystem(&self) -> bool {
         self.reachable()
@@ -383,6 +383,48 @@ impl Topology {
                 NodeKind::Zfs { vdevs } => vdevs.len() > 1,
                 _ => false,
             })
+    }
+
+    pub(crate) fn from_mount(mount: &Entry, table: &[u8]) -> io::Result<(Self, NodeId)> {
+        let graph = Self::read_inventory(Path::new("/sys"), Some(table))?;
+        let source = graph.mount_source(mount).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "mount source is absent from the inventory",
+            )
+        })?;
+        Ok((graph, source))
+    }
+
+    /// block queues below a selected consumer, including partition parents and all known members.
+    pub(crate) fn backing_devices(&self, source: &NodeId) -> BTreeSet<DeviceNumber> {
+        let mut incoming: BTreeMap<&NodeId, Vec<&NodeId>> = BTreeMap::new();
+        for (backing, links) in &self.links {
+            for link in links {
+                incoming.entry(&link.consumer).or_default().push(backing);
+            }
+        }
+        let mut pending = vec![source];
+        let mut seen = BTreeSet::new();
+        let mut devices = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if let NodeId::Block(number) = id
+                && !matches!(
+                    self.nodes.get(id).map(|node| &node.kind),
+                    Some(NodeKind::Partition { .. })
+                )
+            {
+                // partitions share their parent's queue.
+                devices.insert(*number);
+            }
+            if let Some(parents) = incoming.get(id) {
+                pending.extend(parents);
+            }
+        }
+        devices
     }
 }
 

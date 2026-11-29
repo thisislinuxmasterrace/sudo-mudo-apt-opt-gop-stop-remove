@@ -2,6 +2,8 @@
 
 mod compression;
 mod crypt;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) mod facts;
 mod flash;
 mod fs_name;
 #[cfg(target_os = "linux")]

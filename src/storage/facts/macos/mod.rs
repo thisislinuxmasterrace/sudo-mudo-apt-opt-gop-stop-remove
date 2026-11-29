@@ -1,0 +1,275 @@
+mod plist;
+
+use std::collections::BTreeSet;
+use std::ffi::{CString, OsString, c_int};
+use std::mem::MaybeUninit;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::{Evidence, Placeholder, PlaceholderEntry, Protection, Source, VolumeFacts, VolumeId};
+use crate::advisory;
+
+// the darwin sys/stat.h flag is not yet exported by libc.
+const SF_DATALESS: u32 = 0x4000_0000;
+
+// darwin sys/resource.h values and functions not exported by libc.
+const IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES: c_int = 3;
+const IOPOL_SCOPE_THREAD: c_int = 1;
+const IOPOL_MATERIALIZE_DATALESS_FILES_OFF: c_int = 1;
+
+unsafe extern "C" {
+    fn getiopolicy_np(kind: c_int, scope: c_int) -> c_int;
+    fn setiopolicy_np(kind: c_int, scope: c_int, policy: c_int) -> c_int;
+}
+
+pub(super) fn without_materializing<T>(f: impl FnOnce() -> T) -> Option<T> {
+    struct RestorePolicy(c_int);
+
+    impl Drop for RestorePolicy {
+        fn drop(&mut self) {
+            // safety: the saved policy was read from this thread for the same policy type.
+            unsafe {
+                setiopolicy_np(
+                    IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES,
+                    IOPOL_SCOPE_THREAD,
+                    self.0,
+                );
+            }
+        }
+    }
+
+    // safety: the type and scope select the current thread's dataless-file policy.
+    let previous = unsafe {
+        getiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES,
+            IOPOL_SCOPE_THREAD,
+        )
+    };
+    if previous < 0 {
+        return None;
+    }
+    if previous == IOPOL_MATERIALIZE_DATALESS_FILES_OFF {
+        return Some(f());
+    }
+    // safety: off is a valid setting for this thread-scoped policy.
+    if unsafe {
+        setiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES,
+            IOPOL_SCOPE_THREAD,
+            IOPOL_MATERIALIZE_DATALESS_FILES_OFF,
+        )
+    } != 0
+    {
+        return None;
+    }
+    let _restore = RestorePolicy(previous);
+    Some(f())
+}
+
+pub(super) fn entry_at(path: &Path) -> Option<PlaceholderEntry> {
+    let stat = without_materializing(|| nix::sys::stat::lstat(path))?.ok()?;
+    let kind = stat.st_mode & libc::S_IFMT;
+    Some(PlaceholderEntry {
+        evidence: placeholder_flags(stat.st_flags),
+        directory: kind == libc::S_IFDIR,
+        skip: !matches!(kind, libc::S_IFREG | libc::S_IFDIR),
+        reparse: false,
+        device: stat.st_dev as u64,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn placeholder_at(path: &Path) -> Evidence<Placeholder> {
+    entry_at(path).map_or(Evidence::Unknown, |entry| entry.evidence)
+}
+
+fn placeholder_flags(flags: u32) -> Evidence<Placeholder> {
+    if flags & SF_DATALESS != 0 {
+        Evidence::reported(Placeholder::Dataless, Source::DarwinDatalessFlag)
+    } else {
+        Evidence::Unknown
+    }
+}
+
+struct Volume {
+    device: String,
+    mount: PathBuf,
+    apfs: bool,
+}
+
+fn volume(path: &Path) -> Option<Volume> {
+    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stat = MaybeUninit::<libc::statfs>::uninit();
+    if without_materializing(|| {
+        // safety: path is nul-terminated and stat points to a writable statfs object.
+        unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) }
+    })? != 0
+    {
+        return None;
+    }
+    // safety: statfs succeeded and initialized the structure.
+    let stat = unsafe { stat.assume_init() };
+    if stat.f_flags & libc::MNT_LOCAL as u32 == 0 {
+        return None;
+    }
+    let terminated = |raw: &[libc::c_char]| -> Option<Vec<u8>> {
+        let len = raw.iter().position(|&byte| byte == 0)?;
+        Some(raw[..len].iter().map(|&byte| byte as u8).collect())
+    };
+    let source = terminated(&stat.f_mntfromname)?;
+    let source = source.rsplit(|&byte| byte == b'@').next()?;
+    let device = std::str::from_utf8(source.strip_prefix(b"/dev/")?).ok()?;
+    if !disk_identifier(device) {
+        return None;
+    }
+    let mount = PathBuf::from(OsString::from_vec(terminated(&stat.f_mntonname)?));
+    if !mount.is_absolute() {
+        return None;
+    }
+    Some(Volume {
+        device: device.to_owned(),
+        mount,
+        apfs: terminated(&stat.f_fstypename)? == b"apfs",
+    })
+}
+
+fn disk_identifier(value: &str) -> bool {
+    value.strip_prefix("disk").is_some_and(|rest| {
+        rest.split('s')
+            .all(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
+    })
+}
+
+fn checked(command: &mut Command) -> Option<Vec<u8>> {
+    let (status, bytes) = advisory::checked_output(command.env("LC_ALL", "C")).ok()?;
+    status.success().then_some(bytes)
+}
+
+pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
+    let volume = volume(path)?;
+    let info = checked(Command::new("/usr/sbin/diskutil").args(["info", "-plist", &volume.device]));
+    let (solid_state, protection) = info
+        .as_deref()
+        .and_then(|bytes| disk_facts(bytes, &volume.device, volume.apfs))
+        .unwrap_or_default();
+    let snapshots = if volume.apfs {
+        volume_snapshots(&volume).unwrap_or_default()
+    } else {
+        Evidence::Unknown
+    };
+    Some(VolumeFacts {
+        volume: Some(VolumeId::Darwin {
+            device: volume.device,
+            mount: volume.mount,
+        }),
+        solid_state,
+        snapshots,
+        protection,
+    })
+}
+
+fn disk_facts(
+    bytes: &[u8],
+    device: &str,
+    apfs: bool,
+) -> Option<(Evidence<()>, Evidence<Protection>)> {
+    let plist = plist::Plist::parse(bytes)?;
+    let info = plist.root();
+    if info.get("DeviceIdentifier")?.string()? != device {
+        return None;
+    }
+    let solid_state = if info.get("SolidState").and_then(plist::Value::boolean) == Some(true) {
+        Evidence::reported((), Source::DiskutilSolidState)
+    } else {
+        Evidence::Unknown
+    };
+    let protection = if apfs {
+        info.get("FileVault")
+            .and_then(plist::Value::boolean)
+            .map(|enabled| {
+                if enabled {
+                    Protection::Enabled
+                } else {
+                    Protection::Disabled
+                }
+            })
+            .map_or(Evidence::Unknown, |value| {
+                Evidence::reported(value, Source::DiskutilFileVault)
+            })
+    } else {
+        Evidence::Unknown
+    };
+    Some((solid_state, protection))
+}
+
+fn volume_snapshots(volume: &Volume) -> Option<Evidence<usize>> {
+    let bytes = checked(
+        Command::new("/usr/bin/tmutil")
+            .arg("listlocalsnapshots")
+            .arg(&volume.mount),
+    )?;
+    snapshot_count(&bytes, &volume.mount, || {
+        checked(Command::new("/usr/sbin/diskutil").args([
+            "apfs",
+            "listSnapshots",
+            "-plist",
+            &volume.device,
+        ]))
+    })
+}
+
+fn snapshot_count(
+    tmutil: &[u8],
+    mount: &Path,
+    diskutil: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<Evidence<usize>> {
+    let (group, names) = tmutil_names(tmutil, mount)?;
+    if !group {
+        return Some(Evidence::reported(names.len(), Source::Tmutil));
+    }
+    // diskutil lists snapshots for the selected APFS member, including manual snapshots
+    // that may be absent from the volume group report.
+    let count = diskutil_snapshot_names(&diskutil()?)?.len();
+    Some(Evidence::reported(count, Source::TmutilAndDiskutil))
+}
+
+fn tmutil_names<'a>(bytes: &'a [u8], mount: &Path) -> Option<(bool, BTreeSet<&'a str>)> {
+    let mut lines = std::str::from_utf8(bytes).ok()?.lines();
+    let header = lines.next()?.strip_suffix(':')?;
+    let (group, target) = match header.strip_prefix("Snapshots for volume group containing disk ") {
+        Some(path) => (true, path),
+        None => (false, header.strip_prefix("Snapshots for disk ")?),
+    };
+    if Path::new(target) != mount {
+        return None;
+    }
+    let snapshots = lines
+        .filter(|line| !line.is_empty())
+        .map(|name| {
+            (name.starts_with("com.apple.")
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')))
+            .then_some(name)
+        })
+        .collect::<Option<_>>()?;
+    Some((group, snapshots))
+}
+
+fn diskutil_snapshot_names(bytes: &[u8]) -> Option<BTreeSet<String>> {
+    let plist = plist::Plist::parse(bytes)?;
+    let snapshots = plist.root().get("Snapshots")?;
+    (0..snapshots.len()?)
+        .map(|index| {
+            let snapshot = snapshots.at(index)?;
+            snapshot
+                .get("Name")
+                .or_else(|| snapshot.get("SnapshotName"))?
+                .string()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

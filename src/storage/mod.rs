@@ -27,6 +27,8 @@ pub(crate) use flash::untrusted_reason as untrusted_medium_reason;
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) use fs_name::filesystem_name as assessment_filesystem;
 pub(crate) use fs_name::filesystem_name;
+#[cfg(unix)]
+pub(crate) use fs_name::opened_filesystem_name;
 use fs_name::remote_drive;
 pub use space::free_bytes;
 #[cfg(not(unix))]

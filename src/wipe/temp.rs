@@ -44,22 +44,118 @@ fn create_unnamed(dir: &Directory) -> io::Result<Option<File>> {
 
 #[cfg(unix)]
 fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
-    use nix::fcntl::{OFlag, openat};
-    use nix::sys::stat::Mode;
+    use nix::fcntl::{AtFlags, OFlag, openat};
+    use nix::sys::stat::{Mode, SFlag, fstat, fstatat, mkdirat};
+    use nix::unistd::geteuid;
+    use nix::unistd::{UnlinkatFlags, unlinkat};
+
+    // fat permissions are set at mount time. it can also fail to allocate a directory
+    // when there is still room for an empty file entry.
+    if matches!(
+        crate::storage::opened_filesystem_name(&dir.file).as_deref(),
+        Some("vfat" | "msdos" | "exfat")
+    ) {
+        return open_unlinked(&dir.file, name);
+    }
+    let path = dir.path.join(name);
+    mkdirat(&dir.file, name, Mode::S_IRWXU)?;
+    let leftover = |err: nix::errno::Errno| {
+        io::Error::other(format!(
+            "{err}; could not check private fill directory {}",
+            crate::ui::shown(&path),
+        ))
+    };
+    let private = File::from(
+        openat(
+            &dir.file,
+            name,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(leftover)?,
+    );
+    let opened = fstat(&private).map_err(leftover)?;
+    let result = (|| {
+        if opened.st_dev != fstat(&dir.file)?.st_dev
+            || opened.st_uid != geteuid().as_raw()
+            || Mode::from_bits_truncate(opened.st_mode).intersects(Mode::S_IWGRP | Mode::S_IWOTH)
+        {
+            return Err(io::Error::other("fill directory is not private"));
+        }
+        #[cfg(target_os = "macos")]
+        if has_extended_acl(&private)? {
+            return Err(io::Error::other("fill directory has an extended acl"));
+        }
+        open_unlinked(&private, "data")
+    })();
+
+    let removed = fstatat(&dir.file, name, AtFlags::AT_SYMLINK_NOFOLLOW).and_then(|current| {
+        if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
+            || SFlag::from_bits_truncate(current.st_mode) & SFlag::S_IFMT != SFlag::S_IFDIR
+        {
+            return Err(nix::errno::Errno::ESTALE);
+        }
+        unlinkat(&dir.file, name, UnlinkatFlags::RemoveDir)
+    });
+    if let Err(err) = removed {
+        let cleanup = format!(
+            "could not remove private fill directory {}: {err}",
+            crate::ui::shown(&path),
+        );
+        return match result {
+            Ok(_) => Err(io::Error::other(cleanup)),
+            Err(err) => Err(io::Error::new(err.kind(), format!("{err}; {cleanup}"))),
+        };
+    }
+    result
+}
+
+#[cfg(target_os = "macos")]
+fn has_extended_acl(file: &File) -> io::Result<bool> {
+    use libc::{c_int, c_void};
+    use std::os::fd::AsRawFd;
+
+    const ACL_TYPE_EXTENDED: c_int = 0x100;
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: c_int, kind: c_int) -> *mut c_void;
+        fn acl_free(acl: *mut c_void) -> c_int;
+    }
+
+    // safety: file keeps the directory descriptor open for the acl query.
+    let acl = unsafe { acl_get_fd_np(file.as_raw_fd(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        let err = io::Error::last_os_error();
+        return match err.raw_os_error() {
+            Some(libc::ENOENT | libc::ENOTSUP) => Ok(false),
+            _ => Err(err),
+        };
+    }
+    // safety: the non-null acl is owned by this call and freed once.
+    unsafe { acl_free(acl) };
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn open_unlinked(dir: &File, name: &str) -> io::Result<File> {
+    use nix::fcntl::{AtFlags, OFlag, openat};
+    use nix::sys::stat::{Mode, fstat, fstatat};
     use nix::unistd::{UnlinkatFlags, unlinkat};
 
     let file = File::from(openat(
-        &dir.file,
+        dir,
         name,
         OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_CLOEXEC,
         Mode::S_IRUSR | Mode::S_IWUSR,
     )?);
-    unlinkat(&dir.file, name, UnlinkatFlags::NoRemoveDir).map_err(|err| {
-        io::Error::other(format!(
-            "{err}; leftover file {}",
-            crate::ui::shown(&dir.path.join(name))
-        ))
-    })?;
+    let opened = fstat(&file)?;
+    let current = fstatat(dir, name, AtFlags::AT_SYMLINK_NOFOLLOW)?;
+    if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino) {
+        return Err(io::Error::other("temporary fill entry changed"));
+    }
+    unlinkat(dir, name, UnlinkatFlags::NoRemoveDir)?;
+    if fstat(&file)?.st_nlink != 0 {
+        return Err(io::Error::other("temporary fill file is still linked"));
+    }
     Ok(file)
 }
 

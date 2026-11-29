@@ -7,6 +7,7 @@ mod mounts;
 mod summary;
 mod sysfs;
 mod target;
+pub(crate) mod topology;
 mod write;
 
 use std::io::{self, IsTerminal};

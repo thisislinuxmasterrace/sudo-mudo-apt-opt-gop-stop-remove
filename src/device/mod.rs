@@ -11,7 +11,7 @@ use crate::{EXIT_INVALID, NAME};
 #[cfg(target_os = "linux")]
 mod advice;
 #[cfg(target_os = "linux")]
-mod linux;
+pub(crate) mod linux;
 
 /// true when the paths name devices. a run that mixes devices with other paths is refused, and so is a
 /// symbolic link to a block device: the error is returned for the caller to print, before anything is done.

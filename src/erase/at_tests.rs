@@ -39,6 +39,53 @@ fn fdinfo_finds_the_mount_of_an_open_file() {
     assert_eq!(mount_id(&parent).unwrap(), Some(id));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn an_opened_bind_mount_is_refused_even_with_the_same_inode() {
+    use std::process::{Command, Stdio};
+
+    struct Mounted(PathBuf);
+    impl Drop for Mounted {
+        fn drop(&mut self) {
+            let _ = Command::new("umount")
+                .args(["-l", "--"])
+                .arg(&self.0)
+                .status();
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("child");
+    std::fs::create_dir(&path).unwrap();
+    let parent = File::open(root.path()).unwrap();
+    let st = fstatat(&parent, c"child", AtFlags::AT_SYMLINK_NOFOLLOW).unwrap();
+    let mounted = Command::new("mount")
+        .args(["--bind", "--"])
+        .args([&path, &path])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !mounted {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "could not set up the bind mount"
+        );
+        return;
+    }
+    let _mounted = Mounted(path);
+    let current = fstatat(&parent, c"child", AtFlags::AT_SYMLINK_NOFOLLOW).unwrap();
+    assert!(same_entry(&current, &st));
+
+    let error = open_checked(
+        &parent,
+        c"child",
+        OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        &st,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("mount point"));
+}
+
 #[test]
 fn rename_noreplace_refuses_a_taken_name_and_keeps_both_entries() {
     let dir = tempfile::tempdir().unwrap();

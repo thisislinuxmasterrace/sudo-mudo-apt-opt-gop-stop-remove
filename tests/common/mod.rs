@@ -35,6 +35,10 @@ pub fn run_in(cwd: Option<&Path>, args: &[&str], stdin: &str) -> Output {
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
+    capture(&mut command, stdin)
+}
+
+pub fn capture(command: &mut Command, stdin: &str) -> Output {
     let mut child = command.spawn().expect("failed to start binary");
     // a binary that rejects its arguments may exit before it reads stdin; the write then fails with a broken pipe.
     match child.stdin.take().unwrap().write_all(stdin.as_bytes()) {

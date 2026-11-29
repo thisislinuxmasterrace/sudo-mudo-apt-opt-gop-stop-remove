@@ -4,6 +4,8 @@
 mod unix;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) mod windows_sudo;
 
 #[cfg(unix)]
 pub(crate) use unix::{run_as_sudo_user, sudo_home};

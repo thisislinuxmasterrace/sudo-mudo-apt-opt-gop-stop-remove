@@ -17,50 +17,48 @@ use crate::erase::{Options, streams};
 
 /// the read-only flag cleared before an erase. it is put back when the guard is dropped, unless
 /// `done` was called because the entry is gone, so an entry that stays keeps its flag.
-pub(super) struct ReadOnly {
-    /// where the entry is now: its own path, or the hidden name while it is renamed.
-    at: PathBuf,
-    cleared: bool,
-}
+pub(super) struct ReadOnly(Option<File>);
 
 impl ReadOnly {
     pub(super) fn clear(path: &Path) -> io::Result<Self> {
-        Ok(Self {
-            cleared: make_writable(path)?,
-            at: path.to_path_buf(),
-        })
+        let meta = fs::symlink_metadata(path)?;
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::other(
+                "refusing to change permissions of a symbolic link",
+            ));
+        }
+        if crate::entry::is_unsupported_reparse(&meta) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "unsupported reparse point, refusing to change permissions",
+            ));
+        }
+        if !meta.permissions().readonly() {
+            return Ok(Self(None));
+        }
+        let entry = windows::open_entry(path)?;
+        let writable_attrs = windows::open_for_attribute_update(path)?;
+        if windows::file_id_of(&entry)? != windows::file_id_of(&writable_attrs)?
+            || windows::is_reparse_point(&writable_attrs)?
+        {
+            return Err(io::Error::other("entry changed while it was being erased"));
+        }
+        let cleared = windows::set_readonly(&writable_attrs, false)?;
+        Ok(Self(cleared.then_some(writable_attrs)))
     }
 
-    fn moved(&mut self, to: &Path) {
-        to.clone_into(&mut self.at);
-    }
-
-    /// the entry was deleted, or what is at its place is not it any more: there is nothing to put the
-    /// flag back on.
+    /// the entry was deleted or marked for deletion.
     pub(super) fn done(&mut self) {
-        self.cleared = false;
+        self.0 = None;
     }
 }
 
 impl Drop for ReadOnly {
     fn drop(&mut self) {
-        if self.cleared {
-            restore_readonly(&self.at);
+        if let Some(file) = self.0.as_ref() {
+            let _ = windows::set_readonly(file, true);
         }
     }
-}
-
-/// puts the read-only flag back on an entry that stays. best effort, and never through a link.
-fn restore_readonly(path: &Path) {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return;
-    };
-    if meta.file_type().is_symlink() || crate::entry::is_unsupported_reparse(&meta) {
-        return;
-    }
-    let mut perms = meta.permissions();
-    perms.set_readonly(true);
-    let _ = fs::set_permissions(path, perms);
 }
 
 /// overwrites the file's contents, then deletes it. if the delete fails, the contents are already
@@ -95,20 +93,12 @@ fn hide(file: &File) -> Option<Hidden> {
 
 /// gives a kept file its name back through the handle. the error says where the entry is left when
 /// that fails.
-fn keep_under_name(
-    hidden: Option<&Hidden>,
-    file: &File,
-    keep: &mut ReadOnly,
-    err: io::Error,
-) -> io::Error {
+fn keep_under_name(hidden: Option<&Hidden>, file: &File, err: io::Error) -> io::Error {
     let Some(hidden) = hidden else {
         return err;
     };
     match windows::rename_by_handle(file, &hidden.original) {
-        Ok(()) => {
-            keep.moved(&hidden.original);
-            err
-        }
+        Ok(()) => err,
         Err(_) => left_as(err, &hidden.hidden),
     }
 }
@@ -149,20 +139,23 @@ pub(super) fn erase_open(
     let (names, mut streams) = streams::open_named(path, &file)?;
     // what the path-based delete must find at the name before it removes anything.
     let id = windows::file_id_of(&file)?;
+    if let Some(entry) = keep.0.as_ref()
+        && windows::file_id_of(entry)? != id
+    {
+        return Err(io::Error::other("entry changed while it was being erased"));
+    }
     let hidden = hide(&file);
     let at = hidden
         .as_ref()
         .map_or(path, |hidden| hidden.hidden.as_path());
-    keep.moved(at);
     if let Err(err) = overwrite_all(at, &mut file, len, &names, &mut streams, opts)
         .and_then(|()| check_interrupted())
     {
-        return Err(keep_under_name(hidden.as_ref(), &file, keep, err));
+        return Err(keep_under_name(hidden.as_ref(), &file, err));
     }
     // the stream handles are not needed any more; the delete should not depend on them.
     drop(streams);
-    // still under the hidden name here. classic delete-on-close takes effect when the last handle
-    // closes, which is this one.
+    // still under the hidden name. release both internal handles for classic delete-on-close.
     if delete_through_handle(&file) {
         drop(file);
         keep.done();
@@ -177,9 +170,13 @@ pub(super) fn erase_open(
         Some(hidden) => (hidden.hidden.clone(), Some(hidden.hidden.as_path())),
         None => (path.to_path_buf(), None),
     };
-    keep.moved(&name);
+    // a rename can change the file index on fat; read it again from the same handle.
+    let id = windows::file_id_of(&file).map_err(|err| match stuck_hidden {
+        Some(hidden) => left_as(err, hidden),
+        None => err,
+    })?;
     drop(file);
-    remove_entry(&name, id, opts, keep).map_err(|err| match stuck_hidden {
+    remove_entry(&name, id, opts).map_err(|err| match stuck_hidden {
         Some(hidden) => left_as(err, hidden),
         None => err,
     })?;
@@ -268,15 +265,10 @@ fn is_locked(err: &io::Error) -> bool {
 /// at the next reboot (asked first; never with `-f`). the entry at the path, not a link's target, must
 /// be the erased file, `expected`; anything else is left alone. the later steps go by path, so a swap
 /// between this check and them is not prevented.
-fn remove_entry(
-    path: &Path,
-    expected: FileId,
-    opts: &Options,
-    keep: &mut ReadOnly,
-) -> io::Result<()> {
+fn remove_entry(path: &Path, expected: FileId, opts: &Options) -> io::Result<()> {
     match windows::file_id(path, false) {
         Ok(id) if id == expected => {}
-        Ok(_) => return Err(not_the_erased_file(keep)),
+        Ok(_) => return Err(not_the_erased_file()),
         Err(err) => {
             return Err(io::Error::new(
                 err.kind(),
@@ -288,9 +280,9 @@ fn remove_entry(
     }
     if let Ok(handle) = windows::open_for_delete(path) {
         if windows::file_id_of(&handle).ok() != Some(expected) {
-            return Err(not_the_erased_file(keep));
+            return Err(not_the_erased_file());
         }
-        if windows::posix_delete(&handle).is_ok() {
+        if delete_through_handle(&handle) {
             return Ok(());
         }
     }
@@ -311,7 +303,7 @@ fn remove_entry(
             }
         },
         check_interrupted,
-        || windows::delete_on_reboot(path),
+        || windows::delete_on_reboot(path, expected),
     )? {
         return Err(io::Error::other(format!(
             "contents are erased, the file remains ({delete_err}) and is not scheduled for deletion at reboot"
@@ -321,37 +313,8 @@ fn remove_entry(
 }
 
 /// another file took the name: it is not touched, and it keeps its own read-only flag.
-fn not_the_erased_file(keep: &mut ReadOnly) -> io::Error {
-    keep.done();
+fn not_the_erased_file() -> io::Error {
     io::Error::other("the entry at this name is not the file that was erased, it is kept")
-}
-
-/// clears the read-only flag so the entry can be overwritten and renamed. returns whether it was set.
-fn make_writable(path: &Path) -> io::Result<bool> {
-    // permissions change by path: refuse a symlink here (check-then-change, a small race remains).
-    let meta = fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
-        return Err(io::Error::other(
-            "refusing to change permissions of a symbolic link",
-        ));
-    }
-    if crate::entry::is_unsupported_reparse(&meta) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "unsupported reparse point, refusing to change permissions",
-        ));
-    }
-    let mut perms = meta.permissions();
-    if !perms.readonly() {
-        return Ok(false);
-    }
-    set_writable(&mut perms);
-    fs::set_permissions(path, perms)?;
-    Ok(true)
-}
-
-fn set_writable(perms: &mut fs::Permissions) {
-    perms.set_readonly(false);
 }
 
 /// renames the entry to a random hidden name in the same directory, then deletes it, so the
@@ -365,7 +328,7 @@ pub(super) fn unlink_with_random_name(path: &Path, is_dir: bool) -> io::Result<(
         }
     };
 
-    fs::rename(path, &hidden)?;
+    windows::rename_no_replace(path, &hidden)?;
     let removed = if is_dir {
         fs::remove_dir(&hidden)
     } else {

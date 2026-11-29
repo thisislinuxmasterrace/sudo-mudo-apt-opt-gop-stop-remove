@@ -11,13 +11,14 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE};
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE,
+    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
     FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FileDispositionInfo, FileDispositionInfoEx, FileRenameInfo, GetFileInformationByHandle,
-    GetFinalPathNameByHandleW, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW,
-    SetFileInformationByHandle, VOLUME_NAME_DOS,
+    FILE_WRITE_ATTRIBUTES, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx,
+    FileRenameInfo, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+    MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW, SetFileInformationByHandle, VOLUME_NAME_DOS,
 };
 use windows_sys::Win32::System::RestartManager::{
     CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmForceShutdown, RmGetList,
@@ -250,6 +251,48 @@ pub fn open_entry(path: &Path) -> io::Result<File> {
     open_for_query(path, false)
 }
 
+pub fn open_for_attribute_update(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+        .share_mode(SHARE_ALL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+/// changes only the read-only flag on the open entry. returns whether it changed.
+pub fn set_readonly(file: &File, readonly: bool) -> io::Result<bool> {
+    let mut attributes = handle_info(file)?.dwFileAttributes;
+    if (attributes & FILE_ATTRIBUTE_READONLY != 0) == readonly {
+        return Ok(false);
+    }
+    attributes &= !(FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_READONLY);
+    if readonly {
+        attributes |= FILE_ATTRIBUTE_READONLY;
+    }
+    let info = FILE_BASIC_INFO {
+        FileAttributes: if attributes == 0 {
+            FILE_ATTRIBUTE_NORMAL
+        } else {
+            attributes
+        },
+        ..Default::default()
+    };
+    // safety: the handle is borrowed and info is a valid structure for FileBasicInfo.
+    let result = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            ptr::from_ref(&info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    };
+    if result == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(true)
+    }
+}
+
 /// whether the open entry is a reparse point: a link, a junction or a placeholder.
 pub fn is_reparse_point(file: &File) -> io::Result<bool> {
     Ok(handle_info(file)?.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0)
@@ -281,11 +324,16 @@ pub fn final_path_of(file: &File) -> io::Result<PathBuf> {
     Err(io::Error::other("the path of the file keeps changing"))
 }
 
-/// schedules the entry at `path` for deletion at the next reboot. needs administrator rights. the
-/// full name comes from the entry itself, opened without following a link, so a link swapped in for
-/// the name is scheduled as a link, never its target.
-pub fn delete_on_reboot(path: &Path) -> io::Result<()> {
-    let full = final_path_of(&open_for_query(path, false)?)?;
+/// schedules the entry at `path` for deletion at the next reboot. needs administrator rights.
+/// resolves the full name from a no-follow handle after checking the erased file's identity.
+pub fn delete_on_reboot(path: &Path, expected: FileId) -> io::Result<()> {
+    let file = open_for_query(path, false)?;
+    if file_id_of(&file)? != expected {
+        return Err(io::Error::other(
+            "the entry at this name is not the file that was erased, it is kept",
+        ));
+    }
+    let full = final_path_of(&file)?;
     move_file_delay_until_reboot(&wide_nul(full.as_os_str()))
 }
 

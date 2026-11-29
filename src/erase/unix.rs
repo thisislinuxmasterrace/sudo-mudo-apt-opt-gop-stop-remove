@@ -457,6 +457,8 @@ fn overwrite_hidden(parent: &File, hidden: &CStr, st: &FileStat, opts: &Options)
         )
     })?;
     if let Some(expected) = &expected {
+        #[cfg(test)]
+        super::at::seam::fire(super::at::seam::Stage::BeforeVerify, hidden);
         verify::check_ranges(&mut file, expected, len, &ranges)?;
     }
     #[cfg(test)]

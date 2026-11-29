@@ -41,11 +41,10 @@ fn name_goes_back_through_the_handle_when_a_file_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data");
     fs::write(&path, b"data").unwrap();
-    let mut keep = kept(&path);
     let file = windows::open_for_erase(&path).unwrap();
     let hidden = hide(&file).unwrap();
 
-    let err = keep_under_name(Some(&hidden), &file, &mut keep, io::Error::other("boom"));
+    let err = keep_under_name(Some(&hidden), &file, io::Error::other("boom"));
 
     assert_eq!(err.to_string(), "boom");
     assert_eq!(fs::read(&path).unwrap(), b"data");
@@ -57,13 +56,12 @@ fn error_names_the_hidden_entry_when_the_name_cannot_be_given_back() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data");
     fs::write(&path, b"data").unwrap();
-    let mut keep = kept(&path);
     let file = windows::open_for_erase(&path).unwrap();
     let hidden = hide(&file).unwrap();
     // something else took the name meanwhile: it is not replaced.
     fs::write(&path, b"stranger").unwrap();
 
-    let err = keep_under_name(Some(&hidden), &file, &mut keep, io::Error::other("boom"));
+    let err = keep_under_name(Some(&hidden), &file, io::Error::other("boom"));
 
     assert!(err.to_string().contains("the entry is left as"), "{err}");
     assert_eq!(fs::read(&path).unwrap(), b"stranger");
@@ -141,19 +139,18 @@ fn path_delete_refuses_a_file_that_is_not_the_erased_one() {
     fs::write(&erased, b"erased").unwrap();
     fs::write(&stranger, b"stranger").unwrap();
     let id = windows::file_id(&erased, true).unwrap();
-    let mut keep = kept(&stranger);
 
-    let err = remove_entry(&stranger, id, &options(), &mut keep).unwrap_err();
+    let err = remove_entry(&stranger, id, &options()).unwrap_err();
 
     assert!(err.to_string().contains("not the file"), "{err}");
     assert_eq!(fs::read(&stranger).unwrap(), b"stranger");
 
     let id = windows::file_id(&stranger, true).unwrap();
-    remove_entry(&stranger, id, &options(), &mut keep).unwrap();
+    remove_entry(&stranger, id, &options()).unwrap();
     assert!(!stranger.exists());
 
     // nothing at the name to check: nothing is deleted or scheduled.
-    let err = remove_entry(&stranger, id, &options(), &mut keep).unwrap_err();
+    let err = remove_entry(&stranger, id, &options()).unwrap_err();
     assert!(err.to_string().contains("could not check"), "{err}");
 }
 
@@ -196,12 +193,15 @@ fn read_only_guard_puts_the_flag_back_unless_the_entry_is_gone() {
     perms.set_readonly(true);
     fs::set_permissions(&path, perms).unwrap();
 
-    drop(kept(&path));
-    assert!(fs::metadata(&path).unwrap().permissions().readonly());
+    let guard = kept(&path);
+    let renamed = dir.path().join("renamed");
+    fs::rename(&path, &renamed).unwrap();
+    drop(guard);
+    assert!(fs::metadata(&renamed).unwrap().permissions().readonly());
 
-    let mut guard = kept(&path);
-    assert!(!fs::metadata(&path).unwrap().permissions().readonly());
+    let mut guard = kept(&renamed);
+    assert!(!fs::metadata(&renamed).unwrap().permissions().readonly());
     guard.done();
     drop(guard);
-    assert!(!fs::metadata(&path).unwrap().permissions().readonly());
+    assert!(!fs::metadata(&renamed).unwrap().permissions().readonly());
 }

@@ -16,9 +16,8 @@ use nix::sys::stat::{FchmodatFlags, FileStat, Mode, SFlag, fchmodat, fstat, fsta
 use nix::unistd::{UnlinkatFlags, unlinkat};
 
 /// renames the entry to a random hidden name in `parent`, then checks it against `st`. the check
-/// comes after the rename, so a swapped entry is moved first and then put back. on linux the rename
-/// uses RENAME_NOREPLACE, so it never replaces an entry that took the hidden name; elsewhere, and on
-/// filesystems without it, the hidden name was only free just before.
+/// comes after the rename, so a swapped entry is moved first and then put back. when supported, an
+/// exclusive rename keeps an entry that took the hidden name. the fallback only checks the name first.
 #[cfg(unix)]
 pub(super) fn hide_entry(
     parent: &File,
@@ -89,8 +88,8 @@ fn mount_id(file: &File) -> io::Result<Option<u64>> {
             let stat = unsafe { stat.assume_init() };
             Ok((stat.stx_mask & libc::STATX_MNT_ID != 0).then_some(stat.stx_mnt_id))
         }
-        // the callers also check the device id and mount table for older kernels.
-        Err(Errno::ENOSYS | Errno::EINVAL) => Ok(None),
+        // the callers also check the device id and mount table when statx is unavailable.
+        Err(Errno::ENOSYS | Errno::EINVAL | Errno::EPERM) => Ok(None),
         Err(err) => Err(err.into()),
     }
 }
@@ -179,7 +178,13 @@ pub(super) fn remove_hidden(
     st: &FileStat,
     shown: &Path,
 ) -> io::Result<()> {
-    let now = fstatat(parent, hidden, AtFlags::AT_SYMLINK_NOFOLLOW)?;
+    let now = fstatat(parent, hidden, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|err| {
+        let location = shown.with_file_name(OsStr::from_bytes(hidden.to_bytes()));
+        io::Error::other(format!(
+            "could not check the hidden entry {}: {err}",
+            crate::ui::shown(&location)
+        ))
+    })?;
     if !same_entry(&now, st) {
         return Err(io::Error::other("entry changed while it was being erased"));
     }
@@ -364,6 +369,8 @@ pub(super) mod seam {
         Open,
         /// in `put_back`, before the rename back.
         PutBack,
+        /// after the last pass, before the read-back.
+        BeforeVerify,
         /// after the last pass and the read-back, before the size check that precedes the delete.
         Written,
     }
@@ -398,7 +405,7 @@ pub(super) mod seam {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
 

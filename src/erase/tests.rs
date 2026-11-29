@@ -53,6 +53,36 @@ fn final_zero_pass_is_verified_and_visible_through_retained_handle() {
 
 #[cfg(unix)]
 #[test]
+fn readback_mismatch_restores_the_file_and_fails_the_erase() {
+    use super::at::seam::{self, Stage};
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_file(dir.path(), "verify.bin", b"data");
+    let parent = dir.path().to_path_buf();
+    let mut opts = options(2);
+    opts.zero = true;
+    opts.verify = true;
+    seam::set(Stage::BeforeVerify, None, move |hidden| {
+        let hidden = parent.join(std::ffi::OsStr::from_bytes(hidden.to_bytes()));
+        fs::OpenOptions::new()
+            .write(true)
+            .open(hidden)
+            .unwrap()
+            .write_all(b"x")
+            .unwrap();
+    });
+
+    let err = erase_path(&path, &opts).unwrap_err();
+
+    assert!(err.to_string().contains("verify"), "{err}");
+    assert_eq!(fs::read(&path).unwrap(), b"x\0\0\0");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
 fn file_that_grows_during_the_overwrite_is_kept_with_its_tail() {
     use super::at::seam::{self, Stage};
     use std::io::Write;

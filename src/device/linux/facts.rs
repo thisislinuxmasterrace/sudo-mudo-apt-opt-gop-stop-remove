@@ -131,6 +131,13 @@ pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
             let entry = entry
                 .map_err(|err| format!("could not read {}: {err}", crate::ui::shown(&disk)))?;
             let sys = entry.path();
+            if !entry
+                .file_type()
+                .map_err(|err| format!("could not read {}: {err}", crate::ui::shown(&sys)))?
+                .is_dir()
+            {
+                continue;
+            }
             let is_partition = sys
                 .join("partition")
                 .try_exists()

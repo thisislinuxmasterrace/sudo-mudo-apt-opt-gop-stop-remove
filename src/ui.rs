@@ -42,7 +42,7 @@ macro_rules! message {
 pub(crate) use message;
 
 macro_rules! failure {
-    ($($arg:tt)*) => { $crate::ui::error(format_args!($($arg)*)) };
+    ($($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Error, format_args!($($arg)*)) };
 }
 pub(crate) use failure;
 
@@ -120,6 +120,9 @@ fn styled(text: &str, tone: Tone, color: bool) -> String {
 pub(crate) fn error_reason(error: &impl fmt::Display) -> String {
     const MARK: &str = " (os error ";
     let text = error.to_string();
+    if !text.contains(MARK) {
+        return text;
+    }
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(at) = rest.find(MARK) {
@@ -152,10 +155,6 @@ fn write_stderr(text: &str, tone: Tone) {
 
 pub(crate) fn diagnostic(tone: Tone, args: fmt::Arguments<'_>) {
     write_stderr(&args.to_string(), tone);
-}
-
-pub(crate) fn error(args: fmt::Arguments<'_>) {
-    diagnostic(Tone::Error, args);
 }
 
 pub(crate) fn section(title: &str, stderr: bool) {

@@ -43,6 +43,10 @@ jobs:
           host=$(rustc -vV | sed -n 's/^host: //p')
           cargo --config "target.$host.runner=['sudo','-n']" test --all-targets --locked
 
+      - name: check macos golden output
+        if: runner.os == 'macOS'
+        run: python3 tests/output_golden/macos.py check target/debug/mudo tests/output_golden/macos.json
+
       - name: unit tests (windows)
         if: runner.os == 'Windows'
         shell: pwsh

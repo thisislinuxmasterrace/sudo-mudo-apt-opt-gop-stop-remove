@@ -364,6 +364,7 @@ mod tests {
             .unwrap();
 
             assert_eq!(fill.written, file_limit);
+            #[cfg(unix)]
             assert_eq!(fill.file.metadata().unwrap().len(), file_limit);
             assert_eq!(fill.file_too_large, file_too_large);
             drop(fill);

@@ -73,6 +73,9 @@ jobs:
       - name: test npm packaging
         run: node --test npm/tests.mjs
 
+      - name: test offline packaging scripts
+        run: python3 -B -m unittest discover -s .github/scripts/tests
+
       - name: render the packaging files
         shell: bash
         run: |

@@ -1,5 +1,8 @@
-use std::fs;
+use std::fs::{self, File};
 use std::path::Path;
+
+use nix::fcntl::{OFlag, open};
+use nix::sys::stat::Mode;
 
 use crate::device::linux::topology::{DeviceNumber, Topology};
 use crate::storage::mountinfo;
@@ -29,9 +32,13 @@ pub(crate) struct DiscardStack {
 }
 
 pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
-    let path = fs::canonicalize(path).ok()?;
+    let file = File::from(open(path, OFlag::O_PATH | OFlag::O_CLOEXEC, Mode::empty()).ok()?);
+    volume_of_open_directory(&file)
+}
+
+pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
     let table = mountinfo::read_table().ok()?;
-    let mount = mountinfo::entry_for(&table, &path)?;
+    let mount = mountinfo::entry_for_file(&table, file)?;
     let stack = Topology::from_mount(&mount, &table)
         .ok()
         .map(|(topology, source)| {
@@ -151,10 +158,11 @@ mod tests {
     #[test]
     fn native_mount_evidence_stays_with_the_selected_filesystem() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().canonicalize().unwrap();
+        let path = dir.path();
+        let file = File::open(path).unwrap();
         let table = mountinfo::read_table().unwrap();
-        let mount = mountinfo::entry_for(&table, &path).unwrap();
-        let facts = volume_at(&path).unwrap();
+        let mount = mountinfo::entry_for_file(&table, &file).unwrap();
+        let facts = volume_at(path).unwrap();
         assert_eq!(facts.volume, Some(VolumeId::LinuxMount(mount.point)));
         assert_eq!(facts.discard.mount_option, discard_option(&mount.options));
         if let Some(stack) = &facts.discard.stack {

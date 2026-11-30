@@ -100,7 +100,20 @@ pub(crate) fn detect(path: &Path, filesystem: Option<&str>) -> Encryption {
     if filesystem == Some("ecryptfs") {
         return Encryption::Ecryptfs;
     }
-    let Some(block) = super::flash::block_dir(path) else {
+    detect_block(super::flash::block_dir(path))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn detect_for_mount(mount: &super::mountinfo::Entry) -> Encryption {
+    if mount.fs_type == "ecryptfs" {
+        return Encryption::Ecryptfs;
+    }
+    detect_block(super::flash::block_dir_for_mount(mount))
+}
+
+#[cfg(target_os = "linux")]
+fn detect_block(block: Option<std::path::PathBuf>) -> Encryption {
+    let Some(block) = block else {
         return Encryption::NotChecked;
     };
     match has_dm_crypt(&block, 0) {

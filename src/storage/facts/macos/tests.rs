@@ -169,6 +169,16 @@ fn empty_group_report_still_counts_manual_snapshots_on_the_requested_volume() {
 }
 
 #[test]
+fn a_snapshot_without_a_name_makes_the_count_unknown() {
+    let mount = Path::new("/Volumes/test volume");
+    let grouped = b"Snapshots for volume group containing disk /Volumes/test volume:\n";
+    let per_volume = xml("<dict><key>Snapshots</key><array>\
+         <dict><key>Name</key><string></string></dict>\
+         </array></dict>");
+    assert_eq!(snapshot_count(grouped, mount, || Some(per_volume)), None);
+}
+
+#[test]
 fn flags_distinguish_dataless_from_missing_evidence() {
     assert_eq!(
         placeholder_flags(SF_DATALESS | libc::UF_COMPRESSED),

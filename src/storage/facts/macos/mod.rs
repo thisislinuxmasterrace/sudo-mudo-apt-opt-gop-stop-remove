@@ -288,6 +288,7 @@ fn diskutil_snapshot_names(bytes: &[u8]) -> Option<BTreeSet<String>> {
                 .get("Name")
                 .or_else(|| snapshot.get("SnapshotName"))?
                 .string()
+                .filter(|name| !name.is_empty())
         })
         .collect()
 }

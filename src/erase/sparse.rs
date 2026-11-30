@@ -117,14 +117,19 @@ mod tests {
     #[test]
     fn an_io_error_during_a_later_hole_seek_discards_partial_ranges() {
         let mut answers = [
-            Ok(10),
-            Ok(20),
-            Ok(40),
-            Err(io::Error::from_raw_os_error(libc::EIO)),
+            ((0, true), Ok(10)),
+            ((10, false), Ok(20)),
+            ((20, true), Ok(40)),
+            ((40, false), Err(io::Error::from_raw_os_error(libc::EIO))),
         ]
         .into_iter();
 
-        let error = discover(100, |_, _| answers.next().unwrap()).unwrap_err();
+        let error = discover(100, |offset, data| {
+            let (expected, answer) = answers.next().unwrap();
+            assert_eq!((offset, data), expected);
+            answer
+        })
+        .unwrap_err();
         assert_eq!(error.raw_os_error(), Some(libc::EIO));
         assert_eq!(answers.len(), 0);
     }

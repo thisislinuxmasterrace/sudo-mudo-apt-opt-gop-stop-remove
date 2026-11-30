@@ -13,16 +13,11 @@ use super::super::{Evidence, Protection, Source};
 const VOLUME_ENV: &str = "MUDO_FACTS_VOLUME";
 // starting powershell and the vss provider can exceed the usual probe timeout.
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(8);
-const COUNT_SHADOWS: &str = r#"
+const LIST_SHADOW_VOLUMES: &str = r#"
 $ErrorActionPreference = 'Stop'
-$volume = $env:MUDO_FACTS_VOLUME
-$count = 0
 foreach ($shadow in (Get-CimInstance -Namespace 'root/cimv2' -ClassName Win32_ShadowCopy)) {
-    $name = $shadow.VolumeName
-    if ([string]::IsNullOrWhiteSpace($name)) { exit 1 }
-    if ($name.TrimEnd('\') -ieq $volume) { $count++ }
+    [Console]::WriteLine([string]$shadow.VolumeName)
 }
-[Console]::WriteLine($count.ToString([Globalization.CultureInfo]::InvariantCulture))
 "#;
 const BITLOCKER_STATUS: &str = r#"
 $ErrorActionPreference = 'Stop'
@@ -36,11 +31,22 @@ if ($status.ReturnValue -ne 0 -or $null -eq $status.ProtectionStatus) { exit 1 }
 "#;
 
 pub(super) fn snapshots(guid: &str) -> Evidence<usize> {
-    query(guid, COUNT_SHADOWS)
+    query(guid, LIST_SHADOW_VOLUMES)
         .as_deref()
-        .and_then(number)
+        .and_then(|bytes| snapshot_count(guid, bytes))
         .map_or(Evidence::Unknown, |value| {
             Evidence::reported(value, Source::Vss)
+        })
+}
+
+fn snapshot_count(guid: &str, bytes: &[u8]) -> Option<usize> {
+    let guid = super::volume_guid_text(guid)?;
+    std::str::from_utf8(bytes)
+        .ok()?
+        .lines()
+        .try_fold(0, |count, line| {
+            let volume = super::volume_guid_text(line.strip_suffix('\\').unwrap_or(line))?;
+            Some(count + usize::from(volume.eq_ignore_ascii_case(guid)))
         })
 }
 
@@ -100,6 +106,23 @@ fn powershell() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vss_requires_each_provider_row_to_name_a_volume() {
+        let selected = r"\\?\Volume{12345678-abcd-1234-1234-123456789abc}";
+        let other = r"\\?\Volume{87654321-abcd-1234-1234-123456789abc}";
+        let valid = format!("{}\\\r\n{other}\r\n", selected.to_ascii_uppercase());
+        assert_eq!(snapshot_count(selected, valid.as_bytes()), Some(1));
+        assert_eq!(snapshot_count(selected, b""), Some(0));
+        assert_eq!(
+            snapshot_count(selected, format!("{other}\r\n").as_bytes()),
+            Some(0)
+        );
+        for invalid in ["", "invalid", r"\\?\Volume{not-a-guid}"] {
+            let records = format!("{valid}{invalid}\r\n");
+            assert_eq!(snapshot_count(selected, records.as_bytes()), None);
+        }
+    }
 
     #[test]
     fn cim_fields_are_numeric_or_unknown() {

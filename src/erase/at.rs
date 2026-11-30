@@ -109,7 +109,7 @@ fn open_regular_file(parent: &File, name: &CStr, flags: OFlag, st: &FileStat) ->
 }
 
 #[cfg(target_os = "linux")]
-fn mount_id(file: &File) -> io::Result<Option<u64>> {
+pub(crate) fn mount_id(file: &File) -> io::Result<Option<u64>> {
     let mut stat = std::mem::MaybeUninit::<libc::statx>::uninit();
     // safety: file keeps the descriptor valid and stat points to writable storage.
     let result = unsafe {

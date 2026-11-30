@@ -28,6 +28,8 @@ mod walk;
 #[cfg(windows)]
 mod win;
 
+#[cfg(target_os = "linux")]
+pub(crate) use at::mount_id;
 pub(crate) use hard_link::{running_as_root, validate_hard_link};
 pub use interrupt::InterruptGuard;
 #[cfg(windows)]

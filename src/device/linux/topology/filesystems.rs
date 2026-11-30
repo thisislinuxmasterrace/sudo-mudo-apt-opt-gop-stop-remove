@@ -138,11 +138,16 @@ pub(super) fn parse_zpool(bytes: &[u8]) -> Option<BTreeMap<String, Vec<Vdev>>> {
         if !words(header).eq([b"NAME".as_slice(), b"STATE", b"READ", b"WRITE", b"CKSUM"]) {
             return None;
         }
-        let rows: Vec<_> = table
-            .take_while(|line| !line.trim_ascii_start().starts_with(b"errors:"))
-            .filter(|line| !line.trim_ascii().is_empty())
-            .map(|line| parse_row(line))
-            .collect::<Option<_>>()?;
+        let mut rows = Vec::new();
+        loop {
+            let line = table.next()?;
+            if line.trim_ascii_start().starts_with(b"errors:") {
+                break;
+            }
+            if !line.trim_ascii().is_empty() {
+                rows.push(parse_row(line)?);
+            }
+        }
         let vdevs = vdevs_from_rows(name, &rows)?;
         if pools.insert(name.to_owned(), vdevs).is_some() {
             return None;

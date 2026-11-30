@@ -37,13 +37,31 @@ pub(crate) struct WipeVolumeFacts {
 pub(crate) fn inspect(directory: &Directory) -> WipeVolumeFacts {
     let file = &directory.file;
     let filesystem = storage::opened_filesystem_name(file);
+    #[cfg(target_os = "linux")]
+    let mount = storage::mountinfo::read_table()
+        .ok()
+        .and_then(|table| storage::mountinfo::entry_for_file(&table, file));
+    #[cfg(target_os = "linux")]
+    let filesystem = linux_filesystem_name(
+        filesystem,
+        mount.as_ref().map(|entry| entry.fs_type.as_str()),
+    );
     let volume = volume_of_open_directory(file);
     let class = filesystem.as_deref().map(storage::classify);
     #[cfg(target_os = "linux")]
-    let (linux_medium, encryption, options) = linux_facts(file, filesystem.as_deref());
-    #[cfg(not(target_os = "linux"))]
     let (linux_medium, encryption, options) =
-        (Medium::Unknown, Encryption::NotChecked, None::<String>);
+        mount
+            .as_ref()
+            .map_or((Medium::Unknown, Encryption::NotChecked, None), |entry| {
+                (
+                    storage::medium_for_mount(entry),
+                    storage::encryption_for_mount(entry),
+                    (Some(entry.fs_type.as_str()) == filesystem.as_deref())
+                        .then_some(entry.options.as_str()),
+                )
+            });
+    #[cfg(not(target_os = "linux"))]
+    let (linux_medium, encryption, options) = (Medium::Unknown, Encryption::NotChecked, None);
     let medium = if matches!(volume.solid_state, Evidence::Reported { .. }) {
         Medium::Flash
     } else {
@@ -51,7 +69,7 @@ pub(crate) fn inspect(directory: &Directory) -> WipeVolumeFacts {
     };
     let layout = filesystem
         .as_deref()
-        .and_then(|name| write_layout(name, options.as_deref()));
+        .and_then(|name| write_layout(name, options));
     #[cfg(unix)]
     let (free_bytes, reserved_bytes) = storage::free_and_reserved_bytes_of_open(file);
     #[cfg(windows)]
@@ -69,22 +87,12 @@ pub(crate) fn inspect(directory: &Directory) -> WipeVolumeFacts {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_facts(
-    file: &std::fs::File,
-    filesystem: Option<&str>,
-) -> (Medium, Encryption, Option<String>) {
-    use std::os::fd::AsRawFd;
-    use std::path::PathBuf;
-
-    let retained = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
-    let medium = storage::assessment_medium(&retained);
-    let encryption = storage::assessment_encryption(&retained, filesystem);
-    let options = retained.canonicalize().ok().and_then(|path| {
-        let table = storage::mountinfo::read_table().ok()?;
-        let entry = storage::mountinfo::entry_for(&table, &path)?;
-        (Some(entry.fs_type.as_str()) == filesystem).then_some(entry.options)
-    });
-    (medium, encryption, options)
+fn linux_filesystem_name(filesystem: Option<String>, mounted_as: Option<&str>) -> Option<String> {
+    // ext2, ext3 and ext4 share a statfs magic number.
+    match (filesystem.as_deref(), mounted_as) {
+        (Some("ext4"), Some(name @ ("ext2" | "ext3"))) => Some(name.to_owned()),
+        _ => filesystem,
+    }
 }
 
 fn write_layout(filesystem: &str, options: Option<&str>) -> Option<WriteLayout> {
@@ -119,6 +127,17 @@ fn journal_mode(options: &str) -> Option<JournalMode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ext3_mount_identity_refines_the_shared_filesystem_magic() {
+        let name = linux_filesystem_name(Some("ext4".to_owned()), Some("ext3")).unwrap();
+        assert_eq!(name, "ext3");
+        assert_eq!(
+            write_layout(&name, Some("rw,data=ordered")),
+            Some(WriteLayout::Journaled(JournalMode::Ordered))
+        );
+    }
 
     #[test]
     fn layout_distinguishes_cow_log_structure_and_reported_journal_modes() {

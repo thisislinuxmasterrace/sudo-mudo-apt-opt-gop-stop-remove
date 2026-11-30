@@ -134,11 +134,7 @@ pub(crate) fn volume_at(path: &Path) -> VolumeFacts {
 
 pub(crate) fn volume_of_open_directory(file: &std::fs::File) -> VolumeFacts {
     #[cfg(target_os = "linux")]
-    let facts = {
-        use std::os::fd::AsRawFd;
-
-        linux::volume_at(Path::new(&format!("/proc/self/fd/{}", file.as_raw_fd())))
-    };
+    let facts = linux::volume_of_open_directory(file);
     #[cfg(target_os = "macos")]
     let facts = macos::volume_of_open_directory(file);
     #[cfg(windows)]

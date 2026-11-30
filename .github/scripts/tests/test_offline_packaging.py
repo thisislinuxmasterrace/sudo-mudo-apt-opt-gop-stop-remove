@@ -18,10 +18,11 @@ class OfflinePackaging(unittest.TestCase):
         self.assets = self.root / "assets"
         self.assets.mkdir()
 
-    def sidecar(self, tag, target, extension, checked_name=None):
+    def sidecar(self, tag, target, extension, checked_name=None, digest="A" * 64):
         archive = f"{PACKAGE['name']}-{tag}-{target}.{extension}"
         path = self.assets / f"{archive}.sha256"
-        path.write_bytes(f"{'A' * 64}  {checked_name or archive}\r\n".encode())
+        path.write_bytes(f"{digest}  {checked_name or archive}\r\n".encode())
+        return archive
 
     def render(self, channel, tag, output):
         return subprocess.run(
@@ -57,21 +58,32 @@ class OfflinePackaging(unittest.TestCase):
         fresh.mkdir()
         result = self.render("winget", tag, fresh)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            {path.name for path in fresh.iterdir()},
+            {f"{package_id}{suffix}.yaml" for suffix in ("", ".installer", ".locale.en-US")},
+        )
         locale = (fresh / f"{package_id}.locale.en-US.yaml").read_text(encoding="utf-8")
         description = json.dumps(PACKAGE["description"], ensure_ascii=False)
         self.assertIn(f"ShortDescription: {description}\n", locale)
 
     def test_aur_prerelease_keeps_archive_tag_and_description(self):
         tag = "v9.8.7-rc-1"
-        for arch in ("x86_64", "aarch64"):
-            self.sidecar(tag, f"{arch}-unknown-linux-musl", "tar.gz")
+        assets = {}
+        for arch, digest in (("x86_64", "A" * 64), ("aarch64", "B" * 64)):
+            archive = self.sidecar(tag, f"{arch}-unknown-linux-musl", "tar.gz", digest=digest)
+            assets[arch] = (archive, digest.lower())
         output = self.root / "aur"
         result = self.render("aur", tag, output)
         self.assertEqual(result.returncode, 0, result.stderr)
         srcinfo = (output / ".SRCINFO").read_text(encoding="utf-8")
         self.assertIn("\tpkgver = 9.8.7pre.rc_1\n", srcinfo)
         self.assertIn(f"\tpkgdesc = {PACKAGE['description']}\n", srcinfo)
-        self.assertEqual(srcinfo.count(f"/releases/download/{tag}/"), 2)
+        pkgbuild = (output / "PKGBUILD").read_text(encoding="utf-8")
+        for arch, (archive, digest) in assets.items():
+            url = f"{PACKAGE['repository']}/releases/download/{tag}/{archive}"
+            for key, value in ((f"source_{arch}", url), (f"sha256sums_{arch}", digest)):
+                self.assertIn(f"\t{key} = {value}\n", srcinfo)
+                self.assertIn(f"{key}=({value})\n", pkgbuild)
 
 
 if __name__ == "__main__":

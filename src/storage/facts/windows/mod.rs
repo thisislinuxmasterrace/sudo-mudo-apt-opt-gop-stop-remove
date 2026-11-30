@@ -58,6 +58,11 @@ fn volume_guid(path: &Path) -> Option<String> {
         return None;
     };
     let raw = prefix.as_os_str().to_str()?;
+    let guid = volume_guid_text(raw)?;
+    Some(format!(r"\\?\Volume{{{guid}}}"))
+}
+
+fn volume_guid_text(raw: &str) -> Option<&str> {
     let raw = raw.strip_prefix(r"\\?\")?.strip_suffix('}')?;
     let (kind, guid) = raw.split_once('{')?;
     if !kind.eq_ignore_ascii_case("volume")
@@ -69,7 +74,7 @@ fn volume_guid(path: &Path) -> Option<String> {
     {
         return None;
     }
-    Some(format!(r"\\?\Volume{{{guid}}}"))
+    Some(guid)
 }
 
 pub(super) fn entry_at(path: &Path) -> Option<PlaceholderEntry> {

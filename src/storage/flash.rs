@@ -40,6 +40,31 @@ pub(crate) fn medium(path: &Path) -> Medium {
     block_dir(path).map_or(Medium::Unknown, |dir| medium_of(&dir, 0))
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn medium_for_mount(mount: &super::mountinfo::Entry) -> Medium {
+    block_dir_for_mount(mount).map_or(Medium::Unknown, |dir| medium_of(&dir, 0))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn block_dir_for_mount(mount: &super::mountinfo::Entry) -> Option<PathBuf> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    let (major, minor) = mount.dev.split_once(':')?;
+    let major: u32 = major.parse().ok()?;
+    let minor: u32 = minor.parse().ok()?;
+    if major == 0 {
+        let source = std::fs::metadata(&mount.source).ok()?;
+        if !source.file_type().is_block_device() {
+            return None;
+        }
+        return Some(sysfs_block_dir(source.rdev()));
+    }
+    Some(sysfs_block_dir(nix::sys::stat::makedev(
+        major.into(),
+        minor.into(),
+    )))
+}
+
 /// the sysfs directory of the block device that holds `path`, `None` when it cannot be told.
 #[cfg(target_os = "linux")]
 pub(super) fn block_dir(path: &Path) -> Option<PathBuf> {
@@ -57,11 +82,16 @@ pub(super) fn block_dir(path: &Path) -> Option<PathBuf> {
             _ => return None,
         }
     }
-    Some(PathBuf::from(format!(
+    Some(sysfs_block_dir(dev))
+}
+
+#[cfg(target_os = "linux")]
+fn sysfs_block_dir(dev: u64) -> PathBuf {
+    PathBuf::from(format!(
         "/sys/dev/block/{}:{}",
         nix::sys::stat::major(dev),
         nix::sys::stat::minor(dev)
-    )))
+    ))
 }
 
 #[cfg(not(target_os = "linux"))]

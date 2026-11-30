@@ -352,7 +352,7 @@ mod tests {
         let selected = Directory::open(dir.path(), false).unwrap();
         let pass_limit = 32;
 
-        for (file_limit, file_too_large) in [(pass_limit, false), (16, true)] {
+        for (file_limit, file_too_large) in [(pass_limit, false), (16, true), (64, false)] {
             let fill = fill_file(
                 &selected,
                 Pattern::Zeros,
@@ -363,9 +363,10 @@ mod tests {
             )
             .unwrap();
 
-            assert_eq!(fill.written, file_limit);
+            let expected = pass_limit.min(file_limit);
+            assert_eq!(fill.written, expected);
             #[cfg(unix)]
-            assert_eq!(fill.file.metadata().unwrap().len(), file_limit);
+            assert_eq!(fill.file.metadata().unwrap().len(), expected);
             assert_eq!(fill.file_too_large, file_too_large);
             drop(fill);
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);

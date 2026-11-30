@@ -11,7 +11,9 @@ cases=(file/payload tree/nested/payload verify/payload wipe-free/payload)
 rows=(ext4-ordered ext4-journal xfs btrfs btrfs-snapshot f2fs zfs vfat exfat ntfs3 overlayfs)
 
 [[ $EUID == 0 && $(systemd-detect-virt) =~ ^(kvm|qemu)$ ]]
-[[ $(findmnt -n -o LABEL --target "$payload") == MUDO_FS_MATRIX ]]
+[[ $(findmnt -rn -o LABEL,FSTYPE --mountpoint "$payload") == 'MUDO_FS_MATRIX iso9660' ]]
+payload_options=$(findmnt -n -o OPTIONS --mountpoint "$payload")
+[[ ,$payload_options, == *,ro,* ]]
 [[ $binary == "$payload/mudo" && -x $binary && -b $disk ]]
 [[ $(lsblk -dn -o SERIAL "$disk") == mudo-fs-matrix ]]
 mudo=(sudo -n -- "$binary" apt opt gop stop remove)

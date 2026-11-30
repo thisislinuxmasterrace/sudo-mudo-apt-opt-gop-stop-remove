@@ -4,8 +4,10 @@ on:
   push:
     branches: [dev-0.3]
     paths:
+      - Cargo.lock
       - .github/workflows/parser-campaigns.yml
       - tests/parser-campaign.py
+      - tests/parser_campaign_tests.py
       - src/erase/streams.rs
       - src/storage/facts/macos/**
 
@@ -46,6 +48,7 @@ jobs:
               storage::facts::macos::tests::diskutil_rejects_wrong_plist_schema_types
             )
           fi
+          "$python" -B tests/parser_campaign_tests.py
           pids=()
           for property in "${properties[@]}"; do
             "$python" tests/parser-campaign.py "$binary" "$property" &

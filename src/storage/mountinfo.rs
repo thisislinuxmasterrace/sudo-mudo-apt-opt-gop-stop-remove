@@ -28,6 +28,25 @@ pub(crate) fn read_table() -> io::Result<Vec<u8>> {
     std::fs::read("/proc/self/mountinfo")
 }
 
+pub(crate) fn entry_for_file(table: &[u8], file: &std::fs::File) -> Option<Entry> {
+    entry_by_id(table, crate::erase::mount_id(file).ok()??)
+}
+
+fn entry_by_id(table: &[u8], id: u64) -> Option<Entry> {
+    let mut matching = lines(table).filter(|line| {
+        line.split(|&byte| byte == b' ')
+            .next()
+            .and_then(|field| std::str::from_utf8(field).ok())
+            .and_then(|field| field.parse::<u64>().ok())
+            == Some(id)
+    });
+    let line = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    parse_line(line)
+}
+
 fn lines(table: &[u8]) -> impl Iterator<Item = &[u8]> {
     table.split(|&byte| byte == b'\n')
 }
@@ -114,6 +133,20 @@ mod tests {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
+
+    #[test]
+    fn mount_selection_keeps_the_retained_mount_under_an_overmount() {
+        let table = b"10 1 8:1 / /mnt rw - ext3 /dev/sda1 rw,data=ordered\n\
+            11 10 8:2 / /mnt/sub rw - ext4 /dev/sda2 rw,discard\n\
+            12 10 8:3 / /mnt rw - ext4 /dev/sda3 rw,data=journal,nodiscard\n";
+        let retained = entry_by_id(table, 10).unwrap();
+        assert_eq!(retained.options, "rw,data=ordered");
+        assert_eq!(retained.fs_type, "ext3");
+        let visible = entry_by_id(table, 12).unwrap();
+        assert_eq!(visible.options, "rw,data=journal,nodiscard");
+        assert_eq!(visible.source, Path::new("/dev/sda3"));
+        assert!(entry_by_id(table, 13).is_none());
+    }
 
     fn encode_path(path: &[u8]) -> Vec<u8> {
         let mut encoded = Vec::new();

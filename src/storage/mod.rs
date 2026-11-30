@@ -20,11 +20,15 @@ pub(crate) use crypt::Encryption;
 #[cfg(target_os = "linux")]
 pub(crate) use crypt::detect as assessment_encryption;
 #[cfg(target_os = "linux")]
+pub(crate) use crypt::detect_for_mount as encryption_for_mount;
+#[cfg(target_os = "linux")]
 pub(crate) use crypt::encrypted_file;
 pub(crate) use flash::Medium;
 use flash::is_flash;
 #[cfg(target_os = "linux")]
 pub(crate) use flash::medium as assessment_medium;
+#[cfg(target_os = "linux")]
+pub(crate) use flash::medium_for_mount;
 #[cfg(target_os = "linux")]
 pub(crate) use flash::untrusted_reason as untrusted_medium_reason;
 #[cfg(target_os = "linux")]

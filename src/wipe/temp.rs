@@ -28,11 +28,14 @@ fn create_unnamed(dir: &Directory) -> io::Result<Option<File>> {
 
     // o_excl keeps the file from ever being linked into the directory. an old kernel that does
     // not know o_tmpfile answers with eisdir or einval.
-    match openat(
-        &dir.file,
-        c".",
-        OFlag::O_TMPFILE | OFlag::O_WRONLY | OFlag::O_EXCL | OFlag::O_CLOEXEC,
-        Mode::S_IRUSR | Mode::S_IWUSR,
+    match fault_errno!(
+        "openat",
+        openat(
+            &dir.file,
+            c".",
+            OFlag::O_TMPFILE | OFlag::O_WRONLY | OFlag::O_EXCL | OFlag::O_CLOEXEC,
+            Mode::S_IRUSR | Mode::S_IWUSR,
+        )
     ) {
         Ok(fd) => Ok(Some(File::from(fd))),
         Err(Errno::EOPNOTSUPP | Errno::EISDIR | Errno::EINVAL | Errno::ENOENT) => Ok(None),
@@ -73,11 +76,14 @@ fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
     {
         return Err(leftover(nix::errno::Errno::ESTALE));
     }
-    let private = openat(
-        &dir.file,
-        name,
-        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-        Mode::empty(),
+    let private = fault_errno!(
+        "openat",
+        openat(
+            &dir.file,
+            name,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
     )
     .map(File::from);
     let result = (|| {
@@ -201,6 +207,19 @@ mod tests {
         let mut file = create_named(&selected, ".fill-test").unwrap();
         file.write_all(b"x").unwrap();
 
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn failure_to_open_private_fill_directory_removes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let selected = Directory::open(dir.path(), false).unwrap();
+        let error = crate::fault::with_failure("openat", 1, libc::EACCES, || {
+            create_named(&selected, ".fill-test")
+        })
+        .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

@@ -457,6 +457,30 @@ fn space_lines(free_bytes: Option<u64>) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn failed_signal_query_returns_invalid_before_installing_a_handler() {
+        let result =
+            crate::fault::with_failure("sigaction_query", 1, libc::EIO, start_interrupt_guard);
+        assert_eq!(result.err(), Some(ExitCode::from(EXIT_INVALID)));
+    }
+
+    #[test]
+    fn failed_log_open_returns_invalid_before_checking_its_location() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("erase.log");
+        #[cfg(unix)]
+        let denied = libc::EACCES;
+        #[cfg(windows)]
+        let denied = windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32;
+        let result = crate::fault::with_failure("open", 1, denied, || {
+            open_log(&log_path, 1, |_| panic!("a failed open has no location"))
+        });
+
+        assert_eq!(result.err(), Some(ExitCode::from(EXIT_INVALID)));
+        assert!(!log_path.exists());
+    }
+
     #[test]
     fn open_log_removes_only_the_log_whose_location_is_refused() {
         let dir = tempfile::tempdir().unwrap();

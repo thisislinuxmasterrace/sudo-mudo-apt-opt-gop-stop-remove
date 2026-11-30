@@ -110,11 +110,14 @@ fn only_shown(shown: &[Holder], current: &[Holder]) -> bool {
 /// opens `path` for overwriting, with read, write and delete access.
 pub fn open_for_erase(path: &Path) -> io::Result<File> {
     // open the entry itself, not a link it may have been replaced with since the check
-    let file = OpenOptions::new()
-        .access_mode(ERASE_ACCESS)
-        .share_mode(SHARE_ALL)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
+    let file = fault_io!(
+        "create_file",
+        OpenOptions::new()
+            .access_mode(ERASE_ACCESS)
+            .share_mode(SHARE_ALL)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+    )?;
     if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(io::Error::other(
             "entry is a link or reparse point (for example a cloud file), refusing to overwrite it",
@@ -164,20 +167,22 @@ pub fn delete_on_close(file: &File) -> io::Result<()> {
 pub fn rename_by_handle(file: &File, new_path: &Path) -> io::Result<()> {
     let name: Vec<u16> = new_path.as_os_str().encode_wide().collect();
     let (buf, size) = rename_info(&name);
-    // safety: the handle is valid while `file` is borrowed; buf is live and holds at least `size` bytes.
-    let ok = unsafe {
-        SetFileInformationByHandle(
-            file.as_raw_handle(),
-            FileRenameInfo,
-            buf.as_ptr().cast(),
-            size as u32,
-        )
-    };
-    if ok == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
+    fault_io!("rename_file_information", {
+        // safety: the handle is valid while `file` is borrowed; buf is live and holds at least `size` bytes.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileRenameInfo,
+                buf.as_ptr().cast(),
+                size as u32,
+            )
+        };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    })
 }
 
 /// a FILE_RENAME_INFO for `name`, and its size in bytes. the name is followed by a nul wide char
@@ -206,12 +211,14 @@ fn rename_info(name: &[u16]) -> (Vec<u64>, usize) {
 
 fn handle_info(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // safety: the handle is valid while `file` is borrowed and info is a writable output structure.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(info)
-    }
+    fault_io!("get_file_information", {
+        // safety: the handle is valid while `file` is borrowed and info is a writable output structure.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(info)
+        }
+    })
 }
 
 /// number of names the open file has.
@@ -485,20 +492,22 @@ fn rm_path(path: &Path) -> io::Result<Vec<u16>> {
 
 /// sets a fixed-size information class. `class` must be the one `info`'s type belongs to.
 fn set_info<T>(file: &File, class: i32, info: &T) -> io::Result<()> {
-    // safety: the handle is valid while `file` is borrowed; info is live and its exact size is passed.
-    let ok = unsafe {
-        SetFileInformationByHandle(
-            file.as_raw_handle(),
-            class,
-            ptr::from_ref(info).cast(),
-            size_of::<T>() as u32,
-        )
-    };
-    if ok == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
+    fault_io!("set_file_information", {
+        // safety: the handle is valid while `file` is borrowed; info is live and its exact size is passed.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                class,
+                ptr::from_ref(info).cast(),
+                size_of::<T>() as u32,
+            )
+        };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    })
 }
 
 fn move_file_delay_until_reboot(wide: &[u16]) -> io::Result<()> {

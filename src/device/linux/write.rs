@@ -110,7 +110,7 @@ fn device_size(file: &mut File) -> io::Result<u64> {
 /// erase interrupted by the user, so it is not reported as one.
 fn sync_pass(file: &File) -> io::Result<()> {
     loop {
-        match file.sync_data() {
+        match fault_io!("fdatasync", file.sync_data()) {
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
             result => return result,
         }
@@ -223,6 +223,15 @@ impl Drop for AlignedBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_sync_retries_eintr_and_propagates_io_errors() {
+        let file = tempfile::tempfile().unwrap();
+        crate::fault::with_failure("fdatasync", 1, libc::EINTR, || sync_pass(&file)).unwrap();
+        let err =
+            crate::fault::with_failure("fdatasync", 1, libc::EIO, || sync_pass(&file)).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EIO));
+    }
 
     fn options(passes: u32) -> Options {
         Options {

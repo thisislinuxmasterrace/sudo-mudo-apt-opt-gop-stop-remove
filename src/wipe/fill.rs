@@ -149,7 +149,7 @@ fn fill_file(
     }
 
     // writes may be buffered, so only a successful flush establishes that the blocks were written.
-    file.sync_all()?;
+    fault_io!("fsync", file.sync_all())?;
     Ok(Fill {
         file,
         written,
@@ -158,7 +158,7 @@ fn fill_file(
 }
 
 fn write_chunk(file: &mut impl Write, buf: &[u8]) -> io::Result<usize> {
-    match file.write(buf) {
+    match fault_io!("write", file.write(buf)) {
         Ok(0) => Err(io::ErrorKind::WriteZero.into()),
         result => result,
     }
@@ -344,6 +344,32 @@ mod tests {
 
         assert_eq!(fill.written, limit);
         assert!(!fill.file_too_large);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_fill_write_or_sync_leaves_no_named_file() {
+        for call in ["write", "fsync"] {
+            let dir = tempfile::tempdir().unwrap();
+            let sentinel = dir.path().join("keep");
+            std::fs::write(&sentinel, b"sentinel").unwrap();
+            let selected = Directory::open(dir.path(), false).unwrap();
+            let result = crate::fault::with_failure(call, 1, libc::EIO, || {
+                fill_file(
+                    &selected,
+                    Pattern::Zeros,
+                    Some(4096),
+                    None,
+                    false,
+                    &mut Progress::new(None, true),
+                )
+            });
+            assert!(
+                matches!(result, Err(FillError::Write(error)) if error.raw_os_error() == Some(libc::EIO))
+            );
+            assert_eq!(std::fs::read(&sentinel).unwrap(), b"sentinel");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]

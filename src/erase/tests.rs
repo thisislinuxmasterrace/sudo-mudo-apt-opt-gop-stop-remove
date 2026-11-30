@@ -34,6 +34,72 @@ pub(super) fn write_file(dir: &Path, name: &str, data: &[u8]) -> PathBuf {
 
 #[cfg(unix)]
 #[test]
+fn syscall_failures_keep_the_selected_name_and_restore_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let calls = [
+        ("open", 1, true),
+        ("fstatat", 1, true),
+        ("openat", 1, true),
+        ("openat", 2, true),
+        ("fstat", 1, true),
+        ("fchmodat", 1, true),
+        ("write", 1, true),
+        ("fsync", 1, false),
+        ("read", 1, false),
+        ("unlinkat", 1, false),
+        #[cfg(target_os = "linux")]
+        ("statx", 1, true),
+        #[cfg(target_os = "linux")]
+        ("renameat2", 1, true),
+    ];
+
+    for (call, nth, intact) in calls {
+        let dir = tempfile::tempdir().unwrap();
+        let data = b"original contents";
+        let path = write_file(dir.path(), "data", data);
+        let mut opts = options(1);
+        opts.verify = true;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+
+        let error = crate::fault::with_failure(call, nth, libc::EIO, || erase_path(&path, &opts))
+            .unwrap_err();
+
+        assert_eq!(
+            error.kind(),
+            io::Error::from_raw_os_error(libc::EIO).kind(),
+            "{call}"
+        );
+        let metadata = fs::metadata(&path).unwrap();
+        assert_eq!(metadata.len(), data.len() as u64, "{call}");
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o400, "{call}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "{call}");
+        if intact {
+            assert_eq!(fs::read(&path).unwrap(), data, "{call}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn denied_permission_restoration_keeps_the_file_and_reports_the_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_file(dir.path(), "data", b"original");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    let error =
+        crate::fault::with_failure("fchmod", 1, libc::EACCES, || erase_path(&path, &options(1)))
+            .unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(error.to_string().contains("could not restore permissions"));
+    assert_eq!(fs::metadata(path).unwrap().len(), 8);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
 fn final_zero_pass_is_verified_and_visible_through_retained_handle() {
     use std::io::Read;
 

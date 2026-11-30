@@ -1,5 +1,35 @@
 use super::*;
 
+#[test]
+fn failed_handle_calls_preserve_the_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data");
+    fs::write(&path, b"original").unwrap();
+    let denied = windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32;
+
+    let error =
+        crate::fault::with_failure("create_file", 1, denied, || open_for_erase(&path)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    let file = open_for_erase(&path).unwrap();
+    let error =
+        crate::fault::with_failure("get_file_information", 1, denied, || link_count_of(&file))
+            .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    let error =
+        crate::fault::with_failure("set_file_information", 1, denied, || posix_delete(&file))
+            .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    let new_path = dir.path().join("renamed");
+    let error = crate::fault::with_failure("rename_file_information", 1, denied, || {
+        rename_by_handle(&file, &new_path)
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(!new_path.exists());
+    drop(file);
+    assert_eq!(fs::read(path).unwrap(), b"original");
+}
+
 fn holder(pid: u32, start: u64) -> Holder {
     Holder {
         pid,

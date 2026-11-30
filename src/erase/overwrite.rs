@@ -58,7 +58,7 @@ fn overwrite_passes(
         for range in ranges {
             overwrite_range(file, range, pattern, source, &mut buf, progress)?;
         }
-        file.sync_all()?;
+        fault_io!("fsync", file.sync_all())?;
     }
     Ok(())
 }
@@ -82,7 +82,7 @@ fn overwrite_range(
             Some(expected) => expected.fill_at(offset, &mut buf[..chunk]),
             None => fill(&mut buf[..chunk], pattern),
         }
-        file.write_all(&buf[..chunk])?;
+        fault_io!("write", file.write_all(&buf[..chunk]))?;
         progress.add(chunk as u64);
         offset += chunk as u64;
         remaining -= chunk as u64;

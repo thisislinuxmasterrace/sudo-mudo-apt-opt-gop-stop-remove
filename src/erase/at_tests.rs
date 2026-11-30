@@ -56,6 +56,15 @@ fn fdinfo_finds_the_mount_of_an_open_file() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn denied_statx_falls_back_to_the_same_open_descriptor() {
+    let file = tempfile::tempfile().unwrap();
+    let expected = mount_id_from_fdinfo(&file).unwrap();
+    let result = crate::fault::with_failure("statx", 1, libc::EPERM, || mount_id(&file));
+    assert_eq!(result.unwrap(), Some(expected));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_replacement_fifo_is_refused_before_opening_for_writes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data");

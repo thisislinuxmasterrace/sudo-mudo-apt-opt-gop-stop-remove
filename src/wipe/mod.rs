@@ -29,7 +29,7 @@ pub struct Directory {
 impl Directory {
     pub fn open(path: &Path, allow_protected: bool) -> io::Result<Self> {
         #[cfg(unix)]
-        let file = open_directory(path)?;
+        let file = fault_io!("open", open_directory(path))?;
         #[cfg(windows)]
         let file = windows::open_directory(path)?;
         let mut selected = Self {

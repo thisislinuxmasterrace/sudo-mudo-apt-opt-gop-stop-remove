@@ -1,5 +1,31 @@
 //! entry point: parses arguments, normalizes the paths and dispatches to an erase, a device erase or `--wipe-free`.
 
+macro_rules! fault_call {
+    ($name:literal, $error:path, $call:expr) => {{
+        #[cfg(test)]
+        if let Some(code) = crate::fault::take($name) {
+            Err($error(code))
+        } else {
+            $call
+        }
+        #[cfg(not(test))]
+        $call
+    }};
+}
+
+macro_rules! fault_io {
+    ($name:literal, $call:expr) => {
+        fault_call!($name, std::io::Error::from_raw_os_error, $call)
+    };
+}
+
+#[cfg(unix)]
+macro_rules! fault_errno {
+    ($name:literal, $call:expr) => {
+        fault_call!($name, nix::errno::Errno::from_raw, $call)
+    };
+}
+
 mod advisory;
 mod assessment;
 mod cli;
@@ -9,6 +35,8 @@ mod device;
 mod entry;
 mod erase;
 mod explain;
+#[cfg(test)]
+mod fault;
 mod invocation;
 mod json;
 mod log;

@@ -58,11 +58,17 @@ pub(super) fn open_checked(
     let file = if file_kind(st) == SFlag::S_IFREG && !flags.contains(OFlag::O_PATH) {
         open_regular_file(parent, name, flags, st)?
     } else {
-        File::from(openat(parent, name, flags, Mode::empty())?)
+        File::from(fault_errno!(
+            "openat",
+            openat(parent, name, flags, Mode::empty())
+        )?)
     };
     #[cfg(not(target_os = "linux"))]
-    let file = File::from(openat(parent, name, flags, Mode::empty())?);
-    if !same_entry(&fstat(&file)?, st) {
+    let file = File::from(fault_errno!(
+        "openat",
+        openat(parent, name, flags, Mode::empty())
+    )?);
+    if !same_entry(&fault_errno!("fstat", fstat(&file))?, st) {
         return Err(io::Error::other("entry changed while it was being erased"));
     }
     #[cfg(target_os = "linux")]
@@ -79,22 +85,28 @@ pub(super) fn open_checked(
 #[cfg(target_os = "linux")]
 fn open_regular_file(parent: &File, name: &CStr, flags: OFlag, st: &FileStat) -> io::Result<File> {
     // o_path pins the entry without opening a device driver or a pipe if the name was replaced.
-    let path_handle = File::from(openat(
-        parent,
-        name,
-        OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-        Mode::empty(),
+    let path_handle = File::from(fault_errno!(
+        "openat",
+        openat(
+            parent,
+            name,
+            OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
     )?);
-    if !same_entry(&fstat(&path_handle)?, st) {
+    if !same_entry(&fault_errno!("fstat", fstat(&path_handle))?, st) {
         return Err(io::Error::other("entry changed while it was being erased"));
     }
     let path = format!("/proc/self/fd/{}", path_handle.as_raw_fd());
     // the only link followed here is the kernel reference to the checked path handle.
-    let opened = openat(
-        parent,
-        path.as_str(),
-        flags - OFlag::O_NOFOLLOW,
-        Mode::empty(),
+    let opened = fault_errno!(
+        "openat",
+        openat(
+            parent,
+            path.as_str(),
+            flags - OFlag::O_NOFOLLOW,
+            Mode::empty(),
+        )
     );
     match opened {
         Ok(fd) => Ok(File::from(fd)),
@@ -102,7 +114,10 @@ fn open_regular_file(parent: &File, name: &CStr, flags: OFlag, st: &FileStat) ->
             // a sandbox can hide this procfs path, and reopening needs one more descriptor.
             // retain the direct, no-follow open on these systems; the caller still checks its identity.
             drop(path_handle);
-            Ok(File::from(openat(parent, name, flags, Mode::empty())?))
+            Ok(File::from(fault_errno!(
+                "openat",
+                openat(parent, name, flags, Mode::empty())
+            )?))
         }
         Err(err) => Err(err.into()),
     }
@@ -111,17 +126,19 @@ fn open_regular_file(parent: &File, name: &CStr, flags: OFlag, st: &FileStat) ->
 #[cfg(target_os = "linux")]
 pub(crate) fn mount_id(file: &File) -> io::Result<Option<u64>> {
     let mut stat = std::mem::MaybeUninit::<libc::statx>::uninit();
-    // safety: file keeps the descriptor valid and stat points to writable storage.
-    let result = unsafe {
-        libc::statx(
-            file.as_raw_fd(),
-            c"".as_ptr(),
-            libc::AT_EMPTY_PATH | libc::AT_STATX_DONT_SYNC,
-            libc::STATX_MNT_ID,
-            stat.as_mut_ptr(),
-        )
-    };
-    match Errno::result(result) {
+    let result = fault_errno!("statx", {
+        // safety: file keeps the descriptor valid and stat points to writable storage.
+        Errno::result(unsafe {
+            libc::statx(
+                file.as_raw_fd(),
+                c"".as_ptr(),
+                libc::AT_EMPTY_PATH | libc::AT_STATX_DONT_SYNC,
+                libc::STATX_MNT_ID,
+                stat.as_mut_ptr(),
+            )
+        })
+    });
+    match result {
         Ok(_) => {
             // safety: a successful statx call initializes the structure.
             let stat = unsafe { stat.assume_init() };
@@ -196,8 +213,13 @@ pub(super) fn with_owner_access<T>(
             drop(mode_handle);
             let result = action(&mut file);
             // preserve changes made by the filesystem during the operation, such as clearing setuid.
-            let restored = fstat(&file)
-                .and_then(|now| fchmod(&file, Mode::from_bits_truncate(now.st_mode) - added))
+            let restored = fault_errno!("fstat", fstat(&file))
+                .and_then(|now| {
+                    fault_errno!(
+                        "fchmod",
+                        fchmod(&file, Mode::from_bits_truncate(now.st_mode) - added)
+                    )
+                })
                 .map_err(io::Error::from);
             (result, restored)
         }
@@ -232,11 +254,14 @@ pub(super) fn with_owner_access<T>(
 fn set_mode_on_path_handle(handle: &File, mode: Mode) -> io::Result<()> {
     let proc_path = format!("/proc/self/fd/{}", handle.as_raw_fd());
     // the path is absolute, so the dirfd is ignored; the /proc link resolves to the checked inode.
-    fchmodat(
-        handle,
-        proc_path.as_str(),
-        mode,
-        FchmodatFlags::FollowSymlink,
+    fault_errno!(
+        "fchmodat",
+        fchmodat(
+            handle,
+            proc_path.as_str(),
+            mode,
+            FchmodatFlags::FollowSymlink,
+        )
     )
     .map_err(io::Error::from)
 }
@@ -249,7 +274,11 @@ fn set_mode_at(parent: &File, name: &CStr, st: &FileStat, mode: Mode) -> io::Res
     if !same_entry(&now, st) {
         return Err(io::Error::other("entry changed while it was being erased"));
     }
-    fchmodat(parent, name, mode, FchmodatFlags::NoFollowSymlink).map_err(io::Error::from)
+    fault_errno!(
+        "fchmodat",
+        fchmodat(parent, name, mode, FchmodatFlags::NoFollowSymlink)
+    )
+    .map_err(io::Error::from)
 }
 
 /// renames the entry to a hidden name, checks it against `st` (`hide_entry`), then deletes the hidden
@@ -316,7 +345,9 @@ fn remove_hidden_with(
         UnlinkatFlags::NoRemoveDir
     };
     super::check_interrupted()
-        .and_then(|()| unlinkat(parent, hidden, flags).map_err(io::Error::from))
+        .and_then(|()| {
+            fault_errno!("unlinkat", unlinkat(parent, hidden, flags)).map_err(io::Error::from)
+        })
         .map_err(|err| restore_name(parent, name, hidden, shown, err))
 }
 
@@ -360,19 +391,21 @@ fn rename_to_hidden(parent: &File, name: &CStr) -> io::Result<CString> {
 /// the filesystem has no RENAME_NOREPLACE and nothing was renamed; the caller falls back.
 #[cfg(target_os = "linux")]
 fn rename_noreplace(parent: &File, from: &CStr, to: &CStr) -> Result<bool, Errno> {
-    // safety: both names are nul-terminated and remain valid for the call; parent owns both dirfds.
-    // the syscall is used directly because nix exposes renameat2 only on glibc builds.
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            parent.as_raw_fd(),
-            from.as_ptr(),
-            parent.as_raw_fd(),
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    match Errno::result(result) {
+    let result = fault_errno!("renameat2", {
+        // safety: both names are nul-terminated and remain valid for the call; parent owns both dirfds.
+        // the syscall is used directly because nix exposes renameat2 only on glibc builds.
+        Errno::result(unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                parent.as_raw_fd(),
+                from.as_ptr(),
+                parent.as_raw_fd(),
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        })
+    });
+    match result {
         Ok(_) => Ok(true),
         Err(Errno::EINVAL | Errno::ENOSYS) => Ok(false),
         Err(err) => Err(err),

@@ -112,7 +112,11 @@ impl Log {
         options.write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o600);
-        Ok(Self::new(path, passes, Box::new(options.open(path)?)))
+        Ok(Self::new(
+            path,
+            passes,
+            Box::new(fault_io!("open", options.open(path))?),
+        ))
     }
 
     pub(crate) fn new(path: &Path, passes: u32, sink: Box<dyn Sink>) -> Self {

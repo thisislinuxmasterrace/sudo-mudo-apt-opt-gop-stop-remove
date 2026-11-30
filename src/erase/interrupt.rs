@@ -59,7 +59,7 @@ impl InterruptGuard {
         };
         for signal in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP] {
             // a signal the process was started with ignored stays ignored.
-            if ignores(signal)? {
+            if fault_io!("sigaction_query", ignores(signal))? {
                 continue;
             }
             // safety: on_unix_interrupt only does an atomic swap and calls _exit, both allowed in a signal handler.

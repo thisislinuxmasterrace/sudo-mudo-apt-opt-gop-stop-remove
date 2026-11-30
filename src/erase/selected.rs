@@ -47,9 +47,12 @@ impl Selected {
         };
         // the parent comes from the user, so links in it are followed; everything below it goes through
         // the open descriptor.
-        let dir = crate::platform::unix::open_directory(parent)?;
+        let dir = fault_io!("open", crate::platform::unix::open_directory(parent))?;
         let entry = CString::new(name.as_bytes()).map_err(io::Error::other)?;
-        let st = fstatat(&dir, entry.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW)?;
+        let st = fault_errno!(
+            "fstatat",
+            fstatat(&dir, entry.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW)
+        )?;
         #[cfg(target_os = "linux")]
         let entry_handle = {
             use nix::fcntl::{OFlag, openat};

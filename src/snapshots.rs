@@ -203,10 +203,11 @@ mod tests {
             count in 0_usize..10,
             reversed in any::<bool>(),
         ) {
-            let mount = format!("/volumes/{pool}/{component}");
+            let root = if cfg!(windows) { "C:/volumes" } else { "/volumes" };
+            let mount = format!("{root}/{pool}/{component}");
             let dataset = format!("{pool}/{component}");
             let mut rows = [
-                format!("{pool}\t/volumes/{pool}\n"),
+                format!("{pool}\t{root}/{pool}\n"),
                 format!("{dataset}\t{mount}\n"),
                 format!("{dataset}-other\t{mount}/fi\n"),
                 format!("{pool}/unmounted\tlegacy\n"),
@@ -237,7 +238,8 @@ mod tests {
             mount in "[a-z0-9 /]{0,32}",
         ) {
             let output = format!("{dataset}\tinvalid{mount}\n{dataset} /mnt");
-            prop_assert_eq!(zfs_dataset(Path::new("/mnt/file"), &output), None);
+            let target = if cfg!(windows) { "C:/mnt/file" } else { "/mnt/file" };
+            prop_assert_eq!(zfs_dataset(Path::new(target), &output), None);
         }
     }
 

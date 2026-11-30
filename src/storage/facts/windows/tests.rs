@@ -125,6 +125,11 @@ fn native_queries_use_the_temporary_files_volume() {
     let handle = windows::open_for_query(dir.path(), false).unwrap();
     let guid = volume_guid(&windows::volume_path_of(&handle).unwrap()).unwrap();
     let facts = volume_at(&file).unwrap();
-    assert_eq!(facts.volume, Some(VolumeId::WindowsGuid(guid)));
+    assert_eq!(facts.volume, Some(VolumeId::WindowsGuid(guid.clone())));
+    // the cached medium agrees with the disk ioctl, and a second read comes from the cache.
+    let (solid_state, _) = disks::facts(&guid).unwrap_or_default();
+    assert_eq!(medium_at(&file), Some(solid_state.clone()));
+    assert_eq!(facts.solid_state, solid_state);
+    assert_eq!(volume_at(&file), Some(facts.clone()));
     println!("{facts:?}");
 }

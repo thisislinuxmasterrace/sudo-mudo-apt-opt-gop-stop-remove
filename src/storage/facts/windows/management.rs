@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
@@ -30,8 +31,12 @@ if ($status.ReturnValue -ne 0 -or $null -eq $status.ProtectionStatus) { exit 1 }
 [Console]::WriteLine($status.ProtectionStatus.ToString([Globalization.CultureInfo]::InvariantCulture))
 "#;
 
+/// the shadow-copy listing covers every volume, so it is read once per run and counted per volume.
+static SHADOW_LISTING: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+
 pub(super) fn snapshots(guid: &str) -> Evidence<usize> {
-    query(guid, LIST_SHADOW_VOLUMES)
+    SHADOW_LISTING
+        .get_or_init(|| query(guid, LIST_SHADOW_VOLUMES))
         .as_deref()
         .and_then(|bytes| snapshot_count(guid, bytes))
         .map_or(Evidence::Unknown, |value| {

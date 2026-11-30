@@ -322,3 +322,149 @@ fn compression_is_a_fact_and_a_reason_and_never_a_verdict() {
         assert!(assessment.line().contains("snapshots are unknown"));
     }
 }
+
+fn with_volume(encryption: Encryption, volume: VolumeView) -> Assessment {
+    Assessment::from_parts(
+        (
+            Some("apfs".to_owned()),
+            Medium::Flash,
+            Compression::Unknown,
+            encryption,
+            volume,
+        ),
+        false,
+        true,
+        Some(Vec::new()),
+    )
+}
+
+fn protected(encryption: VolumeEncryption, state: Protection) -> VolumeView {
+    VolumeView {
+        protection: Some((encryption, state)),
+        ..VolumeView::UNKNOWN
+    }
+}
+
+#[test]
+fn reported_volume_protection_replaces_only_the_unchecked_encryption_reason() {
+    use Protection::{Disabled, Enabled};
+    use VolumeEncryption::{BitLocker, FileVault};
+    for (volume, reason) in [
+        (
+            protected(FileVault, Enabled),
+            "the volume is encrypted with filevault: what makes it unreadable is destroying every copy of the key, and an overwrite only reaches the encrypted blocks",
+        ),
+        (
+            protected(BitLocker, Enabled),
+            "the volume is encrypted with bitlocker: what makes it unreadable is destroying every copy of the key, and an overwrite only reaches the encrypted blocks",
+        ),
+        (
+            protected(FileVault, Disabled),
+            "filevault is reported off for the volume; other encryption is not checked",
+        ),
+        (
+            protected(BitLocker, Disabled),
+            "bitlocker protection is reported off for the volume; other encryption is not checked",
+        ),
+        (VolumeView::UNKNOWN, "encryption is not checked"),
+    ] {
+        let assessment = with_volume(Encryption::NotChecked, volume);
+        assert!(
+            assessment.reasons.contains(&reason),
+            "{:?}",
+            assessment.reasons
+        );
+        if volume.protection.is_some() {
+            assert!(!assessment.reasons.contains(&"encryption is not checked"));
+        }
+        let line = assessment.line().to_lowercase();
+        for banned in ["not encrypted", "plaintext", "unrecoverable", "guarantee"] {
+            assert!(!line.contains(banned), "{banned}: {line}");
+        }
+    }
+    // a linux fact about the object stays; the volume report does not replace it.
+    let dm_crypt = with_volume(Encryption::DmCrypt, protected(FileVault, Disabled));
+    assert!(dm_crypt.reasons.contains(&Encryption::DmCrypt.reason()));
+    assert!(!dm_crypt.line().contains("filevault"));
+}
+
+#[test]
+fn a_positive_volume_snapshot_count_adds_one_reason() {
+    let reason = |kind, snapshots| {
+        let volume = VolumeView {
+            snapshots,
+            snapshot_kind: kind,
+            protection: None,
+        };
+        with_volume(Encryption::NotChecked, volume).line()
+    };
+    assert!(reason(SnapshotKind::Local, Some(3)).contains(
+        "the volume has local snapshots; whether they keep old versions of this object is unknown"
+    ));
+    assert!(reason(SnapshotKind::Shadow, Some(1)).contains(
+        "the volume has shadow copies; whether they keep old versions of this object is unknown"
+    ));
+    for kind in [SnapshotKind::Local, SnapshotKind::Shadow] {
+        for snapshots in [Some(0), None] {
+            assert!(!reason(kind, snapshots).contains("the volume has"));
+        }
+    }
+    // the per-object fact stays unknown: the count is not linked to the object.
+    let mut fields = String::new();
+    with_volume(
+        Encryption::NotChecked,
+        VolumeView {
+            snapshots: Some(3),
+            ..VolumeView::UNKNOWN
+        },
+    )
+    .write_fields(&mut fields);
+    assert!(fields.contains("\"snapshots\":\"unknown\""), "{fields}");
+}
+
+#[test]
+fn volume_json_has_a_count_or_null_and_a_protection_word() {
+    let rendered = |volume: VolumeView| {
+        let mut out = String::new();
+        push_volume(&mut out, &volume);
+        out
+    };
+    assert_eq!(
+        rendered(VolumeView {
+            snapshots: Some(3),
+            ..protected(VolumeEncryption::FileVault, Protection::Enabled)
+        }),
+        ",\"volume\":{\"snapshots\":3,\"protection\":\"filevault_on\"}"
+    );
+    assert_eq!(
+        rendered(VolumeView::UNKNOWN),
+        ",\"volume\":{\"snapshots\":null,\"protection\":\"unknown\"}"
+    );
+    assert_eq!(
+        rendered(VolumeView {
+            snapshots: Some(0),
+            ..protected(VolumeEncryption::BitLocker, Protection::Disabled)
+        }),
+        ",\"volume\":{\"snapshots\":0,\"protection\":\"bitlocker_off\"}"
+    );
+    assert!(
+        rendered(protected(VolumeEncryption::FileVault, Protection::Disabled))
+            .contains("\"filevault_off\"")
+    );
+    assert!(
+        rendered(protected(VolumeEncryption::BitLocker, Protection::Enabled))
+            .contains("\"bitlocker_on\"")
+    );
+    // facts.volume is the last key of facts, on macos and windows only.
+    let mut fields = String::new();
+    with_volume(Encryption::NotChecked, VolumeView::UNKNOWN).write_fields(&mut fields);
+    if cfg!(any(target_os = "macos", windows)) {
+        assert!(
+            fields.ends_with(",\"volume\":{\"snapshots\":null,\"protection\":\"unknown\"}}"),
+            "{fields}"
+        );
+    } else {
+        assert!(!fields.contains("\"volume\""), "{fields}");
+        assert!(fields.ends_with("\"copies\":[]}"), "{fields}");
+    }
+}

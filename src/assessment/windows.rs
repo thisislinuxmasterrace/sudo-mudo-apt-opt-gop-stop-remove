@@ -38,6 +38,12 @@ pub(super) fn capture(path: &Path, initial: &Metadata) -> Option<(Metadata, Stor
         facts.2 = crate::storage::Compression::Enabled;
     }
     facts.0 = crate::platform::windows::filesystem_name_of(&file);
+    // the volume facts come from the run's cache and are only read when they are shown.
+    if crate::storage::facts::volume_details() {
+        let volume = crate::storage::facts::volume_of_open_directory(&file);
+        facts.1 = volume.medium();
+        facts.4 = volume.view();
+    }
     Some((meta, facts))
 }
 

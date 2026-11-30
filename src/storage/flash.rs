@@ -1,4 +1,4 @@
-//! flash detection through sysfs (linux only; elsewhere the answer is always unknown).
+//! flash detection: sysfs on linux, the cached volume medium on macos and windows.
 
 use std::path::Path;
 #[cfg(target_os = "linux")]
@@ -28,8 +28,7 @@ impl Medium {
     }
 }
 
-/// true when the device under `path` is known to be flash. only linux reports this, through
-/// sysfs; elsewhere, and when the answer is unclear, it is false.
+/// true when the device under `path` is known to be flash. when the answer is unclear, it is false.
 #[cfg(target_os = "linux")]
 pub(super) fn is_flash(path: &Path) -> bool {
     medium(path) == Medium::Flash
@@ -94,7 +93,17 @@ fn sysfs_block_dir(dev: u64) -> PathBuf {
     ))
 }
 
-#[cfg(not(target_os = "linux"))]
+/// macos and windows: diskutil reports the volume as solid state, or every disk of the windows
+/// volume is on an nvme bus. only that cheap probe runs here, once per volume.
+#[cfg(any(target_os = "macos", windows))]
+pub(super) fn is_flash(path: &Path) -> bool {
+    matches!(
+        super::facts::medium_at(path),
+        super::facts::Evidence::Reported { .. }
+    )
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(super) fn is_flash(_path: &Path) -> bool {
     false
 }

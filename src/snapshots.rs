@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::advisory::Failure;
+use crate::storage::SnapshotKind;
 
 /// what a check found, or why it found nothing.
 type Found = Result<String, Failure>;
@@ -16,26 +17,97 @@ fn read(command: &mut Command) -> Found {
     String::from_utf8(bytes).map_err(|_| Failure::Unavailable)
 }
 
-pub(crate) fn explain(path: &Path) -> Option<String> {
+/// a volume-wide snapshot count, as macos (local snapshots) and windows (shadow copies) report it.
+pub(crate) struct VolumeCount<'a> {
+    pub(crate) kind: SnapshotKind,
+    pub(crate) count: Option<usize>,
+    pub(crate) mount: Option<&'a Path>,
+}
+
+/// a line about one path, or about the whole volume of the path, which is printed once per volume.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Line {
+    Path(String),
+    Volume(String),
+}
+
+/// the snapshot line for a target. windows uses the shadow-copy count of a known volume; apfs uses
+/// the local snapshot count, or says that it could not be counted.
+pub(crate) fn explain(path: &Path, volume: Option<VolumeCount<'_>>) -> Option<Line> {
     // a symbolic link is neither a file nor a directory here, so it is left out too.
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() && !meta.is_dir() {
         return None;
     }
+    if let Some(volume) = volume
+        .as_ref()
+        .filter(|volume| volume.kind == SnapshotKind::Shadow)
+    {
+        let result = volume_result(volume.kind, volume.count, None);
+        return Some(Line::Volume(line(path, &result)));
+    }
     let filesystem = crate::storage::filesystem_name(path)?;
     let result = match filesystem.as_str() {
         "btrfs" => btrfs(path),
         "zfs" => zfs(path),
-        "apfs" => Ok("apfs and time machine snapshots are not checked; `tmutil listlocalsnapshots /` lists local ones".to_owned()),
+        "apfs" => {
+            let (count, mount) = volume.map_or((None, None), |volume| (volume.count, volume.mount));
+            let result = volume_result(SnapshotKind::Local, count, mount);
+            return Some(Line::Volume(line(path, &result)));
+        }
         _ => return None,
-    }.unwrap_or_else(|failure| match failure {
+    }
+    .unwrap_or_else(|failure| match failure {
         Failure::TooLarge => "could not check: output too large".to_owned(),
-        Failure::Unavailable => "could not check: the tool is unavailable, timed out or did not identify the storage".to_owned(),
+        Failure::Unavailable => {
+            "could not check: the tool is unavailable, timed out or did not identify the storage"
+                .to_owned()
+        }
     });
-    Some(format!(
+    Some(Line::Path(line(path, &result)))
+}
+
+fn line(path: &Path, result: &str) -> String {
+    format!(
         "  - snapshots: {}: {result}. other backups are not checked.",
         crate::ui::shown(path)
-    ))
+    )
+}
+
+/// what a volume count says. a count of 0 is only what was reported; other backups stay unchecked.
+/// the macos mount falls back to `/`.
+pub(crate) fn volume_result(
+    kind: SnapshotKind,
+    count: Option<usize>,
+    mount: Option<&Path>,
+) -> String {
+    match kind {
+        SnapshotKind::Local => {
+            let mount = crate::explain::shell_word(
+                &mount.map_or_else(|| "/".to_owned(), crate::ui::shown),
+            );
+            match count {
+                Some(0) => "no local snapshots were reported for its volume".to_owned(),
+                Some(1) => format!(
+                    "the volume has 1 local snapshot, it may keep old versions; `tmutil listlocalsnapshots {mount}` lists the time machine ones"
+                ),
+                Some(count) => format!(
+                    "the volume has {count} local snapshots, they may keep old versions; `tmutil listlocalsnapshots {mount}` lists the time machine ones"
+                ),
+                None => format!(
+                    "local snapshots could not be counted; `tmutil listlocalsnapshots {mount}` lists them"
+                ),
+            }
+        }
+        SnapshotKind::Shadow => match count {
+            Some(0) => "no shadow copies were reported for its volume".to_owned(),
+            Some(1) => "the volume has 1 shadow copy, it may keep old versions; `vssadmin list shadows` lists them".to_owned(),
+            Some(count) => format!(
+                "the volume has {count} shadow copies, they may keep old versions; `vssadmin list shadows` lists them"
+            ),
+            None => "shadow copies could not be counted; `vssadmin list shadows` lists them".to_owned(),
+        },
+    }
 }
 
 fn btrfs(path: &Path) -> Found {
@@ -297,6 +369,83 @@ mod tests {
             btrfs_using(dir.path(), std::ffi::OsStr::new("mudo-missing-tool")),
             Err(Failure::Unavailable)
         );
+    }
+
+    #[test]
+    fn volume_counts_name_the_volume_and_never_prove_absence() {
+        let data = Some(Path::new("/System/Volumes/Data"));
+        let local = |count| volume_result(SnapshotKind::Local, count, data);
+        assert_eq!(
+            local(Some(3)),
+            "the volume has 3 local snapshots, they may keep old versions; `tmutil listlocalsnapshots /System/Volumes/Data` lists the time machine ones"
+        );
+        assert_eq!(
+            local(Some(1)),
+            "the volume has 1 local snapshot, it may keep old versions; `tmutil listlocalsnapshots /System/Volumes/Data` lists the time machine ones"
+        );
+        assert_eq!(
+            local(Some(0)),
+            "no local snapshots were reported for its volume"
+        );
+        assert_eq!(
+            local(None),
+            "local snapshots could not be counted; `tmutil listlocalsnapshots /System/Volumes/Data` lists them"
+        );
+        assert!(
+            volume_result(SnapshotKind::Local, None, None)
+                .contains("`tmutil listlocalsnapshots /`")
+        );
+        assert!(
+            volume_result(
+                SnapshotKind::Local,
+                None,
+                Some(Path::new("/Volumes/My Disk"))
+            )
+            .contains("`tmutil listlocalsnapshots '/Volumes/My Disk'`")
+        );
+        let shadow = |count| volume_result(SnapshotKind::Shadow, count, data);
+        assert_eq!(
+            shadow(Some(2)),
+            "the volume has 2 shadow copies, they may keep old versions; `vssadmin list shadows` lists them"
+        );
+        assert_eq!(
+            shadow(Some(1)),
+            "the volume has 1 shadow copy, it may keep old versions; `vssadmin list shadows` lists them"
+        );
+        assert_eq!(
+            shadow(Some(0)),
+            "no shadow copies were reported for its volume"
+        );
+        assert_eq!(
+            shadow(None),
+            "shadow copies could not be counted; `vssadmin list shadows` lists them"
+        );
+    }
+
+    #[test]
+    fn a_shadow_count_names_the_target_and_skips_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, b"data").unwrap();
+        let count = || VolumeCount {
+            kind: SnapshotKind::Shadow,
+            count: Some(2),
+            mount: None,
+        };
+        assert_eq!(
+            explain(&file, Some(count())),
+            Some(Line::Volume(format!(
+                "  - snapshots: {}: the volume has 2 shadow copies, they may keep old versions; `vssadmin list shadows` lists them. other backups are not checked.",
+                file.display()
+            )))
+        );
+        assert_eq!(explain(&dir.path().join("missing"), Some(count())), None);
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert_eq!(explain(&link, Some(count())), None);
+        }
     }
 
     #[test]

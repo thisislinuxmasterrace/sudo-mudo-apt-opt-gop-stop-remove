@@ -35,11 +35,12 @@ file runs report an operation result and a separate assessment:
 
 facts are advisory, collected before rename or deletion. they never authorize an erase or replace identity checks:
 
-- linux reads `queue/rotational`; a 1 is only "reported rotational". on usb, removable or virtual disks the medium stays unknown, because a bridge or hypervisor can make the value up. other platforms leave media unknown.
+- linux reads `queue/rotational`; a 1 is only "reported rotational". on usb, removable or virtual disks the medium stays unknown, because a bridge or hypervisor can make the value up.
+- macos counts a disk that diskutil reports as solid state as flash; windows counts an nvme bus on every disk of the volume. other answers leave the medium unknown and never mean a spinning disk.
 - filesystem names are queried where supported. failures leave facts unknown.
 - linux compression facts come from mount options, not individual files. missing options do not prove compression is off.
 - linux detects dm-crypt, ecryptfs and supported fscrypt metadata. `none_detected` does not prove plaintext; self-encrypting drives and some underlying storage are not detected. other platforms are unchecked.
-- snapshots remain unknown.
+- per-object snapshots remain unknown. macos and windows report the volume's local snapshot or shadow copy count, and filevault or bitlocker state; a count of 0 or protection that is off proves nothing about other copies or plaintext.
 - nearby git work trees, known sync/trash folders and editor backups are listed as possible copies, never erased. `none_found` is not a backup search.
 
 see [reference](reference.md#dry-run-json) for fields. device and free-space runs use their own reports.

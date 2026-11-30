@@ -11,6 +11,7 @@ pub(crate) mod mountinfo;
 mod placeholder;
 #[cfg(unix)]
 mod space;
+mod volume;
 
 use std::path::{Path, PathBuf};
 
@@ -45,6 +46,7 @@ pub(crate) use placeholder::{
 pub(crate) use space::free_and_reserved_bytes_of_open;
 #[cfg(unix)]
 pub use space::{free_bytes_of_open, total_bytes_of_open};
+pub(crate) use volume::{Protection, SnapshotKind, VolumeEncryption, VolumeView};
 
 /// filesystems that write to new blocks instead of overwriting in place.
 /// refs block cloning makes several files share the same clusters. f2fs, nilfs2 and ubifs are

@@ -20,6 +20,12 @@ fn dry_run_and_completed_log_keep_the_same_file_facts() {
     let entry = assessments(&text).split_once("}],").unwrap().0;
     let fields = entry.split_once(",\"verdict\":").unwrap().1;
     assert!(fields.starts_with("\"weak\""), "{text}");
+    // the volume facts are part of the compared fields; linux has none.
+    assert_eq!(
+        fields.contains(",\"volume\":{\"snapshots\":"),
+        cfg!(any(target_os = "macos", windows)),
+        "{text}"
+    );
     let erased = run(&["-f", "--log", path_str(&log), path_str(&file)], "");
     assert_exit(&erased, 0);
     assert!(!file.exists());

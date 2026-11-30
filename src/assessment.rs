@@ -4,7 +4,8 @@ use std::fs::Metadata;
 use std::path::Path;
 
 use crate::copies::{self, Found};
-use crate::storage::{Compression, Encryption, Medium};
+pub(crate) use crate::storage::VolumeView;
+use crate::storage::{Compression, Encryption, Medium, Protection, SnapshotKind, VolumeEncryption};
 use crate::{json, storage};
 
 #[cfg(windows)]
@@ -74,6 +75,8 @@ pub(crate) struct Assessment {
     medium: Medium,
     compression: Compression,
     encryption: Encryption,
+    /// the volume's snapshot count and protection, filled on macos and windows.
+    volume: VolumeView,
     /// `None` when the object was not looked at for other copies.
     copies: Option<Vec<Found>>,
     /// cloud or offline placeholder flags from metadata; empty when none is reported.
@@ -116,6 +119,7 @@ impl Assessment {
                 medium: Medium::Unknown,
                 compression: Compression::Unknown,
                 encryption: Encryption::NotChecked,
+                volume: VolumeView::UNKNOWN,
                 copies: None,
                 placeholder: storage::PlaceholderFlags::default(),
                 placeholder_file: false,
@@ -123,28 +127,11 @@ impl Assessment {
         }
         // special objects are refused by the erase; do not open them for advisory facts.
         if crate::entry::is_unsupported_reparse(meta) || (!meta.is_file() && !meta.is_dir()) {
-            return Self::from_facts(
-                None,
-                Medium::Unknown,
-                Compression::Unknown,
-                Encryption::NotChecked,
-                false,
-                false,
-                None,
-            )
-            .with_placeholder(storage::placeholder_of(meta));
+            return Self::from_parts(NO_FACTS, false, false, None)
+                .with_placeholder(storage::placeholder_of(meta));
         }
-        let (filesystem, medium, compression, encryption) = facts;
         let copies = Some(copies::find(path, meta));
-        let assessment = Self::from_facts(
-            filesystem,
-            medium,
-            compression,
-            encryption,
-            meta.is_dir(),
-            meta.is_file(),
-            copies,
-        );
+        let assessment = Self::from_parts(facts, meta.is_dir(), meta.is_file(), copies);
         let flags = storage::placeholder_of(meta);
         if meta.is_file() {
             assessment.with_placeholder_file(flags)
@@ -204,6 +191,7 @@ impl Assessment {
         self.copies.iter().flatten()
     }
 
+    #[cfg(test)]
     pub(crate) fn from_facts(
         filesystem: Option<String>,
         medium: Medium,
@@ -213,6 +201,27 @@ impl Assessment {
         is_file: bool,
         copies: Option<Vec<Found>>,
     ) -> Self {
+        Self::from_parts(
+            (
+                filesystem,
+                medium,
+                compression,
+                encryption,
+                VolumeView::UNKNOWN,
+            ),
+            is_dir,
+            is_file,
+            copies,
+        )
+    }
+
+    pub(crate) fn from_parts(
+        facts: StorageFacts,
+        is_dir: bool,
+        is_file: bool,
+        copies: Option<Vec<Found>>,
+    ) -> Self {
+        let (filesystem, medium, compression, encryption, volume) = facts;
         let mut reasons = Vec::new();
         if is_dir {
             reasons.push("directory assessment covers metadata only; descendants are assessed separately and coverage may be incomplete");
@@ -237,7 +246,20 @@ impl Assessment {
             Medium::Rotational => {}
         }
         reasons.push(compression.reason());
-        reasons.push(encryption.reason());
+        reasons.push(match (encryption, volume.protection) {
+            (Encryption::NotChecked, Some(protection)) => protection_reason(protection),
+            _ => encryption.reason(),
+        });
+        if volume.snapshots.is_some_and(|count| count > 0) {
+            reasons.push(match volume.snapshot_kind {
+                SnapshotKind::Local => {
+                    "the volume has local snapshots; whether they keep old versions of this object is unknown"
+                }
+                SnapshotKind::Shadow => {
+                    "the volume has shadow copies; whether they keep old versions of this object is unknown"
+                }
+            });
+        }
         match &copies {
             Some(found) if !found.is_empty() => {
                 let mut kinds: Vec<_> = found.iter().map(|copy| copy.kind).collect();
@@ -256,6 +278,7 @@ impl Assessment {
             medium,
             compression,
             encryption,
+            volume,
             copies,
             placeholder: storage::PlaceholderFlags::default(),
             placeholder_file: false,
@@ -270,6 +293,7 @@ impl Assessment {
             medium: Medium::Unknown,
             compression: Compression::Unknown,
             encryption: Encryption::NotChecked,
+            volume: VolumeView::UNKNOWN,
             copies: None,
             placeholder: storage::PlaceholderFlags::default(),
             placeholder_file: false,
@@ -341,12 +365,49 @@ impl Assessment {
             }
             out.push(']');
         }
+        #[cfg(any(target_os = "macos", windows))]
+        push_volume(out, &self.volume);
         out.push('}');
     }
 }
 
-/// the filesystem name, the medium, and the compression and encryption facts for an object.
-type StorageFacts = (Option<String>, Medium, Compression, Encryption);
+/// a reported protection state, in place of "encryption is not checked". off never reads as
+/// plaintext: apple silicon and t2 macs encrypt internally, and a suspended bitlocker volume
+/// reports off while it stays encrypted.
+fn protection_reason(protection: (VolumeEncryption, Protection)) -> &'static str {
+    match protection {
+        (VolumeEncryption::FileVault, Protection::Enabled) => {
+            "the volume is encrypted with filevault: what makes it unreadable is destroying every copy of the key, and an overwrite only reaches the encrypted blocks"
+        }
+        (VolumeEncryption::BitLocker, Protection::Enabled) => {
+            "the volume is encrypted with bitlocker: what makes it unreadable is destroying every copy of the key, and an overwrite only reaches the encrypted blocks"
+        }
+        (VolumeEncryption::FileVault, Protection::Disabled) => {
+            "filevault is reported off for the volume; other encryption is not checked"
+        }
+        (VolumeEncryption::BitLocker, Protection::Disabled) => {
+            "bitlocker protection is reported off for the volume; other encryption is not checked"
+        }
+    }
+}
+
+/// `,"volume":{...}`, the last key of `facts` on macos and windows. the count is for the volume and
+/// is not linked to the object.
+#[cfg(any(target_os = "macos", windows, test))]
+fn push_volume(out: &mut String, volume: &VolumeView) {
+    out.push_str(",\"volume\":{\"snapshots\":");
+    match volume.snapshots {
+        Some(count) => out.push_str(&count.to_string()),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"protection\":");
+    json::push_str(out, volume.protection_str());
+    out.push('}');
+}
+
+/// the filesystem name, the medium, the compression and encryption facts and the volume facts for
+/// an object.
+pub(crate) type StorageFacts = (Option<String>, Medium, Compression, Encryption, VolumeView);
 
 /// what is known when the object could not be opened safely.
 const NO_FACTS: StorageFacts = (
@@ -354,6 +415,7 @@ const NO_FACTS: StorageFacts = (
     Medium::Unknown,
     Compression::Unknown,
     Encryption::NotChecked,
+    VolumeView::UNKNOWN,
 );
 
 #[cfg(target_os = "linux")]
@@ -391,6 +453,7 @@ fn storage_facts(path: &Path, meta: &Metadata) -> StorageFacts {
         storage::assessment_medium(descriptor),
         compression,
         encryption,
+        VolumeView::UNKNOWN,
     )
 }
 
@@ -425,17 +488,25 @@ fn opened_facts(path: &Path, meta: &Metadata) -> StorageFacts {
     }
     let compressed =
         nix::sys::stat::fstat(&file).is_ok_and(|stat| stat.st_flags & libc::UF_COMPRESSED != 0);
+    // the volume facts come from the run's cache and are only read when they are shown.
+    let (medium, volume) = if storage::facts::volume_details() {
+        let facts = storage::facts::volume_of_open_directory(&file);
+        (facts.medium(), facts.view())
+    } else {
+        (Medium::Unknown, VolumeView::UNKNOWN)
+    };
     (
         nix::sys::statfs::fstatfs(&file)
             .ok()
             .map(|stat| stat.filesystem_type_name().to_owned()),
-        Medium::Unknown,
+        medium,
         if compressed {
             Compression::Enabled
         } else {
             Compression::Unknown
         },
         Encryption::NotChecked,
+        volume,
     )
 }
 

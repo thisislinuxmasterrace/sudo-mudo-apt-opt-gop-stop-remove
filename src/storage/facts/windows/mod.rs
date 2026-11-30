@@ -18,32 +18,67 @@ use windows_sys::Win32::System::SystemServices::{
     IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK,
 };
 
-use super::{Evidence, Placeholder, PlaceholderEntry, VolumeFacts, VolumeId};
+use super::cache::Cache;
+use super::{Evidence, Placeholder, PlaceholderEntry, Protection, VolumeFacts, VolumeId};
 use crate::platform::windows;
 
+type DiskFacts = (Evidence<()>, Evidence<bool>);
+type Details = (Evidence<usize>, Evidence<Protection>);
+
+static CACHE: Cache<String, DiskFacts, Details> = Cache::new();
+
 pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
+    volume_of_open_directory(&open_attributes(path)?)
+}
+
+/// only the disk ioctl runs here; powershell never starts for the medium.
+pub(super) fn medium_at(path: &Path) -> Option<Evidence<()>> {
+    let guid = guid_of(&open_attributes(path)?)?;
+    let ((solid_state, _), _) = cached(guid, false);
+    Some(solid_state)
+}
+
+/// an attribute-only handle that recalls nothing and stops at placeholders and reparse points.
+fn open_attributes(path: &Path) -> Option<File> {
     let path = find_path(path)?;
     let entry = find_entry_at(&path)?;
     if entry.skip || entry.reparse || entry.evidence != Evidence::Unknown {
         return None;
     }
-    let handle = OpenOptions::new()
+    OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .custom_flags(
             FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
         )
         .open(path)
-        .ok()?;
-    volume_of_open_directory(&handle)
+        .ok()
 }
 
+fn guid_of(file: &File) -> Option<String> {
+    volume_guid(&windows::volume_path_of(file).ok()?)
+}
+
+fn cached(guid: String, details: bool) -> (DiskFacts, Option<Details>) {
+    let probe = guid.clone();
+    CACHE.get_or_probe(
+        guid,
+        details,
+        || disks::facts(&probe).unwrap_or_default(),
+        || {
+            (
+                management::snapshots(&probe),
+                management::protection(&probe),
+            )
+        },
+    )
+}
+
+/// the volume of an open file or directory.
 pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
-    let volume_path = windows::volume_path_of(file).ok()?;
-    let guid = volume_guid(&volume_path)?;
-    let (solid_state, seek_penalty) = disks::facts(&guid).unwrap_or_default();
-    let snapshots = management::snapshots(&guid);
-    let protection = management::protection(&guid);
+    let guid = guid_of(file)?;
+    let ((solid_state, seek_penalty), details) = cached(guid.clone(), true);
+    let (snapshots, protection) = details.unwrap_or_default();
     Some(VolumeFacts {
         volume: Some(VolumeId::WindowsGuid(guid)),
         solid_state,

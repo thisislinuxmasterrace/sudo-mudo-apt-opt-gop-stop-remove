@@ -108,6 +108,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         return ExitCode::from(EXIT_INVALID);
     }
 
+    // only json, explain and the log show the volume facts, so only they start the slower probes.
+    #[cfg(any(target_os = "macos", windows))]
+    storage::facts::set_volume_details(cli.json || cli.explain || cli.log.is_some());
+
     // warnings about these paths are always shown; the general notes below are left out by `-q -f`.
     let mut warnings: Vec<_> = storage::warnings(paths)
         .into_iter()
@@ -221,6 +225,14 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         },
         None => None,
     };
+    // with -f there was no preview: read the volume facts for the log now, before the first write,
+    // so the probes never run between writes. after a preview they are already cached.
+    #[cfg(any(target_os = "macos", windows))]
+    if log_file.is_some() {
+        for path in paths {
+            storage::facts::volume_at(path);
+        }
+    }
 
     let mut failed = false;
     let mut erased = 0;

@@ -4,10 +4,15 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
+mod volume;
+
 use crate::assessment::Verdict;
 use crate::copies::{self, git};
 use crate::preview::EntryAssessment;
-use crate::storage::{self, Compression, Encryption, Kind, Medium};
+use crate::storage::{self, Compression, Encryption, Kind, Medium, SnapshotKind};
+
+pub(crate) use volume::shell_word;
+use volume::{FILE_REACH, FLASH, Op, Platform, Record, Volumes};
 
 /// the command-line targets of one run, as the erase will walk them.
 pub(crate) struct Targets<'a> {
@@ -45,19 +50,63 @@ const LISTED_BACKUPS: usize = 5;
 /// the whole advice block, as lines ready to print: what was found for these paths first, the general
 /// limits last.
 pub(crate) fn lines(targets: &Targets<'_>, entries: &[EntryAssessment]) -> Vec<String> {
-    let mut lines = storage_advice(entries);
+    let volumes = volume::observe(targets.paths, entries);
+    let mut lines = storage_advice(entries, &volumes.records, Platform::CURRENT);
     lines.extend(placeholder_advice(entries, storage::placeholder_kind()));
     lines.extend(copy_advice(targets, entries));
-    for path in targets.paths {
-        lines.extend(crate::snapshots::explain(path));
-    }
+    lines.extend(snapshot_lines(targets.paths, &volumes, Platform::CURRENT));
     lines.push(GENERAL.to_owned());
     lines
 }
 
+/// btrfs and zfs lines per target; macos and windows count snapshots per volume, so their line names
+/// the first target on each volume.
+fn snapshot_lines(paths: &[PathBuf], volumes: &Volumes, platform: Platform) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut shown = vec![false; volumes.records.len()];
+    for (index, path) in paths.iter().enumerate() {
+        let record = volumes
+            .of_target
+            .get(index)
+            .map(|&record| (record, &volumes.records[record]));
+        let count = record.and_then(|(_, record)| volume_count(record, platform));
+        match crate::snapshots::explain(path, count) {
+            Some(crate::snapshots::Line::Volume(line)) => {
+                if let Some((record, _)) = record {
+                    if shown[record] {
+                        continue;
+                    }
+                    shown[record] = true;
+                }
+                lines.push(line);
+            }
+            Some(crate::snapshots::Line::Path(line)) => lines.push(line),
+            None => {}
+        }
+    }
+    lines
+}
+
+fn volume_count(record: &Record, platform: Platform) -> Option<crate::snapshots::VolumeCount<'_>> {
+    let kind = match platform {
+        Platform::Macos => SnapshotKind::Local,
+        Platform::Windows if record.known => SnapshotKind::Shadow,
+        Platform::Windows | Platform::Linux => return None,
+    };
+    Some(crate::snapshots::VolumeCount {
+        kind,
+        count: record.view.snapshots,
+        mount: record.mount.as_deref(),
+    })
+}
+
 /// advice about the storage of the visited entries. every condition is listed once, however many entries
 /// share it.
-fn storage_advice(entries: &[EntryAssessment]) -> Vec<String> {
+fn storage_advice(
+    entries: &[EntryAssessment],
+    records: &[Record],
+    platform: Platform,
+) -> Vec<String> {
     let mut flash = false;
     let mut unknown_medium = false;
     let mut copy_on_write = false;
@@ -112,16 +161,18 @@ fn storage_advice(entries: &[EntryAssessment]) -> Vec<String> {
         lines.push("  - symbolic link: erasing it removes only the link. erase the target itself to overwrite its data.".to_owned());
     }
     if flash {
-        lines.push("  - flash storage (ssd, usb stick, sd card): the drive may keep old blocks that an overwrite never reaches. only the drive's own erase of the whole disk, or destroying the key of encryption that was on before the data was written, is designed to reach them. the documentation explains this under \"before selling or giving away a device\".".to_owned());
+        lines.push(FLASH.to_owned());
+        lines.extend(volume::trim_lines(records, platform, Op::Erase));
     }
     if dm_crypt {
-        lines.push("  - dm-crypt volume: what is unreadable without the key is the whole volume, not one file. for a luks volume `cryptsetup luksErase /dev/<device>` removes every key slot, which makes the volume unreadable unless a header or key backup exists, so check `<device>` first. other dm-crypt types have no such command. an overwrite of one file only reaches the encrypted blocks.".to_owned());
+        lines.push(volume::dm_crypt(FILE_REACH));
     }
+    lines.extend(volume::encryption_lines(records));
     if ecryptfs {
         lines.push("  - ecryptfs mount: the files below it are encrypted. destroying the key is what makes them unreadable. an overwrite only reaches the encrypted lower files.".to_owned());
     }
     if unknown_medium {
-        lines.push("  - storage medium unknown: `lsblk -d -o NAME,ROTA,TRAN,MODEL` shows what the kernel reports. ROTA 1 is only a report: usb bridges, removable media and virtual disks often claim it, and 0 can also be a virtual disk.".to_owned());
+        lines.push(volume::unknown_medium_for(records, platform));
     }
     if fscrypt {
         lines.push("  - fscrypt: the filesystem encrypts this object. removing one name does not destroy its encryption key; other files and key backups may still allow access. an overwrite remains best effort.".to_owned());
@@ -403,7 +454,141 @@ mod tests {
     }
 
     fn text(entries: &[EntryAssessment]) -> String {
-        storage_advice(entries).join("\n")
+        storage_advice(entries, &[], Platform::Linux).join("\n")
+    }
+
+    fn dm_crypt_entry() -> EntryAssessment {
+        EntryAssessment {
+            path: PathBuf::from("x"),
+            assessment: Assessment::from_facts(
+                Some("ext4".to_owned()),
+                Medium::Flash,
+                Compression::Unknown,
+                Encryption::DmCrypt,
+                false,
+                true,
+                Some(Vec::new()),
+            ),
+        }
+    }
+
+    #[test]
+    fn shared_storage_lines_keep_their_exact_text() {
+        let lines = storage_advice(&[dm_crypt_entry()], &[], Platform::Linux);
+        assert_eq!(
+            lines[0],
+            "  - flash storage (ssd, usb stick, sd card): the drive may keep old blocks that an overwrite never reaches. only the drive's own erase of the whole disk, or destroying the key of encryption that was on before the data was written, is designed to reach them. the documentation explains this under \"before selling or giving away a device\"."
+        );
+        assert!(lines[1].starts_with("  - trim: "), "{lines:?}");
+        assert_eq!(
+            lines[2],
+            "  - dm-crypt volume: what is unreadable without the key is the whole volume, not one file. for a luks volume `cryptsetup luksErase /dev/<device>` removes every key slot, which makes the volume unreadable unless a header or key backup exists, so check `<device>` first. other dm-crypt types have no such command. an overwrite of one file only reaches the encrypted blocks."
+        );
+        assert_eq!(
+            storage_advice(&[entry("ext4", Medium::Unknown)], &[], Platform::Linux),
+            [
+                "  - storage medium unknown: `lsblk -d -o NAME,ROTA,TRAN,MODEL` shows what the kernel reports. ROTA 1 is only a report: usb bridges, removable media and virtual disks often claim it, and 0 can also be a virtual disk."
+            ]
+        );
+    }
+
+    #[test]
+    fn trim_follows_the_flash_line_and_needs_flash() {
+        for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+            let flash = storage_advice(&[entry("ext4", Medium::Flash)], &[], platform);
+            assert!(flash[0].starts_with("  - flash storage"), "{flash:?}");
+            assert!(flash[1].starts_with("  - trim: "), "{flash:?}");
+            for medium in [Medium::Rotational, Medium::Unknown] {
+                let text = storage_advice(&[entry("ext4", medium)], &[], platform).join("\n");
+                assert!(!text.contains("trim"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_linux_gets_the_lsblk_line() {
+        let unknown = [entry("apfs", Medium::Unknown)];
+        for (platform, command) in [
+            (Platform::Linux, "lsblk"),
+            (Platform::Macos, "diskutil info /"),
+            (Platform::Windows, "Get-PhysicalDisk"),
+        ] {
+            let text = storage_advice(&unknown, &[], platform).join("\n");
+            assert!(text.contains(command), "{platform:?}: {text}");
+            assert_eq!(
+                text.contains("lsblk"),
+                platform == Platform::Linux,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_volume_count_is_named_once_per_volume() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<PathBuf> = ["a", "b", "c"]
+            .iter()
+            .map(|name| {
+                let path = dir.path().join(name);
+                std::fs::write(&path, b"data").unwrap();
+                path
+            })
+            .collect();
+        let record = |known, snapshots| Record {
+            path: paths[0].clone(),
+            known,
+            medium: Medium::Unknown,
+            view: crate::storage::VolumeView {
+                snapshots,
+                ..crate::storage::VolumeView::UNKNOWN
+            },
+            mount: None,
+            seek_penalty: None,
+            trim: None,
+        };
+        let volumes = Volumes {
+            records: vec![record(true, Some(2)), record(false, None)],
+            of_target: vec![0, 0, 1],
+        };
+        let lines = snapshot_lines(&paths, &volumes, Platform::Windows);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains(&format!(
+            "{}: the volume has 2 shadow copies",
+            paths[0].display()
+        )));
+        // linux has no volume counts.
+        assert!(snapshot_lines(&paths, &volumes, Platform::Linux).is_empty());
+    }
+
+    #[test]
+    fn volume_encryption_follows_dm_crypt_once_per_run() {
+        let record = Record {
+            path: PathBuf::from("/m/x"),
+            known: true,
+            medium: Medium::Flash,
+            view: crate::storage::VolumeView {
+                protection: Some((
+                    crate::storage::VolumeEncryption::FileVault,
+                    crate::storage::Protection::Enabled,
+                )),
+                ..crate::storage::VolumeView::UNKNOWN
+            },
+            mount: None,
+            seek_penalty: None,
+            trim: None,
+        };
+        let lines = storage_advice(
+            &[dm_crypt_entry(), dm_crypt_entry()],
+            &[record.clone(), record],
+            Platform::Macos,
+        );
+        let filevault: Vec<_> = lines
+            .iter()
+            .filter(|line| line.starts_with("  - filevault:"))
+            .collect();
+        assert_eq!(filevault.len(), 1, "{lines:?}");
+        let position = |prefix: &str| lines.iter().position(|line| line.starts_with(prefix));
+        assert!(position("  - dm-crypt volume") < position("  - filevault:"));
     }
 
     #[test]
@@ -422,7 +607,9 @@ mod tests {
 
     #[test]
     fn plain_local_rotational_target_gets_only_the_general_line() {
-        assert!(storage_advice(&[entry("ext4", Medium::Rotational)]).is_empty());
+        assert!(
+            storage_advice(&[entry("ext4", Medium::Rotational)], &[], Platform::Linux).is_empty()
+        );
         let targets = Targets {
             paths: &[],
             recursive: false,

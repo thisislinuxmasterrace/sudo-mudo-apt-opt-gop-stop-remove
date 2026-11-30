@@ -87,7 +87,9 @@ with `-f` there is no question, so code 3 cannot come from a declined question. 
 | `detail` | the warning or error text, empty when there is none |
 | `verdict` | ordinary file runs: `weak` or `cosmetic`; `effective` is reserved and never issued automatically |
 | `reasons` | array of assessment reasons, separate from the operation result |
-| `facts` | `filesystem` (name or `null`), `medium` (`flash`, `rotational`, `unknown`), `compression` (`enabled`, `not_supported` or `unknown`), `snapshots` (`unknown`), `encryption` (`dm_crypt`, `ecryptfs`, `fscrypt`, `fscrypt_dm_crypt`, `none_detected` or `not_checked`), `other_copies` (`found`, `none_found` or `not_checked`), `copies` (array of `{"kind", "path"}` with `kind` one of `git_work_tree`, `sync_folder`, `trash`, `editor_backup`; empty unless `other_copies` is `found`), `placeholder` (array of `dataless`, `recall_on_open`, `recall_on_data_access`, `offline`; present only when the entry reports one; absence does not prove the data is local) |
+| `facts` | `filesystem` (name or `null`), `medium` (`flash`, `rotational`, `unknown`), `compression` (`enabled`, `not_supported` or `unknown`), `snapshots` (`unknown`), `encryption` (`dm_crypt`, `ecryptfs`, `fscrypt`, `fscrypt_dm_crypt`, `none_detected` or `not_checked`), `other_copies` (`found`, `none_found` or `not_checked`), `copies` (array of `{"kind", "path"}` with `kind` one of `git_work_tree`, `sync_folder`, `trash`, `editor_backup`; empty unless `other_copies` is `found`), `placeholder` (array of `dataless`, `recall_on_open`, `recall_on_data_access`, `offline`; present only when the entry reports one; absence does not prove the data is local), and on macos and windows `volume` (see below) |
+
+`medium`: `flash` comes from linux `queue/rotational` 0, macos diskutil `SolidState`, or an nvme bus on every windows disk extent. `volume` (macos and windows only, the last key of `facts`): `snapshots` is the volume's local snapshot or shadow copy count, or `null` when unknown, and is not linked to the object. `protection` is `filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off` or `unknown`; `_off` means key protection is reported off, not that the data is plaintext. volume facts are read once per volume in a run, and only for `--dry-run --json`, `--explain` and `--log`.
 
 assessment fields are collected before rename or deletion, even though the line is written afterwards. directory assessments describe metadata only; children have their own records. redundant internal hard-link names record `passes: 0` and an unlink-only detail; these records do not claim that the remaining name was successfully overwritten. a macos dataless file (a cloud placeholder with no local data) also records `passes: 0` and a name-only detail: its name was removed, nothing was overwritten and the cloud copy is not erased. uninspected or skipped entries do not establish overwrite effectiveness. see [assessments](guarantees-and-limits.md#assessments). device records keep their existing format.
 
@@ -99,7 +101,7 @@ assessment fields are collected before rename or deletion, even though the line 
 
 ## dry-run json
 
-both the dry-run object and every log record include `schema_version: 1`. records from older versions have no version field. readers should ignore unknown fields within a supported version; incompatible field changes will increment the schema version, independently of the program version.
+both the dry-run object and every log record include `schema_version: 1`. records from older versions have no version field. readers should ignore unknown fields within a supported version (such as `facts.volume`, added in 0.3.0); incompatible field changes will increment the schema version, independently of the program version.
 
 `--dry-run --json` prints one line of json on stdout instead of the text summary:
 

@@ -29,6 +29,32 @@ fn explain_prints_advice_and_erases_nothing() {
     assert!(dir.path().join("secret.txt~").exists());
 }
 
+/// macos and windows name their own tools; the linux `lsblk` line never appears there.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn explain_uses_the_platform_volume_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "a.txt");
+    let out = run(&["--explain", path_str(&file)], "");
+    assert_exit(&out, 0);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.contains("lsblk"), "{text}");
+    let (listed, none) = if cfg!(windows) {
+        ("`vssadmin list shadows`", "no shadow copies were reported")
+    } else {
+        (
+            "`tmutil listlocalsnapshots ",
+            "no local snapshots were reported",
+        )
+    };
+    assert!(
+        text.lines().any(|line| line.starts_with("  - snapshots: ")
+            && (line.contains(listed) || line.contains(none))),
+        "{text}"
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
+}
+
 #[test]
 fn explain_does_not_ask_a_question() {
     let dir = tempfile::tempdir().unwrap();

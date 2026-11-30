@@ -9,6 +9,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::cache::Cache;
 use super::{Evidence, Placeholder, PlaceholderEntry, Protection, Source, VolumeFacts, VolumeId};
 use crate::advisory;
 
@@ -177,6 +178,13 @@ pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
     volume(path).map(volume_facts)
 }
 
+pub(super) fn medium_at(path: &Path) -> Option<Evidence<()>> {
+    let volume = volume(path)?;
+    let ((solid_state, _), _) = cached(&volume, false);
+    Some(solid_state)
+}
+
+/// the volume of an open file or directory.
 pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
     let mut stat = MaybeUninit::<libc::statfs>::uninit();
     if without_materializing(|| {
@@ -192,17 +200,44 @@ pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
     volume_from_stat(unsafe { stat.assume_init() }).map(volume_facts)
 }
 
-fn volume_facts(volume: Volume) -> VolumeFacts {
+type DiskInfo = (Evidence<()>, Evidence<Protection>);
+
+static CACHE: Cache<VolumeId, DiskInfo, Evidence<usize>> = Cache::new();
+
+fn volume_key(volume: &Volume) -> VolumeId {
+    VolumeId::Darwin {
+        device: volume.device.clone(),
+        mount: volume.mount.clone(),
+    }
+}
+
+/// diskutil info for the medium tier, the snapshot count for the detail tier.
+fn cached(volume: &Volume, details: bool) -> (DiskInfo, Option<Evidence<usize>>) {
+    CACHE.get_or_probe(
+        volume_key(volume),
+        details,
+        || disk_info(volume),
+        || {
+            if volume.apfs {
+                volume_snapshots(volume).unwrap_or_default()
+            } else {
+                Evidence::Unknown
+            }
+        },
+    )
+}
+
+/// one diskutil info call gives the solid-state report and the filevault state.
+fn disk_info(volume: &Volume) -> DiskInfo {
     let info = checked(Command::new("/usr/sbin/diskutil").args(["info", "-plist", &volume.device]));
-    let (solid_state, protection) = info
-        .as_deref()
+    info.as_deref()
         .and_then(|bytes| disk_facts(bytes, &volume.device, volume.apfs))
-        .unwrap_or_default();
-    let snapshots = if volume.apfs {
-        volume_snapshots(&volume).unwrap_or_default()
-    } else {
-        Evidence::Unknown
-    };
+        .unwrap_or_default()
+}
+
+fn volume_facts(volume: Volume) -> VolumeFacts {
+    let ((solid_state, protection), snapshots) = cached(&volume, true);
+    let snapshots = snapshots.unwrap_or_default();
     VolumeFacts {
         volume: Some(VolumeId::Darwin {
             device: volume.device,

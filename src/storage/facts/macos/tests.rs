@@ -208,12 +208,19 @@ fn native_temporary_volume_has_a_parseable_disk_identity() {
     let local = volume(dir.path()).unwrap();
     let info = checked(Command::new("/usr/sbin/diskutil").args(["info", "-plist", &local.device]))
         .unwrap();
-    assert!(disk_facts(&info, &local.device, local.apfs).is_some());
+    let (solid_state, protection) = disk_facts(&info, &local.device, local.apfs).unwrap();
+    let facts = volume_at(dir.path()).unwrap();
     assert_eq!(
-        volume_at(dir.path()).unwrap().volume,
+        facts.volume,
         Some(VolumeId::Darwin {
             device: local.device,
             mount: local.mount,
         })
     );
+    // the cached medium agrees with an independent diskutil read, and the cache returns the same
+    // facts on a second read.
+    assert_eq!(medium_at(dir.path()), Some(solid_state.clone()));
+    assert_eq!(facts.solid_state, solid_state);
+    assert_eq!(facts.protection, protection);
+    assert_eq!(volume_at(dir.path()), Some(facts));
 }

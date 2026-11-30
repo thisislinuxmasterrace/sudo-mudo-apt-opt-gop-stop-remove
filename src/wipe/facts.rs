@@ -1,7 +1,7 @@
 //! read-only observations of the volume a selected directory would fill.
 
 use super::Directory;
-use crate::storage::facts::{Evidence, VolumeFacts, volume_of_open_directory};
+use crate::storage::facts::{VolumeFacts, volume_of_open_directory};
 use crate::storage::{self, Encryption, Kind, Medium};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,10 +62,9 @@ pub(crate) fn inspect(directory: &Directory) -> WipeVolumeFacts {
             });
     #[cfg(not(target_os = "linux"))]
     let (linux_medium, encryption, options) = (Medium::Unknown, Encryption::NotChecked, None);
-    let medium = if matches!(volume.solid_state, Evidence::Reported { .. }) {
-        Medium::Flash
-    } else {
-        linux_medium
+    let medium = match volume.medium() {
+        Medium::Flash => Medium::Flash,
+        Medium::Rotational | Medium::Unknown => linux_medium,
     };
     let layout = filesystem
         .as_deref()

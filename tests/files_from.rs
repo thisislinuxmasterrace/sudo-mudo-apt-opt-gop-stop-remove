@@ -102,6 +102,39 @@ fn list_without_a_final_line_break_still_loses_a_trailing_cr() {
     assert!(!file.exists());
 }
 
+/// one `\r` is dropped at the end of every line, with or without a final line break, so a name that
+/// ends in `\r` is reachable only with -0.
+#[cfg(unix)]
+#[test]
+fn newline_list_selects_the_name_without_its_final_cr() {
+    let dir = tempfile::tempdir().unwrap();
+    let lists = tempfile::tempdir().unwrap();
+    let plain = write_file(dir.path(), "report");
+    let odd = write_file(dir.path(), "report\r");
+    let selected = |bytes: &[u8], extra: &[&str]| {
+        let list = write_bytes(lists.path(), "list.bin", bytes);
+        let mut args = vec!["--dry-run", "--json", "--files-from", path_str(&list)];
+        args.extend(extra);
+        let out = run(&args, "");
+        assert_exit(&out, 0);
+        let summary: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        summary["paths"].clone()
+    };
+
+    // the bytes of the name `report\r`, as the last line and as a terminated line.
+    for list in [path_str(&odd).to_owned(), format!("{}\n", path_str(&odd))] {
+        assert_eq!(
+            selected(list.as_bytes(), &[]),
+            serde_json::json!([path_str(&plain)])
+        );
+    }
+    assert_eq!(
+        selected(format!("{}\0", path_str(&odd)).as_bytes(), &["-0"]),
+        serde_json::json!([path_str(&odd)])
+    );
+    assert!(plain.exists() && odd.exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn null_separated_list_keeps_a_cr_at_the_end_of_a_name() {

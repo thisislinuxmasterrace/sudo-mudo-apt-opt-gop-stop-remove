@@ -37,6 +37,35 @@ fn exclude_keeps_matching_entries_and_their_directory() {
     assert!(tree.exists());
 }
 
+/// a tree that fails still names its excluded entries, before the line that says it was kept.
+#[cfg(unix)]
+#[test]
+fn failed_tree_still_reports_its_excluded_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    let kept = write_file(&tree, "keep.log");
+    let erased = write_file(&tree, "gone.txt");
+    let pipe = tree.join("pipe");
+    nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRUSR).unwrap();
+
+    let out = run(&["-r", "-f", "--exclude", "keep.log", path_str(&tree)], "");
+
+    assert_exit(&out, 4);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let warning = format!("kept {}: 1 entry excluded by --exclude", path_str(&tree));
+    let failure = format!(
+        "{}: 1 entry could not be erased, {} was kept",
+        path_str(&tree),
+        path_str(&tree)
+    );
+    let warning_at = stderr.find(&warning).unwrap_or_else(|| panic!("{stderr}"));
+    let failure_at = stderr.find(&failure).unwrap_or_else(|| panic!("{stderr}"));
+    assert!(warning_at < failure_at, "{stderr}");
+    assert!(kept.exists() && pipe.exists() && tree.exists());
+    assert!(!erased.exists());
+}
+
 #[test]
 fn exclude_trailing_slash_means_the_name_at_any_depth() {
     let dir = tempfile::tempdir().unwrap();

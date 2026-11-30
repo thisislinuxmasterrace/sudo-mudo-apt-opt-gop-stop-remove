@@ -98,7 +98,7 @@ pub fn erase_selected(
     let tree_links =
         if running_as_root() && !opts.allow_protected && file_kind(st) == SFlag::S_IFDIR {
             super::tree_links::TreeLinks::collect(dir, entry, st, real, excludes, &mounts)
-                .map_err(|err| unseen(log, path, err))?
+                .map_err(|err| inventory_stopped(log, path, real, st, err))?
         } else {
             super::tree_links::TreeLinks::default()
         };
@@ -157,6 +157,33 @@ fn erase_object(
         &assessment,
     );
     result
+}
+
+/// writes the line of a selected directory whose hard-link inventory stopped. the directory was
+/// already inspected, so the line keeps its kind; an interrupt is recorded like any other interrupt.
+fn inventory_stopped(
+    log: Option<&Log>,
+    shown: &Path,
+    real: &Path,
+    st: &FileStat,
+    err: io::Error,
+) -> io::Error {
+    let (kind, size) = stat_kind(st);
+    let result: io::Result<bool> = Err(err);
+    log_done(
+        log,
+        shown,
+        kind,
+        size,
+        &result,
+        false,
+        "",
+        &assess_selected(log, real, st),
+    );
+    let Err(err) = result else {
+        unreachable!("the result is the inventory error")
+    };
+    err
 }
 
 /// kind of an entry from its stat, and its size: only regular files have one.
@@ -373,12 +400,7 @@ fn erase_contents(
             }
         }
     }
-    if failed > 0 {
-        return Err(io::Error::other(format!(
-            "{failed} entries could not be erased, {} was kept",
-            crate::ui::shown(shown)
-        )));
-    }
+    // a failed tree also names its excluded entries, before the failure line of the caller.
     if excluded > 0 {
         crate::ui::message!(
             warning,
@@ -386,6 +408,13 @@ fn erase_contents(
             crate::ui::shown(shown),
             crate::ui::count(excluded as u64, "entry", "entries")
         );
+    }
+    if failed > 0 {
+        return Err(io::Error::other(format!(
+            "{} could not be erased, {} was kept",
+            crate::ui::count(failed as u64, "entry", "entries"),
+            crate::ui::shown(shown)
+        )));
     }
     Ok(excluded > 0 || kept_inside)
 }

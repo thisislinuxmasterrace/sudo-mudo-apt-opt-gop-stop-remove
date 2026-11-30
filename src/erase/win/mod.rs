@@ -228,12 +228,7 @@ fn erase_dir_contents(
             }
         }
     }
-    if failed > 0 {
-        return Err(io::Error::other(format!(
-            "{failed} entries could not be erased, {} was kept",
-            crate::ui::shown(path)
-        )));
-    }
+    // a failed tree also names its excluded entries, before the failure line of the caller.
     if excluded > 0 {
         crate::ui::message!(
             warning,
@@ -241,6 +236,13 @@ fn erase_dir_contents(
             crate::ui::shown(path),
             crate::ui::count(excluded as u64, "entry", "entries")
         );
+    }
+    if failed > 0 {
+        return Err(io::Error::other(format!(
+            "{} could not be erased, {} was kept",
+            crate::ui::count(failed as u64, "entry", "entries"),
+            crate::ui::shown(path)
+        )));
     }
     if excluded > 0 || kept_inside {
         return Ok(true);

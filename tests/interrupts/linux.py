@@ -286,7 +286,7 @@ def check_log(fixture, run, kept):
     seen = set()
     successes = set()
     errors = 0
-    inventory_interrupted = False
+    tree_untouched = False
     for line in data.splitlines():
         record = json.loads(line, parse_constant=invalid_json_constant)
         require(isinstance(record, dict) and type(record.get("schema_version")) is int
@@ -301,14 +301,15 @@ def check_log(fixture, run, kept):
                 and record["path"] == str(original), f"unrelated or duplicate log entry: {original}")
         seen.add(original)
         size = fixture.objects[original]
-        # an interrupt in the hard-link inventory is logged before the tree walk starts.
+        # an interrupt in the hard-link inventory, or at the top directory before the walk, is
+        # logged on the target directory and leaves the whole tree untouched.
         if (original in fixture.targets and size is None and run.code == 4
-                and record.get("kind") == "other" and record.get("size") == 0
+                and record.get("kind") == "dir" and record.get("size") == 0
                 and record.get("passes") == 0 and record.get("result") == "error"
-                and record.get("detail") == "interrupted by signal"):
-            require(kept == fixture.objects.keys(), "inventory interrupt removed an entry")
+                and record.get("detail") == "interrupted"
+                and kept == fixture.objects.keys()):
             require_unmodified_files(fixture)
-            inventory_interrupted = True
+            tree_untouched = True
             errors += 1
             continue
         require(record.get("kind") == ("dir" if size is None else "file")
@@ -330,7 +331,7 @@ def check_log(fixture, run, kept):
     require(errors == int(run.code == 4 and not between_targets),
             "log interruption record does not match the reported stage")
     require(successes == fixture.objects.keys() - kept, "removed entries missing from log")
-    return inventory_interrupted
+    return tree_untouched
 
 
 def require_unmodified_files(fixture):
@@ -404,7 +405,7 @@ def campaign(binary, scratch, filesystem, iterations, seed):
                 counts["delivered"] += run.delivered
                 counts[f"exit-{run.code}"] += 1
                 if validate(fixture, run, sig, scenario):
-                    counts["inventory-interrupted"] += 1
+                    counts["tree-untouched"] += 1
                 if run.code in {3, 4}:
                     interrupted.add((scenario, sig))
         except (Failure, OSError, ValueError, subprocess.SubprocessError) as error:

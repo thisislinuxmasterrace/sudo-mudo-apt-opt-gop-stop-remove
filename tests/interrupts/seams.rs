@@ -115,11 +115,23 @@ fn interrupt_during_tree_inventory() {
     assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 2);
     let record = only_record(&log);
     assert_eq!(record["path"], tree.to_str().unwrap());
-    assert_eq!(record["kind"], "other");
+    // the tree was inspected before the inventory, so its line keeps the kind and the assessment.
+    assert_eq!(record["kind"], "dir");
     assert_eq!(record["size"], 0);
     assert_eq!(record["passes"], 0);
     assert_eq!(record["result"], "error");
-    assert_eq!(record["detail"], "interrupted by signal");
+    assert_eq!(record["detail"], "interrupted");
+    assert!(
+        record["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason
+                .as_str()
+                .unwrap()
+                .starts_with("directory assessment covers metadata only")),
+        "{record}"
+    );
 }
 
 fn erase_with_log(path: &Path, log: &Path, recursive: bool) -> ExitCode {

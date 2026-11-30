@@ -63,7 +63,7 @@ pub struct Cli {
 
     /// read more paths from FILE, one per line; `-` reads stdin
     ///
-    /// spaces are part of the path, a `\r` before the line break is dropped and empty lines are skipped.
+    /// spaces are part of the path, empty lines are skipped, and one `\r` at the end of every line is dropped, the last one included. names that end in `\r` or contain a newline need -0.
     #[arg(
         long,
         value_name = "FILE",
@@ -267,6 +267,29 @@ mod tests {
             version.as_deref(),
             Some(format!("{NAME} {}\n", env!("CARGO_PKG_VERSION")).as_str())
         );
+    }
+
+    #[test]
+    fn files_from_long_help_points_to_nul_mode() {
+        let leaf = command()
+            .find_subcommand("apt")
+            .and_then(|c| c.find_subcommand("opt"))
+            .and_then(|c| c.find_subcommand("gop"))
+            .and_then(|c| c.find_subcommand("stop"))
+            .and_then(|c| c.find_subcommand("remove"))
+            .cloned()
+            .expect("the five words lead to the erase command");
+        let help = leaf
+            .get_arguments()
+            .find(|arg| arg.get_id() == "files_from")
+            .and_then(|arg| arg.get_long_help())
+            .map(ToString::to_string)
+            .expect("--files-from has a long help");
+        assert!(
+            help.contains("one `\\r` at the end of every line"),
+            "{help}"
+        );
+        assert!(help.contains("need -0"), "{help}");
     }
 
     #[test]

@@ -56,12 +56,13 @@ with `-f` there is no question, so code 3 cannot come from a declined question. 
 - a leading `./` and a trailing `/` are removed, so `build/` is `build`. an empty pattern, `.` and an absolute path are refused (exit code 2).
 - command-line arguments are never excluded.
 - an excluded entry is neither erased nor walked. the directories that hold it are kept and the run still ends with exit code 0. the summary counts the excluded entries and the kept directories.
+- after an erase, `kept DIR: N entries excluded by --exclude` names each directory that holds excluded entries, also when another entry in it failed.
 
 ## path lists
 
 `--files-from <FILE>` adds paths from a file to the ones on the command line. `-` reads stdin. with `-0` the entries are separated by nul bytes, as `find -print0` writes them.
 
-- a line is taken as it is: spaces belong to the path. one `\r` before the line break is dropped, so crlf lists work. with `-0` nothing is dropped.
+- a line is taken as it is: spaces belong to the path. one `\r` at the end of every line is dropped, the last line included, so crlf lists work. names that end in `\r` or contain a newline need `-0`, where nothing is dropped.
 - empty entries are skipped. `note: N paths read from FILE` is printed on stderr.
 - `-` without `-f` is exit code 2, refused before stdin is read, because the question could not be answered from stdin. with `--dry-run` it is allowed.
 - an unreadable list is exit code 1, and so is an empty list when no other path is given. on windows a path that is not utf-8 is refused (exit code 1); on unix paths are bytes.

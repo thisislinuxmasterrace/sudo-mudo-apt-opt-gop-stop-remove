@@ -14,8 +14,8 @@ pub fn list_label(source: &Path) -> String {
 }
 
 /// reads the paths of `--files-from`: one per line, or one per nul byte with `--null`. entries are
-/// taken as they are, so spaces stay in the path. a line ends at `\n`, and one `\r` before it is dropped
-/// (crlf lists); with `--null` nothing is dropped. empty entries are skipped.
+/// taken as they are, so spaces stay in the path. one `\r` at the end of every line is dropped, the last
+/// line included, so crlf lists work; with `--null` nothing is dropped. empty entries are skipped.
 pub fn read_paths(source: &Path, null: bool) -> Result<Vec<PathBuf>, String> {
     let label = list_label(source);
     let bytes = if source.as_os_str() == "-" {
@@ -32,9 +32,13 @@ fn parse_paths(bytes: &[u8], null: bool, label: &str) -> Result<Vec<PathBuf>, St
     let separator = if null { b'\0' } else { b'\n' };
     bytes
         .split(|&byte| byte == separator)
-        .map(|entry| match entry.strip_suffix(b"\r") {
-            Some(line) if !null => line,
-            _ => entry,
+        // one rule for every line, the last one too, whether or not it ends in `\n`.
+        .map(|entry| {
+            if null {
+                entry
+            } else {
+                entry.strip_suffix(b"\r").unwrap_or(entry)
+            }
         })
         .filter(|entry| !entry.is_empty())
         .map(|entry| path_from_bytes(entry).map_err(|err| format!("{label}: {err}")))
@@ -112,6 +116,20 @@ mod tests {
                 prop_assert!(paths.iter().all(|path| !path.as_os_str().is_empty()));
             }
         }
+    }
+
+    #[test]
+    fn newline_mode_drops_one_cr_at_the_end_of_every_line() {
+        let paths = |bytes: &[u8], null| parse_paths(bytes, null, "list").unwrap();
+        assert_eq!(
+            paths(b"a\r\nb\r\r\nc\r", false),
+            [PathBuf::from("a"), PathBuf::from("b\r"), PathBuf::from("c")]
+        );
+        assert_eq!(paths(b"\r\n\r", false), Vec::<PathBuf>::new());
+        assert_eq!(
+            paths(b"a\r\0b\r", true),
+            [PathBuf::from("a\r"), PathBuf::from("b\r")]
+        );
     }
 
     #[test]

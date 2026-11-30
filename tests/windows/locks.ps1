@@ -233,6 +233,29 @@ try {
             Add-Result $Name 'FAIL' "exit $($result.ExitCode), file removed: $gone, holder exited: $holderExited"
         }
     }
+
+    Invoke-Scenario '8. excluded entry next to a held file in a tree' {
+        $tree = Join-Path $scratch 'excluded-tree'
+        New-Item -ItemType Directory -Path $tree | Out-Null
+        $keep = New-RandomFile 'excluded-tree\keep.log'
+        $held = New-RandomFile 'excluded-tree\held.bin'
+        $keepHash = Get-Sha256 $keep
+        $heldHash = Get-Sha256 $held
+        $null = Start-Holder -Path $held -Share ([System.IO.FileShare]::Read) -Name 'excluded-tree'
+        $result = Invoke-Binary @('-r', '-f', '--exclude', 'keep.log', $tree)
+        Show-Result $Name $result
+        $stderr = $result.Stderr
+        # the tree may be shown in another spelling than the temp path, so match its name only.
+        $kept = [regex]::Match($stderr, 'kept .*excluded-tree: 1 entry excluded by --exclude')
+        $failure = [regex]::Match($stderr, 'excluded-tree: 1 entry could not be erased')
+        $ordered = $kept.Success -and $failure.Success -and $failure.Index -gt $kept.Index
+        $unchanged = (Get-Sha256 $keep) -eq $keepHash -and (Get-Sha256 $held) -eq $heldHash
+        if ($result.ExitCode -eq 4 -and $ordered -and $unchanged) {
+            Add-Result $Name 'PASS' 'exit 4, kept line before the failure line, both files unchanged'
+        } else {
+            Add-Result $Name 'FAIL' "exit $($result.ExitCode), kept line before failure: $ordered, files unchanged: $unchanged"
+        }
+    }
 }
 finally {
     foreach ($holder in $holders) {

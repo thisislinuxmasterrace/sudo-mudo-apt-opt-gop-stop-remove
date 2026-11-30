@@ -158,6 +158,53 @@ mod tests {
         assert_eq!(error.to_string(), "interrupted by signal");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn guard_honors_an_ignored_signal_and_restores_an_active_disposition() {
+        use nix::sys::signal::raise;
+        use std::io::Write;
+        use std::os::unix::process::ExitStatusExt;
+
+        const CHILD: &str = "MUDO_TEST_INTERRUPT_DISPOSITIONS_CHILD";
+        const RESTORED: &str = "interrupt guard dropped";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "erase::interrupt::tests::guard_honors_an_ignored_signal_and_restores_an_active_disposition",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stdout.contains(RESTORED), "{stdout}{stderr}");
+            assert_eq!(
+                output.status.signal(),
+                Some(libc::SIGINT),
+                "{stdout}{stderr}"
+            );
+            return;
+        }
+
+        let ignore = SigAction::new(SigHandler::SigIgn, SaFlags::empty(), SigSet::empty());
+        let default = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
+        // safety: this child owns its signal dispositions, and both actions use valid special handlers.
+        unsafe {
+            sigaction(Signal::SIGTERM, &ignore).unwrap();
+            sigaction(Signal::SIGINT, &default).unwrap();
+        }
+        let guard = InterruptGuard::install().unwrap();
+        raise(Signal::SIGTERM).unwrap();
+        assert!(!interrupted());
+        drop(guard);
+        println!("{RESTORED}");
+        std::io::stdout().flush().unwrap();
+        raise(Signal::SIGINT).unwrap();
+        panic!("sigint should have terminated the child");
+    }
+
     #[test]
     fn second_signal_is_the_call_that_finds_the_flag_set() {
         let flag = AtomicBool::new(false);

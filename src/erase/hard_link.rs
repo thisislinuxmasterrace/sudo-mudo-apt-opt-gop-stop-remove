@@ -76,6 +76,21 @@ pub(crate) fn running_as_root() -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn two_names_are_refused_only_with_effective_root_privileges() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        fs::write(&path, b"data").unwrap();
+        fs::hard_link(&path, dir.path().join("other-name")).unwrap();
+
+        assert_eq!(
+            validate_hard_link(&path, false).is_err(),
+            geteuid().is_root()
+        );
+        assert!(validate_hard_link(&path, true).is_ok());
+    }
+
     #[test]
     fn hard_link_rule_refuses_only_hard_links_under_root() {
         assert_eq!(hard_link_rule(true, true, false), HardLinkRule::Refuse);

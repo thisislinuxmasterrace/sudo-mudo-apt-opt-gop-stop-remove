@@ -266,6 +266,16 @@ fn links_zfs_file_vdevs_and_marks_unresolved_membership() {
     assert!(graph.reaches_multi_device_filesystem());
     assert!(graph.gaps.contains(&Gap::ZfsVdev(unresolved)));
     assert!(graph.gaps.contains(&Gap::MountSource("/other".into())));
+
+    let node = graph
+        .nodes
+        .get_mut(&NodeId::Zfs("tank".to_owned()))
+        .unwrap();
+    let NodeKind::Zfs { vdevs } = &mut node.kind else {
+        panic!("expected a zfs node");
+    };
+    vdevs.truncate(1);
+    assert!(!graph.reaches_multi_device_filesystem());
 }
 
 #[test]
@@ -303,6 +313,10 @@ fn a_btrfs_mount_on_one_member_is_visible_from_the_other() {
             .reaches_multi_device_filesystem()
     );
     fs::remove_file(fsid.join("devices/right")).unwrap();
+    let external_mount = b"31 2 8:32 / /unrelated rw - btrfs /dev/unrelated rw\n";
+    let single = fixture.graph("8:0", &[mounts.as_slice(), external_mount].concat());
+    assert!(!single.reaches_multi_device_filesystem());
+    assert!(single.gaps.contains(&Gap::MountSource("/unrelated".into())));
     let graph = fixture.graph("8:16", mounts);
     assert!(!graph.reaches_multi_device_filesystem());
     assert!(graph.gaps.contains(&Gap::BtrfsMember(fsid.join("devinfo"))));
@@ -379,6 +393,7 @@ fn device_number_and_backing_file_parsers_round_trip() {
     }
 }
 
+mod inventory;
 mod zpool;
 
 #[test]

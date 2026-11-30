@@ -180,10 +180,11 @@ pub(super) fn is_boundary(
     Ok(st.st_dev != dir_st.st_dev || mounts.contains(real)?)
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn mount_table_lists_the_root_filesystem() {
         assert!(MountTable::read().contains(Path::new("/")).unwrap());
@@ -206,5 +207,47 @@ mod tests {
         let err = table.contains(Path::new("/")).unwrap_err().to_string();
 
         assert_eq!(err, "could not read the mount table: denied");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mount_boundary_uses_the_metadata_id_and_explicit_mount_points() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+
+        let parent = tempfile::tempdir().unwrap();
+        let entry = parent.path().join("entry");
+        let link = parent.path().join("link");
+        fs::create_dir(&entry).unwrap();
+        symlink("entry", &link).unwrap();
+        let parent_dev = fs::metadata(parent.path()).unwrap().dev();
+        let empty = MountTable(Ok(HashSet::new()));
+        let listed = MountTable(Ok([fs::canonicalize(&entry).unwrap()].into()));
+
+        assert!(!is_mount_boundary_in(&entry, parent_dev, &empty).unwrap());
+        assert!(is_mount_boundary_in(&entry, parent_dev, &listed).unwrap());
+        assert!(is_mount_boundary_in(&entry, parent_dev ^ 1, &empty).unwrap());
+        assert!(!is_mount_boundary_in(&link, parent_dev ^ 1, &listed).unwrap());
+    }
+
+    #[test]
+    fn link_count_reports_both_names_of_one_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        fs::write(&path, b"data").unwrap();
+        fs::hard_link(&path, dir.path().join("other-name")).unwrap();
+
+        assert_eq!(link_count(&path, &fs::metadata(&path).unwrap()), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mount_probe_accepts_a_regular_entry_and_propagates_a_missing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        fs::write(&path, b"data").unwrap();
+
+        assert_eq!(device(&fs::metadata(&path).unwrap()), 0);
+        assert!(!is_mount_boundary(&path, 0).unwrap());
+        assert!(is_mount_boundary(&dir.path().join("absent"), 0).is_err());
     }
 }

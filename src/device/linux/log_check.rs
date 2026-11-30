@@ -131,4 +131,28 @@ mod tests {
         let error = check_log(&log, &[target], &[]).unwrap_err();
         assert!(error.contains("the log would be erased with"));
     }
+
+    #[test]
+    fn a_relative_log_name_checks_the_current_filesystem() {
+        let name = format!("mudo-unwritten-log-{:016x}", rand::random::<u64>());
+        let relative = Path::new(&name);
+        let absolute = std::env::current_dir().unwrap().join(relative);
+        let check = |path: &Path| {
+            let prefix = format!("{}: ", crate::ui::shown(path));
+            check_log(path, &[], &[])
+                .map_err(|error| error.strip_prefix(&prefix).unwrap_or(&error).to_owned())
+        };
+
+        assert_eq!(check(relative), check(&absolute));
+    }
+
+    #[test]
+    fn log_check_uses_the_specified_parent_filesystem() {
+        let path = PathBuf::from(format!(
+            "/proc/mudo-unwritten-log-{:016x}",
+            rand::random::<u64>()
+        ));
+        let error = check_log(&path, &[], &[]).unwrap_err();
+        assert!(error.contains("could not identify a block device for the log"));
+    }
 }

@@ -72,3 +72,18 @@ fn recheck_detects_each_mismatch_in_facts_number_or_size() {
     let different_number = inspect(&target).unwrap();
     assert!(!super::super::unchanged(&target, &different_number, &mut file).unwrap());
 }
+
+#[test]
+fn inspection_matches_mount_numbers_without_a_block_source_path() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut target = disk_fixture(dir.path());
+    target.rdev = fs::metadata("/proc").unwrap().dev();
+    let major = libc::major(target.rdev);
+    let minor = libc::minor(target.rdev);
+    fs::write(target.sys.join("dev"), format!("{major}:{minor}\n")).unwrap();
+
+    let evidence = inspect(&target).unwrap();
+    assert!(evidence.mounts.contains(&(target.name, "/proc".into())));
+}

@@ -340,6 +340,67 @@ mod tests {
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn zero_progress_can_end_the_first_pass_but_fails_a_later_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let selected = Directory::open(dir.path(), false).unwrap();
+        let opts = options(2, false);
+        let attempt = |nth| {
+            crate::fault::with_failure("write", nth, libc::ENOSPC, || {
+                wipe_passes(&selected, &opts, Some(4096), None)
+            })
+        };
+
+        assert_eq!(attempt(1).unwrap().written, 0);
+        assert_eq!(attempt(2).err().unwrap().kind(), io::ErrorKind::StorageFull);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn protected_override_distinguishes_a_protected_directory_from_a_fixture() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = Directory::open(dir.path(), true).unwrap();
+        assert!(!fixture.is_protected());
+        let system = Directory::open(Path::new("/usr"), true).unwrap();
+        assert!(system.is_protected());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_of_final_release_does_not_mark_wipe_incomplete() {
+        const CHILD: &str = "MUDO_TEST_WIPE_RELEASE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "wipe::tests::cancellation_of_final_release_does_not_mark_wipe_incomplete",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}{stderr}");
+            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{stderr}");
+            return;
+        }
+
+        use nix::sys::signal::{Signal, raise};
+
+        let _guard = crate::erase::InterruptGuard::install().unwrap();
+        raise(Signal::SIGTERM).unwrap();
+        assert!(crate::erase::check_interrupted().is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let selected = Directory::open(dir.path(), false).unwrap();
+        let opts = options(2, false);
+        let mut progress = Progress::new(None, true);
+        let early = space_given_back(&selected, u64::MAX, 1, &opts, &mut progress);
+        assert_eq!(early.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        space_given_back(&selected, u64::MAX, 2, &opts, &mut progress).unwrap();
+    }
+
     #[test]
     fn a_pass_beyond_the_volume_size_ends_the_run() {
         let dir = tempfile::tempdir().unwrap();

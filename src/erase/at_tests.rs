@@ -65,6 +65,95 @@ fn denied_statx_falls_back_to_the_same_open_descriptor() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn path_and_directory_opens_do_not_reopen_through_procfs() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("file"), b"data").unwrap();
+    std::fs::create_dir(dir.path().join("child")).unwrap();
+    let parent = File::open(dir.path()).unwrap();
+
+    for (name, flags) in [(c"file", OFlag::O_PATH), (c"child", OFlag::O_DIRECTORY)] {
+        let st = fstatat(&parent, name, AtFlags::AT_SYMLINK_NOFOLLOW).unwrap();
+        let flags = flags | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        crate::fault::with_failure("openat", 2, libc::EIO, || {
+            open_checked(&parent, name, flags, &st).unwrap();
+            let error = open_checked(&parent, name, flags, &st).unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(libc::EIO));
+        });
+    }
+}
+
+#[test]
+fn owner_access_adds_only_the_missing_bits_and_restores_the_original_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, b"data").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o040)).unwrap();
+    let parent = File::open(dir.path()).unwrap();
+    let st = fstatat(&parent, c"file", AtFlags::AT_SYMLINK_NOFOLLOW).unwrap();
+
+    let mode = with_owner_access(
+        &parent,
+        c"file",
+        &st,
+        OFlag::O_WRONLY | OFlag::O_NOFOLLOW,
+        Mode::S_IWUSR,
+        |file| Ok(file.metadata()?.permissions().mode() & 0o777),
+    )
+    .unwrap();
+    assert_eq!(mode, 0o240);
+    assert_eq!(
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o040
+    );
+}
+
+#[test]
+fn interruption_during_permission_restoration_takes_precedence_over_operation_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, b"data").unwrap();
+    let parent = File::open(dir.path()).unwrap();
+    for (code, expected) in [
+        (libc::EINTR, io::ErrorKind::Interrupted),
+        (libc::EIO, io::ErrorKind::PermissionDenied),
+    ] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        let st = fstatat(&parent, c"file", AtFlags::AT_SYMLINK_NOFOLLOW).unwrap();
+        let error = crate::fault::with_failure("fchmod", 1, code, || {
+            with_owner_access(
+                &parent,
+                c"file",
+                &st,
+                OFlag::O_WRONLY | OFlag::O_NOFOLLOW,
+                Mode::S_IWUSR,
+                |_| Err::<(), _>(io::ErrorKind::PermissionDenied.into()),
+            )
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), expected);
+        assert!(error.to_string().contains("could not restore permissions"));
+    }
+}
+
+#[test]
+fn directory_probe_does_not_follow_a_directory_link() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("child")).unwrap();
+    std::fs::write(dir.path().join("file"), b"data").unwrap();
+    std::os::unix::fs::symlink("child", dir.path().join("link")).unwrap();
+    let parent = File::open(dir.path()).unwrap();
+
+    assert!(is_directory_at(&parent, c"child"));
+    assert!(!is_directory_at(&parent, c"link"));
+    assert!(!is_directory_at(&parent, c"file"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_replacement_fifo_is_refused_before_opening_for_writes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data");

@@ -69,6 +69,114 @@ fn zpool_keeps_ambiguous_state_columns_unknown() {
     assert!(filesystems::parse_zpool(table).is_none());
 }
 
+#[test]
+fn zpool_aligns_tab_indents_to_eight_columns() {
+    let table = concat!(
+        "pool: tank\nconfig:\n\tNAME STATE READ WRITE CKSUM\n",
+        "  \ttank ONLINE 0 0 0\n",
+        "         mirror-0 ONLINE 0 0 0\n",
+        "\t    /dev/one ONLINE 0 0 0\n",
+        "            /dev/two ONLINE 0 0 0\n",
+        "errors: no known data errors\n",
+    );
+    let pools = filesystems::parse_zpool(table.as_bytes()).unwrap();
+    assert_eq!(pools["tank"].len(), 2);
+    assert!(
+        pools["tank"]
+            .iter()
+            .all(|leaf| leaf.parents == ["mirror-0"])
+    );
+}
+
+#[test]
+fn zpool_accepts_counterless_rows_only_for_supported_spare_states() {
+    let start =
+        b"pool: tank\nconfig:\n\tNAME STATE READ WRITE CKSUM\n\ttank ONLINE 0 0 0\n\tspares\n";
+    let end = b"\nerrors: no known data errors\n";
+    for (state, accepted) in [
+        ("AVAIL", true),
+        ("INUSE in use", true),
+        ("AVAIL unexpected", false),
+        ("INUSE unexpected", false),
+        ("ONLINE in use", false),
+        ("ONLINE 0junk 0 0", false),
+    ] {
+        let row = format!("\t  /dev/spare {state}");
+        let table = [start.as_slice(), row.as_bytes(), end].concat();
+        assert_eq!(
+            filesystems::parse_zpool(&table).is_some(),
+            accepted,
+            "{state}"
+        );
+    }
+}
+
+#[test]
+fn zpool_root_must_be_the_named_pool_and_cannot_be_a_group() {
+    for (pool, root) in [("tank", "root ONLINE 0 0 0"), ("logs", "logs")] {
+        let output = format!(
+            "pool: {pool}\nconfig:\n\tNAME STATE READ WRITE CKSUM\n\t{root}\n\t  /dev/one ONLINE 0 0 0\nerrors: no known data errors\n"
+        );
+        assert!(filesystems::parse_zpool(output.as_bytes()).is_none());
+    }
+}
+
+#[test]
+fn zfs_inventory_uses_the_bounded_probe_for_each_independent_signal() {
+    const CHILD: &str = "MUDO_TEST_ZPOOL_INVENTORY_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let bin = tempfile::tempdir().unwrap();
+        let zpool = bin.path().join("zpool");
+        let script = r#"#!/bin/sh
+test "$#" = 2 && test "$1" = status && test "$2" = -P || exit 90
+test "$LC_ALL" = C && test -z "${ZPOOL_VDEV_NAME_GUID+x}" || exit 91
+printf '%s\n' 'pool: tank' 'config:' 'NAME STATE READ WRITE CKSUM' \
+    'tank ONLINE 0 0 0' '  /dev/fixture ONLINE 0 0 0' 'errors: no known data errors'
+"#;
+        fs::write(&zpool, script).unwrap();
+        fs::set_permissions(&zpool, fs::Permissions::from_mode(0o700)).unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "device::linux::topology::tests::zpool::zfs_inventory_uses_the_bounded_probe_for_each_independent_signal",
+            ])
+            .env(CHILD, "1")
+            .env("PATH", bin.path())
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("ZPOOL_VDEV_NAME_GUID", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}{stderr}");
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{stderr}");
+        return;
+    }
+
+    let fixture = Fixture::new();
+    fixture.add("sdb", "8:16");
+    let id = NodeId::Zfs("tank".to_owned());
+    assert!(!fixture.graph("8:16", b"").nodes.contains_key(&id));
+
+    let mount = b"30 2 0:25 / /tank rw - zfs tank rw\n";
+    assert!(fixture.graph("8:16", mount).nodes.contains_key(&id));
+
+    fs::create_dir_all(fixture.root().join("module/zfs")).unwrap();
+    let graph = fixture.graph("8:16", b"");
+    assert_eq!(
+        graph.nodes[&id].kind,
+        NodeKind::Zfs {
+            vdevs: vec![Vdev {
+                name: "/dev/fixture".into(),
+                parents: Vec::new(),
+            }],
+        }
+    );
+}
+
 proptest! {
     #[test]
     fn zpool_round_trips_mirror_leaves(

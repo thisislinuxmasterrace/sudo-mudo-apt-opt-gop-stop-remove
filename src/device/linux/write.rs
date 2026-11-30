@@ -297,6 +297,25 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the disposable virtio mutation probe disk"]
+    fn block_check_compares_device_numbers_and_preserves_direct_access() {
+        use nix::fcntl::{FcntlArg, fcntl};
+
+        let path = Path::new("/dev/disk/by-id/virtio-mutation-probe");
+        let mut target = Target::resolve(path).unwrap();
+        let file = open_for_write(&target, false).unwrap();
+
+        assert!(check_node(&file, &target).is_ok());
+        target.rdev ^= 1;
+        assert!(check_node(&file, &target).is_err());
+
+        let flags = fcntl(&file, FcntlArg::F_GETFL).unwrap();
+        assert_ne!(flags & libc::O_DIRECT, 0);
+        assert_ne!(flags & libc::O_NONBLOCK, 0);
+        assert_eq!(flags & libc::O_ACCMODE, libc::O_WRONLY);
+    }
+
+    #[test]
     fn failed_check_stops_before_second_pass() {
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(&[42; 16]).unwrap();

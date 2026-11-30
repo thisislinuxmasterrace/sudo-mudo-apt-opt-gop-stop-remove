@@ -270,6 +270,19 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn read_interrupted_without_cancellation_is_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data");
+        let stream = expected(5);
+        write_expected(&path, &stream, 17);
+        let mut file = File::open(path).unwrap();
+
+        crate::fault::with_failure("read", 1, libc::EINTR, || check(&mut file, &stream, 17))
+            .unwrap();
+    }
+
     #[test]
     fn byte_depends_only_on_its_offset() {
         let stream = expected(3);

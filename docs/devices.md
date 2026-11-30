@@ -10,7 +10,7 @@ sudo mudo apt opt gop stop remove -n 3 /dev/sdb        # asks you to type /dev/s
 
 ## targets
 
-name a block device such as `/dev/sdb` or `/dev/sdb1`. symlinks are refused except `/dev/disk/` links resolving to a block device; `.` and `..` under `/dev/disk/` are refused. character devices, mixing devices with files, `-r`, and overlapping targets are refused with code 1. two partitions of one disk are allowed. checks use the device number and kernel name from sysfs.
+name a block device such as `/dev/sdb` or `/dev/sdb1`. symlinks are refused except `/dev/disk/` links resolving to a block device; `.` and `..` under `/dev/disk/` are refused, and so is a `/dev/disk/` link that cannot be resolved. character devices, mixing devices with files, `-r`, and overlapping targets are refused with code 1. two partitions of one disk are allowed. checks use the device number and kernel name from sysfs.
 
 ## refusals
 
@@ -38,6 +38,7 @@ type the exact device path as named. `-f` cannot skip this question; non-termina
 
 - writes go through `O_DIRECT`, from an aligned buffer, in 1 MiB chunks. `fdatasync` follows each pass.
 - passes are the same as for files: zeros, ones, random, the last one random; `--zero` adds one final zero pass.
+- after confirmation the device node is checked through a handle that does not open the device, then opened through that handle; a replaced node is refused. the facts are compared again, including the disk sequence number and partition offsets.
 - before each pass the tool checks again that the open descriptor still points at the same device (`rdev`), and that the sysfs state and the size are unchanged. a change or check failure stops the erase.
 - an interrupt leaves the device partly erased. nothing can restore it.
 
@@ -51,7 +52,7 @@ type the exact device path as named. `-f` cannot skip this question; non-termina
 | `-f` | no effect on the confirmation (a note says so) |
 | `--dry-run` | prints the facts and refusals; `--json` is not supported (exit code 1) |
 | `--verify` | refused, exit code 1, also with `--dry-run` |
-| `--log <file>` | one line per device, `kind` `device` or `partition`. the log must not be on the device being erased. on a device run a log on tmpfs, overlay, nfs, zfs or any non-block source is refused |
+| `--log <file>` | one line per device, `kind` `device` or `partition`. the log must not be on the device being erased, and its filesystem's device number must name a plain disk or partition: tmpfs, overlay, nfs, btrfs, zfs, loop and other virtual devices, device-mapper and md are refused. it is checked again through the open file once created |
 | `-r` | refused, exit code 1 |
 
 ## not covered

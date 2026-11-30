@@ -20,10 +20,11 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo --config "target.$(rustc -vV | sed -n 's/^host: //p').runner=['sudo','-n']" test --all-targets --locked
 ```
 
-the windows code only compiles on windows or with the windows target. to check that it still builds from another os (needs `rustup target add x86_64-pc-windows-gnu`; it compiles, it does not run):
+the windows and macos code only compiles on those systems or with their targets. to check that it still builds from another os (needs `rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin`; it compiles, it does not run):
 
 ```sh
 cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+cargo clippy --all-targets --target aarch64-apple-darwin -- -D warnings
 ```
 
 ## tests
@@ -86,14 +87,26 @@ run by hand or by a ci job, outside `cargo test`:
 | `tests/network/network_fs.sh <binary> <mount dir> <nfs\|cifs>` | a file on a network mount gets the warning and is still erased; `--wipe-free` there is refused | the manual `network filesystems` workflow (linux, root) |
 | `tests/manual/macos_bind_mount.sh [binary]` | a `-r` walk on macos does not enter a bind mount (`mount_nullfs`) or touch its source | by hand, macos only, needs `sudo` |
 
+## harnesses
+
+measurements and campaigns, run by hand outside `cargo test`. the guest runs build the static musl binary and boot a disposable ubuntu kvm guest in docker (needs `/dev/kvm`); writes stay inside the guest.
+
+| harness | what it does | how it runs |
+| --- | --- | --- |
+| `tests/fs-matrix/` | erases files, trees, `--verify` and `--wipe-free` fixtures on ext4 (ordered and journal), xfs, btrfs (also with a snapshot), f2fs, zfs, vfat, exfat, ntfs3 and overlayfs, and counts raw marker copies left in each filesystem image | `tests/fs-matrix/run.sh` |
+| `tests/interrupts/` | sends sigint, sigterm and sighup after seeded random delays to real erases on fresh ext4 and vfat loop mounts, plus the seam test at each erase stage | `tests/fs-matrix/run.sh interrupts` (`MUDO_INTERRUPT_ITERATIONS`, `MUDO_INTERRUPT_SEED`) |
+| `tests/performance/` | `files.py`: overwrite, 100,000-file dry-run walk and `--verify` timings on ext4 `/var/tmp`; `free-space.sh`: `--wipe-free` timings in the guest | `python3 tests/performance/files.py <binary>` (uses `sudo -n`); `tests/fs-matrix/run.sh performance` |
+| `tests/parser-campaign.py <test binary> <property> [seconds]` | repeats one parser property test with fresh seeds, ten minutes by default | the `parser campaigns` workflow, or by hand with the `cargo test --no-run` binary |
+
 ## ci
 
 | workflow | trigger | content |
 | --- | --- | --- |
-| `ci.yml` | push and pull request to main | fmt (ubuntu only), clippy and tests on ubuntu, macos and windows; a `msrv` job on 1.88 (host and `x86_64-pc-windows-gnu` check); a `cargo audit` job on the committed `Cargo.lock` |
-| `windows-locks.yml` | push, pull request, manual | builds release and runs `tests/windows/locks.ps1` on windows-latest |
+| `ci.yml` | push to main and `dev-*`, pull request to main | fmt (ubuntu only), clippy and tests on ubuntu, macos and windows, the macos golden output and the packaging scripts; a `msrv` job on 1.88 (host, `x86_64-pc-windows-gnu` and `aarch64-apple-darwin` check); a `cargo audit` job on the committed `Cargo.lock` |
+| `windows-locks.yml` | push to main and `dev-*`, pull request to main, manual | builds release and runs `tests/windows/locks.ps1` on windows-latest |
+| `parser-campaigns.yml` | push to main and `dev-*` touching the parsers, manual | ten-minute generated-input runs of the macos plist and windows stream parsers on hosted runners |
 | `network-fs.yml` | manual | mounts nfs and samba on localhost and runs `tests/network/network_fs.sh` |
-| `release.yml` | `v*` tags, manual | checks that the tagged commit is on main and that the tag matches `Cargo.toml` and `CHANGELOG.md`, runs clippy and tests, generates the man page and completions, and builds archives for seven targets with a `.sha256` each. a tag push also creates a github release; a manual run builds but does not release. see [releasing](../RELEASING.md) |
+| `release.yml` | `v*` tags, manual | checks that the tagged commit is on main and that the tag matches `Cargo.toml` and `CHANGELOG.md`, runs clippy and tests, generates the man page and completions, and builds archives for seven targets with a `.sha256` each, and renders the homebrew, scoop, winget and aur files. a tag push also creates a github release; a manual run builds but does not release. see [releasing](../RELEASING.md) |
 
 every action is pinned to a full commit sha with a version comment, and dependabot updates both. dependabot ignores rand 0.x major and minor updates; the toolchain versions (`stable`, the 1.88 msrv) are `toolchain:` inputs changed by hand. check node versions before bumping actions.
 

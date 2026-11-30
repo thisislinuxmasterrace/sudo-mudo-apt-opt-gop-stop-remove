@@ -13,13 +13,17 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 | path | role |
 | --- | --- |
 | `src/main.rs`, `cli.rs`, `paths.rs`, `run.rs` | invocation, arguments, path lists and dispatch |
+| `src/invocation/` | the sudo check before parsing; `windows_sudo.rs` reads the native sudo mode and windows build after a failed check, `windows_advice.rs` picks the refusal's cause and fix (no windows calls, tested everywhere) |
 | `src/confirm.rs`, `prompt.rs` | confirmations and prompts |
 | `src/preview/`, `preview.rs`, `assessment.rs`, `assessment/` | summaries, json and per-entry assessments |
 | `src/explain.rs`, `copies.rs` | advice and possible copies |
 | `src/advisory.rs`, `copies/git.rs`, `snapshots.rs` | bounded read-only tool lookups for explicit explanations |
 | `src/safety.rs`, `safety/unix.rs`, `safety/windows.rs`, `storage/`, `entry.rs` | path and opened-ancestor protection, windows protected directory identities, storage facts (medium and verdict are enums; `storage/mountinfo.rs` is the shared byte-based mountinfo parser) and windows reparse classification |
+| `src/storage/facts/` | read-only per-platform observations with their source (`linux.rs` discard, `macos/` diskutil and tmutil, `windows/` disk descriptors, vss and bitlocker; cloud placeholder flags on macos and windows); unknown stays unknown |
 | `src/erase/`, `verify.rs` | file and tree erasure, read-back verification |
-| `src/wipe/`, `device/` | free-space and linux device erasure; wipe is `mod.rs` (passes), `fill.rs` (fill loop and size bound), `release.rs` (wait until a pass's space is freed), `temp.rs` (unnamed or named fill files) |
+| `src/wipe/`, `device/` | free-space and linux device erasure; wipe is `mod.rs` (passes), `fill.rs` (fill loop and size bound), `release.rs` (wait until a pass's space is freed), `temp.rs` (unnamed fill files, or named ones in a private `.fill-*` directory), `facts.rs` (observations of the volume a wipe would fill), `windows.rs` (fill files and free space through the opened directory) |
+| `src/device/linux/topology/` | internal model of block devices, holders and mounted filesystems; no caller yet |
+| `src/fault.rs` | test-only: one-shot syscall failures and hooks for the current test thread, reached through `fault_io!` and `fault_errno!` |
 | `src/log.rs`, `json.rs`, `progress.rs` | reports and progress |
 | `src/ui.rs` | human output, stream-specific terminal colors, headings, prompts and result summaries |
 | `src/platform/` | windows restart manager, file handle rename, posix delete, file identity and link count, console handler, reboot deletion |
@@ -48,7 +52,7 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 
 - nothing is erased before every path is validated, and nothing before the confirmation. the interrupt handlers exist only from the confirmation to the end of the erase.
 - symlinks are never followed. paths are normalized with `components()` first, so `link/` is a link.
-- unix renames each entry and checks its identity before deletion; files that cannot be removed are refused before overwrite. the descriptor-based recursive walk cannot be redirected by a swapped directory. a detected substitution is restored when possible, but the later unlink is not atomic with the check. linux uses `RENAME_NOREPLACE` where supported; the fallback checks the name before renaming and leaves a small window. an emptied directory whose rename fails with `EXDEV` on overlay (a lower-layer directory without `redirect_dir=on`) is checked by name and removed with `unlinkat(AT_REMOVEDIR)` (`erase/at.rs`).
+- unix renames each entry and checks its identity before deletion; files that cannot be removed are refused before overwrite. the descriptor-based recursive walk cannot be redirected by a swapped directory. the hidden entry is checked again just before the unlink, but the unlink is not atomic with the check. a name is put back only with an exclusive rename (`RENAME_NOREPLACE` on linux, `RENAME_EXCL` on macos); without one the entry stays under its hidden name and the error names it. the rename to the hidden name falls back to check-then-rename and leaves a small window. linux opens a regular file for writing only through an `O_PATH` handle checked first, and compares each opened entry's mount id with its parent's. an emptied directory whose rename fails with `EXDEV` on overlay (a lower-layer directory without `redirect_dir=on`) is checked by name and removed with `unlinkat(AT_REMOVEDIR)` (`erase/at.rs`).
 - before opening an entry, the owner's bits needed for access are added. on linux through an `O_PATH` handle and `/proc/self/fd`; elsewhere by name with the identity checked first.
 - anything that cannot be read fails closed: the mount table, sysfs for devices, the filesystem type for `--wipe-free`.
 - walk entries are checked by identity against the protected identities; each command-line target also gets the full ancestor check.

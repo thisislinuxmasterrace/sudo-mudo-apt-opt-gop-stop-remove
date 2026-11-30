@@ -328,6 +328,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the disposable virtio mutation probe disk"]
+    fn device_log_location_is_validated_only_outside_dry_run() {
+        use std::process::ExitCode;
+
+        use clap::Parser;
+
+        let args = [
+            "mudo",
+            "--i-know-what-i-am-doing",
+            "--log",
+            "/proc/mudo-mutation-probe.log",
+            "/dev/disk/by-id/virtio-mutation-probe",
+        ];
+        let opts = Options {
+            allow_protected: true,
+            ..options(1)
+        };
+        let cli = crate::cli::Cli::try_parse_from(args.into_iter().chain(["--dry-run"])).unwrap();
+        assert_eq!(
+            super::super::erase(&cli.paths, &cli, &opts),
+            ExitCode::SUCCESS
+        );
+
+        let cli = crate::cli::Cli::try_parse_from(args).unwrap();
+        assert_eq!(
+            super::super::erase(&cli.paths, &cli, &opts),
+            ExitCode::from(crate::EXIT_INVALID)
+        );
+    }
+
+    #[test]
     fn failed_check_stops_before_second_pass() {
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(&[42; 16]).unwrap();

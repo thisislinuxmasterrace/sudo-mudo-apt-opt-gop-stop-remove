@@ -242,7 +242,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         } else {
             Kind::Device
         };
-        let mut buf = match buffer_for(facts.logical_block) {
+        let mut buf = match fault_io!("device_buffer", buffer_for(facts.logical_block)) {
             Ok(buf) => buf,
             Err(err) => {
                 if let Some(log) = &log_file {

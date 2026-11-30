@@ -182,6 +182,46 @@ fn device_recheck_uses_the_exit_code_for_its_position() {
 
 #[test]
 #[ignore = "requires the disposable virtio mutation probe disk"]
+fn device_distinguishes_first_and_later_buffer_failures() {
+    const CHILD: &str = "MUDO_TEST_DEVICE_BUFFER_FAILURE_CALL";
+    if let Ok(call) = std::env::var(CHILD) {
+        let call = call.parse().unwrap();
+        let paths = [FIRST, SECOND];
+        let expected = if call == 1 {
+            crate::EXIT_INVALID
+        } else {
+            crate::EXIT_INCOMPLETE
+        };
+        let exit = crate::fault::with_failure("device_buffer", call, libc::ENOMEM, || {
+            erase_probe(&paths, &[])
+        });
+        assert_eq!(exit, ExitCode::from(expected));
+        return;
+    }
+
+    for (call, detail) in [
+        ("1", "no device was written"),
+        ("2", "this device and any later targets were not erased"),
+    ] {
+        let pty = openpty(None, None).unwrap();
+        let mut master = File::from(pty.master);
+        writeln!(master, "{FIRST}\n{SECOND}").unwrap();
+        let output = test_child(concat!(
+            module_path!(),
+            "::device_distinguishes_first_and_later_buffer_failures"
+        ))
+        .env(CHILD, call)
+        .stdin(Stdio::from(pty.slave))
+        .output()
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(stderr.contains(detail), "{stderr}");
+    }
+}
+
+#[test]
+#[ignore = "requires the disposable virtio mutation probe disk"]
 fn device_distinguishes_io_failure_from_interruption() {
     const CHILD: &str = "MUDO_TEST_DEVICE_WRITE_FAILURE_CHILD";
     if let Ok(operation) = std::env::var(CHILD) {

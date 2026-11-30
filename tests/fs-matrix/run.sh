@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if (( $# > 1 )) || { (( $# == 1 )) && [[ $1 != performance ]]; }; then
+    echo 'usage: run.sh [performance]' >&2
+    exit 2
+fi
+
 matrix_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd -- "$matrix_dir/../.."
 
@@ -35,6 +40,9 @@ base=noble-server-cloudimg-amd64.img
 source=https://cloud-images.ubuntu.com/noble/current
 mkdir -- "$fixture/payload"
 cp -- "target/$target/release/mudo" "$matrix_dir/"{guest.sh,formats.sh,marker.py} "$fixture/payload/"
+if [[ ${1:-} == performance ]]; then
+    cp -- tests/performance/free-space.sh "$fixture/payload/guest.sh"
+fi
 cp -- "$matrix_dir/"{host-run.sh,user-data,meta-data} "$fixture/"
 cd -- "$fixture"
 

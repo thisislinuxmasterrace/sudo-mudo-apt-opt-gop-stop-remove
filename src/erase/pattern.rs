@@ -42,6 +42,9 @@ pub(crate) fn fill(buf: &mut [u8], pattern: Pattern) {
 
 #[cfg(test)]
 mod tests {
+    use std::hint::black_box;
+    use std::time::Instant;
+
     use super::*;
 
     #[test]
@@ -50,5 +53,32 @@ mod tests {
         assert_eq!(pattern_for_pass(0, 3), Pattern::Zeros);
         assert_eq!(pattern_for_pass(1, 3), Pattern::Ones);
         assert_eq!(pattern_for_pass(2, 3), Pattern::Random);
+    }
+
+    #[test]
+    #[ignore = "manual throughput measurement"]
+    fn random_fill_throughput() {
+        const KIB: usize = 1024;
+        const MIB: usize = 1024 * KIB;
+        const SAMPLE_MIB: usize = 256;
+
+        for buffer_size in [4 * KIB, 64 * KIB, 256 * KIB, MIB, 4 * MIB, 8 * MIB] {
+            let mut buffer = vec![0; buffer_size];
+            fill(&mut buffer, Pattern::Random);
+            black_box(buffer.as_slice());
+
+            for sample in 1..=3 {
+                let start = Instant::now();
+                for _ in 0..(SAMPLE_MIB * MIB / buffer_size) {
+                    fill(&mut buffer, Pattern::Random);
+                    black_box(buffer.as_slice());
+                }
+                let throughput = SAMPLE_MIB as f64 / start.elapsed().as_secs_f64();
+                println!(
+                    "{} kib buffer, {SAMPLE_MIB} mib sample {sample}: {throughput:.2} mib/s",
+                    buffer_size / KIB
+                );
+            }
+        }
     }
 }

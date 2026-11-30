@@ -119,8 +119,12 @@ def bench_walk(binary, root):
     args = ("-fqr", "--dry-run", tree)
     invoke(binary, args)
     report("dry-run walk 100000 files", [elapsed(binary, args) for _ in range(SAMPLES)])
-    print("walk syscall counts")
-    print(invoke(binary, args, ("strace", "-f", "-c")), end="")
+    print("selected walk syscall counts")
+    trace = (
+        "strace", "-f", "-c", "--seccomp-bpf", "-e",
+        "trace=getdents64,openat2,statx,renameat2,unlinkat",
+    )
+    print(invoke(binary, args, trace), end="")
     if sum(1 for path in tree.rglob("*") if path.is_file()) != 100_000:
         raise RuntimeError("dry run changed the fixture")
 

@@ -2,7 +2,7 @@ name: parser campaigns
 
 on:
   push:
-    branches: [dev-0.3]
+    branches: [main, 'dev-*']
     paths:
       - Cargo.lock
       - .github/workflows/parser-campaigns.yml
@@ -10,6 +10,7 @@ on:
       - tests/parser_campaign_tests.py
       - src/erase/streams.rs
       - src/storage/facts/macos/**
+  workflow_dispatch:
 
 permissions:
   contents: read

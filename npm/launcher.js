@@ -8,6 +8,8 @@ const os = require("node:os");
 const path = require("node:path");
 
 const NAME = "sudo-mudo-apt-opt-gop-stop-remove";
+// the prefix of the launcher's own errors, the same as the program's diagnostics.
+const PROGRAM = "sudo mudo apt opt gop stop remove";
 const SCOPE = "@archhaze24";
 
 // candidate packages per platform, in order of preference. the musl build is fully static, so on
@@ -66,7 +68,7 @@ let binary;
 try {
   binary = binaryPath();
 } catch (error) {
-  console.error(`${NAME}: ${error.message}`);
+  console.error(`${PROGRAM}: ${error.message}`);
   process.exit(1);
 }
 
@@ -93,7 +95,7 @@ for (const signal of FORWARDED) {
 }
 
 child.on("error", (error) => {
-  console.error(`${NAME}: could not run ${binary}: ${error.message}`);
+  console.error(`${PROGRAM}: could not run ${binary}: ${error.message}`);
   process.exit(1);
 });
 

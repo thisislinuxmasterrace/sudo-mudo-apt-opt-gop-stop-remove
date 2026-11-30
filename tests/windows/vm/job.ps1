@@ -41,6 +41,17 @@ Write-Output "$([Environment]::OSVersion.VersionString)"
 Invoke-Step 'unit tests' { & (Join-Path $here 'unit.exe') }
 Invoke-Step 'invocation tests' { & (Join-Path $here 'invocation.exe') }
 Invoke-Step 'native sudo' { & "$env:SystemRoot\System32\sudo.exe" $release apt opt gop stop remove --version }
+Invoke-Step 'golden output' {
+    # the output goes to the job dir on the share: the runner deletes this local copy.
+    $golden = Join-Path $SharePath 'windows.actual.json'
+    if (Test-Path -LiteralPath (Join-Path $here 'golden-capture.txt')) {
+        & $shell -NoProfile -File (Join-Path $here 'windows.ps1') -DisposableVm `
+            -Binary $release -Corpus $golden -Capture
+    } else {
+        & $shell -NoProfile -File (Join-Path $here 'windows.ps1') -DisposableVm `
+            -Binary $release -Corpus (Join-Path $here 'windows.json') -Actual $golden
+    }
+}
 Invoke-Step 'remote wipe refusal' {
     $output = & "$env:SystemRoot\System32\sudo.exe" $release apt opt gop stop remove --wipe-free $SharePath --dry-run 2>&1
     $output | Write-Output

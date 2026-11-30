@@ -68,13 +68,13 @@
   "wipe-memory": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: <tmp>: refusing to fill a memory filesystem (tmpfs or ramfs), it has no disk blocks to wipe and filling it uses ram and swap\n","\u001b[1;31mmudo: <tmp>: refusing to fill a memory filesystem (tmpfs or ramfs), it has no disk blocks to wipe and filling it uses ram and swap\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: <tmp>: refusing to fill a memory filesystem (tmpfs or ramfs), it has no disk blocks to wipe and filling it uses ram and swap\n","\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>: refusing to fill a memory filesystem (tmpfs or ramfs), it has no disk blocks to wipe and filling it uses ram and swap\u001b[0m\n"],
     "log": null
   },
   "wipe-file": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: <tmp>/data: not a directory\n","\u001b[1;31mmudo: <tmp>/data: not a directory\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: <tmp>/data: not a directory\n","\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>/data: not a directory\u001b[0m\n"],
     "log": null
   },
   "json": {
@@ -92,55 +92,55 @@
   "missing": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: <tmp>/missing: no such file or directory\n","\u001b[1;31mmudo: <tmp>/missing: no such file or directory\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: <tmp>/missing: no such file or directory\n","\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>/missing: no such file or directory\u001b[0m\n"],
     "log": null
   },
   "directory": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: <tmp>/tree: is a directory (use -r to erase directories)\n","\u001b[1;31mmudo: <tmp>/tree: is a directory (use -r to erase directories)\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: <tmp>/tree: is a directory (use -r to erase directories)\n","\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>/tree: is a directory (use -r to erase directories)\u001b[0m\n"],
     "log": null
   },
   "root": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: /: refusing to erase '.', '..' or a filesystem root\n","\u001b[1;31mmudo: /: refusing to erase '.', '..' or a filesystem root\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: /: refusing to erase '.', '..' or a filesystem root\n","\u001b[1;31msudo mudo apt opt gop stop remove: /: refusing to erase '.', '..' or a filesystem root\u001b[0m\n"],
     "log": null
   },
   "protected": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: /etc: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)\n","\u001b[1;31mmudo: /etc: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: /etc: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)\n","\u001b[1;31msudo mudo apt opt gop stop remove: /etc: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)\u001b[0m\n"],
     "log": null
   },
   "mount-point": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: <fixture>: is a mount point or on another filesystem, refusing to erase it\n","\u001b[1;31mmudo: <fixture>: is a mount point or on another filesystem, refusing to erase it\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: <fixture>: is a mount point or on another filesystem, refusing to erase it\n","\u001b[1;31msudo mudo apt opt gop stop remove: <fixture>: is a mount point or on another filesystem, refusing to erase it\u001b[0m\n"],
     "log": null
   },
   "hard-link": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: <tmp>/data: hard-linked file under root: other names may point to the same data, use --i-know-what-i-am-doing to erase it\n","\u001b[1;31mmudo: <tmp>/data: hard-linked file under root: other names may point to the same data, use --i-know-what-i-am-doing to erase it\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: <tmp>/data: hard-linked file under root: other names may point to the same data, use --i-know-what-i-am-doing to erase it\n","\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>/data: hard-linked file under root: other names may point to the same data, use --i-know-what-i-am-doing to erase it\u001b[0m\n"],
     "log": null
   },
   "partial": {
     "exit": 4,
     "stdout": "",
-    "stderr": ["warning: <tmp>/tree: tmpfs is a memory filesystem, old pages may remain in swap\nnote: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\nnote: the log contains file names; it is created with mode 0600\n<tmp>/tree/pipe: not a regular file, directory or symbolic link\nmudo: <tmp>/tree: 1 entries could not be erased, <tmp>/tree was kept\nincomplete: 0 of 1 target erased, see the errors above\n","warning: <tmp>/tree: tmpfs is a memory filesystem, old pages may remain in swap\nnote: the log contains file names; it is created with mode 0600\n<tmp>/tree/pipe: not a regular file, directory or symbolic link\nmudo: <tmp>/tree: 1 entries could not be erased, <tmp>/tree was kept\nincomplete: 0 of 1 target erased, see the errors above\n","\u001b[33mwarning: <tmp>/tree: tmpfs is a memory filesystem, old pages may remain in swap\u001b[0m\n\u001b[33mnote: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\u001b[0m\n\u001b[33mnote: the log contains file names; it is created with mode 0600\u001b[0m\n\u001b[1;31m<tmp>/tree/pipe: not a regular file, directory or symbolic link\u001b[0m\n\u001b[1;31mmudo: <tmp>/tree: 1 entries could not be erased, <tmp>/tree was kept\u001b[0m\n\u001b[1;31mincomplete: 0 of 1 target erased, see the errors above\u001b[0m\n","\u001b[33mwarning: <tmp>/tree: tmpfs is a memory filesystem, old pages may remain in swap\u001b[0m\n\u001b[33mnote: the log contains file names; it is created with mode 0600\u001b[0m\n\u001b[1;31m<tmp>/tree/pipe: not a regular file, directory or symbolic link\u001b[0m\n\u001b[1;31mmudo: <tmp>/tree: 1 entries could not be erased, <tmp>/tree was kept\u001b[0m\n\u001b[1;31mincomplete: 0 of 1 target erased, see the errors above\u001b[0m\n"],
+    "stderr": ["warning: <tmp>/tree: tmpfs is a memory filesystem, old pages may remain in swap\nnote: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\nnote: the log contains file names; it is created with mode 0600\n<tmp>/tree/pipe: not a regular file, directory or symbolic link\nsudo mudo apt opt gop stop remove: <tmp>/tree: 1 entries could not be erased, <tmp>/tree was kept\nincomplete: 0 of 1 target erased, see the errors above\n","warning: <tmp>/tree: tmpfs is a memory filesystem, old pages may remain in swap\nnote: the log contains file names; it is created with mode 0600\n<tmp>/tree/pipe: not a regular file, directory or symbolic link\nsudo mudo apt opt gop stop remove: <tmp>/tree: 1 entries could not be erased, <tmp>/tree was kept\nincomplete: 0 of 1 target erased, see the errors above\n","\u001b[33mwarning: <tmp>/tree: tmpfs is a memory filesystem, old pages may remain in swap\u001b[0m\n\u001b[33mnote: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\u001b[0m\n\u001b[33mnote: the log contains file names; it is created with mode 0600\u001b[0m\n\u001b[1;31m<tmp>/tree/pipe: not a regular file, directory or symbolic link\u001b[0m\n\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>/tree: 1 entries could not be erased, <tmp>/tree was kept\u001b[0m\n\u001b[1;31mincomplete: 0 of 1 target erased, see the errors above\u001b[0m\n","\u001b[33mwarning: <tmp>/tree: tmpfs is a memory filesystem, old pages may remain in swap\u001b[0m\n\u001b[33mnote: the log contains file names; it is created with mode 0600\u001b[0m\n\u001b[1;31m<tmp>/tree/pipe: not a regular file, directory or symbolic link\u001b[0m\n\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>/tree: 1 entries could not be erased, <tmp>/tree was kept\u001b[0m\n\u001b[1;31mincomplete: 0 of 1 target erased, see the errors above\u001b[0m\n"],
     "log": "{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>/tree/pipe\",\"kind\":\"other\",\"size\":0,\"passes\":0,\"result\":\"refused\",\"detail\":\"not a regular file, directory or symbolic link\",\"verdict\":\"weak\",\"reasons\":[\"object contents are not assessed\",\"filesystem is unknown\",\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"other copies are not checked\",\"object contents are not scheduled for overwrite\"],\"facts\":{\"filesystem\":null,\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"not_checked\",\"copies\":[]}}\n{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>/tree\",\"kind\":\"dir\",\"size\":0,\"passes\":0,\"result\":\"error\",\"detail\":\"1 entries could not be erased, <tmp>/tree was kept\",\"verdict\":\"weak\",\"reasons\":[\"directory assessment covers metadata only; descendants are assessed separately and coverage may be incomplete\",\"memory filesystem: old pages may remain in swap\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"tmpfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n"
   },
   "existing-log": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: <tmp>/erase.log: the log file already exists, it is never overwritten\n","\u001b[1;31mmudo: <tmp>/erase.log: the log file already exists, it is never overwritten\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: <tmp>/erase.log: the log file already exists, it is never overwritten\n","\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>/erase.log: the log file already exists, it is never overwritten\u001b[0m\n"],
     "log": null
   },
   "nested-log": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: <tmp>/tree/erase.log: the log would be erased with <tmp>/tree, choose another file\n","\u001b[1;31mmudo: <tmp>/tree/erase.log: the log would be erased with <tmp>/tree, choose another file\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: <tmp>/tree/erase.log: the log would be erased with <tmp>/tree, choose another file\n","\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>/tree/erase.log: the log would be erased with <tmp>/tree, choose another file\u001b[0m\n"],
     "log": null
   },
   "no-paths": {
@@ -194,19 +194,19 @@
   "stdin-needs-force": {
     "exit": 2,
     "stdout": "",
-    "stderr": ["mudo: reading the list from stdin needs -f: the answer to the question cannot come from stdin\n","\u001b[1;31mmudo: reading the list from stdin needs -f: the answer to the question cannot come from stdin\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: reading the list from stdin needs -f: the answer to the question cannot come from stdin\n","\u001b[1;31msudo mudo apt opt gop stop remove: reading the list from stdin needs -f: the answer to the question cannot come from stdin\u001b[0m\n"],
     "log": null
   },
   "missing-list": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: <tmp>/files: could not read the list of paths: no such file or directory\n","\u001b[1;31mmudo: <tmp>/files: could not read the list of paths: no such file or directory\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: <tmp>/files: could not read the list of paths: no such file or directory\n","\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>/files: could not read the list of paths: no such file or directory\u001b[0m\n"],
     "log": null
   },
   "direct": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["mudo: run with sudo: sudo mudo apt opt gop stop remove <paths>; missing or invalid sudo user id\n","\u001b[1;31mmudo: run with sudo: sudo mudo apt opt gop stop remove <paths>; missing or invalid sudo user id\u001b[0m\n"],
+    "stderr": ["sudo mudo apt opt gop stop remove: run with sudo: missing or invalid sudo user id\n","\u001b[1;31msudo mudo apt opt gop stop remove: run with sudo: missing or invalid sudo user id\u001b[0m\n"],
     "log": null
   },
   "short-help": {
@@ -223,7 +223,7 @@
   },
   "version": {
     "exit": 0,
-    "stdout": "mudo 0.2.1\n",
+    "stdout": "sudo mudo apt opt gop stop remove 0.2.1\n",
     "stderr": "",
     "log": null
   }

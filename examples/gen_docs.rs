@@ -71,6 +71,7 @@ fn write_man(dir: &Path) -> io::Result<()> {
             .name("mudo")
             .bin_name("mudo apt opt gop stop remove"),
     )
+    .source(format!("{} {}", cli::NAME, env!("CARGO_PKG_VERSION")))
     .render(&mut page)?;
     let path = dir.join(format!("{BIN}.1"));
     fs::write(&path, page)?;

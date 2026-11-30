@@ -110,7 +110,9 @@ fn incomplete_or_wrong_command_rejects_help_and_version() {
         assert_exit(&out, 2);
         let text = String::from_utf8_lossy(&out.stderr);
         assert!(
-            text.contains("the command is `sudo mudo apt opt gop stop remove"),
+            text.starts_with(
+                "sudo mudo apt opt gop stop remove: all five words are required, in this order. help: `sudo mudo apt opt gop stop remove --help`"
+            ),
             "{text}"
         );
         assert!(!text.contains("subcommand"), "{text}");

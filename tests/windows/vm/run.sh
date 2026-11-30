@@ -2,7 +2,8 @@
 # runs the windows checks in a local windows 11 vm under native sudo, like the windows ci jobs plus
 # the locked-file and fat32 scenarios that hosted runners skip. builds with the x86_64-pc-windows-gnu
 # target (needs mingw-w64), hands the binaries to the vm's runner through the shared folder and
-# waits for the result. exit code 0 when every check passed.
+# waits for the result. exit code 0 when every check passed. the checks include the golden output
+# corpus; MUDO_GOLDEN_BLESS=1 rewrites tests/output_golden/windows.json from the vm instead.
 #
 # the vm is a dockurr/windows container whose shared folder is $MUDO_WIN_SHARED; set it up once as
 # described in docs/development.md (windows vm).
@@ -16,6 +17,15 @@ mode=${1:-}
 iterations=${MUDO_WIN_INTERRUPT_ITERATIONS:-4}
 if [[ $mode == interrupts && ! $iterations =~ ^[1-9][0-9]{0,2}$ ]]; then
     echo 'interrupt iterations must be between 1 and 999' >&2
+    exit 2
+fi
+bless=${MUDO_GOLDEN_BLESS:-}
+if [[ -n $bless && $bless != 1 ]]; then
+    echo 'run.sh: MUDO_GOLDEN_BLESS must be 1' >&2
+    exit 2
+fi
+if [[ $mode == interrupts && -n $bless ]]; then
+    echo 'run.sh: MUDO_GOLDEN_BLESS needs the default mode' >&2
     exit 2
 fi
 
@@ -68,7 +78,11 @@ else
     cp "$unit" "$job/unit.exe"
     cp "$invocation" "$job/invocation.exe"
     cp tests/windows/locks.ps1 tests/windows/fat32.ps1 "$job/"
+    cp tests/output_golden/{windows.json,windows.ps1} "$job/"
     printf '%s\n' "$debug" >"$job/debug-path.txt"
+    if [[ $bless == 1 ]]; then
+        touch "$job/golden-capture.txt"
+    fi
 fi
 touch "$job/ready"
 echo "job $id queued"
@@ -97,6 +111,16 @@ done
 sed -n "$((shown + 1)),\$p" "$job/output.txt"
 code=$(tr -d '\r\n\357\273\277' <"$job/exit")
 cp "$job/output.txt" "$shared/results/$id.txt"
+if [ -f "$job/windows.actual.json" ]; then
+    # the vm writes crlf-free utf-8 without a bom, like the committed corpus.
+    cp "$job/windows.actual.json" "$shared/results/$id-windows.json"
+    if [[ $bless == 1 ]]; then
+        cp "$job/windows.actual.json" tests/output_golden/windows.json
+        echo 'blessed tests/output_golden/windows.json'
+    else
+        echo "golden output: $shared/results/$id-windows.json"
+    fi
+fi
 rm -rf "$job"
 echo "result: $shared/results/$id.txt, exit $code"
 exit "$code"

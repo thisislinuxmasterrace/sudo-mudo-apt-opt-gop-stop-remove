@@ -17,13 +17,13 @@
     "pipe": [
       1,
       "",
-      "mudo: run with sudo: sudo mudo apt opt gop stop remove <paths>; sudo must run the command as root\n",
+      "sudo mudo apt opt gop stop remove: run with sudo: sudo must run the command as root\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "mudo: run with sudo: sudo mudo apt opt gop stop remove <paths>; sudo must run the command as root\n",
+      "sudo mudo apt opt gop stop remove: run with sudo: sudo must run the command as root\n",
       null
     ]
   },
@@ -31,13 +31,13 @@
     "pipe": [
       1,
       "",
-      "mudo: <tmp>/tree: is a directory (use -r to erase directories)\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/tree: is a directory (use -r to erase directories)\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "mudo: <tmp>/tree: is a directory (use -r to erase directories)\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/tree: is a directory (use -r to erase directories)\n",
       null
     ]
   },
@@ -115,13 +115,13 @@
     "pipe": [
       1,
       "",
-      "mudo: <tmp>/erase.log: the log file already exists, it is never overwritten\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/erase.log: the log file already exists, it is never overwritten\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "mudo: <tmp>/erase.log: the log file already exists, it is never overwritten\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/erase.log: the log file already exists, it is never overwritten\n",
       null
     ]
   },
@@ -199,13 +199,13 @@
     "pipe": [
       1,
       "",
-      "mudo: <tmp>/missing: no such file or directory\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/missing: no such file or directory\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "mudo: <tmp>/missing: no such file or directory\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/missing: no such file or directory\n",
       null
     ]
   },
@@ -213,13 +213,13 @@
     "pipe": [
       1,
       "",
-      "mudo: <tmp>/tree/erase.log: the log would be erased with <tmp>/tree, choose another file\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/tree/erase.log: the log would be erased with <tmp>/tree, choose another file\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "mudo: <tmp>/tree/erase.log: the log would be erased with <tmp>/tree, choose another file\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/tree/erase.log: the log would be erased with <tmp>/tree, choose another file\n",
       null
     ]
   },
@@ -241,13 +241,13 @@
     "pipe": [
       1,
       "",
-      "mudo: /System: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)\n",
+      "sudo mudo apt opt gop stop remove: /System: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "mudo: /System: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)\n",
+      "sudo mudo apt opt gop stop remove: /System: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)\n",
       null
     ]
   },
@@ -255,13 +255,13 @@
     "pipe": [
       1,
       "",
-      "mudo: /: refusing to erase '.', '..' or a filesystem root\n",
+      "sudo mudo apt opt gop stop remove: /: refusing to erase '.', '..' or a filesystem root\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "mudo: /: refusing to erase '.', '..' or a filesystem root\n",
+      "sudo mudo apt opt gop stop remove: /: refusing to erase '.', '..' or a filesystem root\n",
       null
     ]
   },
@@ -283,13 +283,13 @@
     "pipe": [
       2,
       "",
-      "mudo: reading the list from stdin needs -f: the answer to the question cannot come from stdin\n",
+      "sudo mudo apt opt gop stop remove: reading the list from stdin needs -f: the answer to the question cannot come from stdin\n",
       null
     ],
     "quiet": [
       2,
       "",
-      "mudo: reading the list from stdin needs -f: the answer to the question cannot come from stdin\n",
+      "sudo mudo apt opt gop stop remove: reading the list from stdin needs -f: the answer to the question cannot come from stdin\n",
       null
     ]
   },
@@ -310,13 +310,13 @@
   "version": {
     "pipe": [
       0,
-      "mudo 0.2.1\n",
+      "sudo mudo apt opt gop stop remove <version>\n",
       "",
       null
     ],
     "quiet": [
       0,
-      "mudo 0.2.1\n",
+      "sudo mudo apt opt gop stop remove <version>\n",
       "",
       null
     ]
@@ -325,13 +325,13 @@
     "pipe": [
       3,
       "",
-      "mudo: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] aborted, nothing was erased.\n",
+      "sudo mudo apt opt gop stop remove: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] aborted, nothing was erased.\n",
       null
     ],
     "quiet": [
       3,
       "",
-      "mudo: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] aborted, nothing was erased.\n",
+      "sudo mudo apt opt gop stop remove: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] aborted, nothing was erased.\n",
       null
     ]
   },
@@ -339,13 +339,13 @@
     "pipe": [
       0,
       "dry run: would fill the free space of\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n",
-      "mudo: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n",
+      "sudo mudo apt opt gop stop remove: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n",
       null
     ],
     "quiet": [
       0,
       "dry run: would fill the free space of\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n",
-      "mudo: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n",
+      "sudo mudo apt opt gop stop remove: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n",
       null
     ]
   },
@@ -353,13 +353,13 @@
     "pipe": [
       1,
       "",
-      "mudo: <tmp>/data: not a directory\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/data: not a directory\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "mudo: <tmp>/data: not a directory\n",
+      "sudo mudo apt opt gop stop remove: <tmp>/data: not a directory\n",
       null
     ]
   },

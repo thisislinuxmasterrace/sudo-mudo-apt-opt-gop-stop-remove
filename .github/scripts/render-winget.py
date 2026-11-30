@@ -34,7 +34,7 @@ ManifestVersion: 1.6.0
         f"{identifier}.locale.en-US.yaml": f"""# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultlocale.1.6.0.schema.json
 {package}PackageLocale: en-US
 Publisher: {json.dumps(release.publisher)}
-PackageName: mudo
+PackageName: {json.dumps("sudo mudo apt opt gop stop remove")}
 PackageUrl: {json.dumps(release.repository)}
 License: {json.dumps(release.license)}
 LicenseUrl: {json.dumps(license_url)}

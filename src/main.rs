@@ -60,7 +60,7 @@ use std::process::ExitCode;
 use paths::{list_label, normalize, read_paths};
 use run::{run_erase, run_wipe_free};
 
-const NAME: &str = "mudo";
+use cli::NAME;
 
 // exit codes, documented in docs/reference.md. clap exits with 2 on a bad command line by itself.
 const EXIT_INVALID: u8 = 1;
@@ -70,7 +70,7 @@ const EXIT_INCOMPLETE: u8 = 4;
 
 fn main() -> ExitCode {
     if let Err(err) = invocation::check() {
-        crate::ui::failure!("mudo: {err}", err = crate::ui::error_reason(&err));
+        crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
         return ExitCode::from(EXIT_INVALID);
     }
     let mut cli = cli::parse();

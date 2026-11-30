@@ -45,7 +45,15 @@ jobs:
 
       - name: check macos golden output
         if: runner.os == 'macOS'
-        run: python3 tests/output_golden/macos.py check target/debug/mudo tests/output_golden/macos.json
+        run: python3 tests/output_golden/macos.py check --actual golden-actual/macos.json target/debug/mudo tests/output_golden/macos.json
+
+      - name: keep the macos golden output
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-golden-actual
+          path: golden-actual/
+          if-no-files-found: ignore
 
       - name: unit tests (windows)
         if: runner.os == 'Windows'

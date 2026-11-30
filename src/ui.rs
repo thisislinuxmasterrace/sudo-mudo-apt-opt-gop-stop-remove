@@ -284,8 +284,8 @@ mod tests {
 
     #[test]
     fn plain_output_preserves_messages_and_styling_resets() {
-        let text = "mudo: file: permission denied";
-        assert_eq!(styled(text, Tone::Error, false), text);
+        let text = &format!("{}: file: permission denied", crate::NAME);
+        assert_eq!(styled(text, Tone::Error, false), *text);
         assert_eq!(
             styled(text, Tone::Error, true),
             format!("\x1b[1;31m{text}\x1b[0m")
@@ -297,10 +297,14 @@ mod tests {
         let path = "Some/Path (os error 2)";
         assert_eq!(
             format!(
-                "mudo: {path}: {}",
+                "{}: {path}: {}",
+                crate::NAME,
                 error_reason(&"No such file or directory (os error 2)")
             ),
-            "mudo: Some/Path (os error 2): no such file or directory"
+            format!(
+                "{}: Some/Path (os error 2): no such file or directory",
+                crate::NAME
+            )
         );
         assert_eq!(
             error_reason(&"Access is denied. (os error 5); the rest was kept"),

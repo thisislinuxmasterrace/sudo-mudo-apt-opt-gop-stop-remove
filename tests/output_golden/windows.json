@@ -1,0 +1,296 @@
+{
+  "dry": {
+    "pipe": {
+      "exit": 0,
+      "stdout": "dry run: would erase\n  <tmp>\\data\n\nsummary\n  1 file, 14 bytes, 1 pass\n",
+      "stderr": "",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 0,
+      "stdout": "dry run: would erase\n  <tmp>\\data\n\nsummary\n  1 file, 14 bytes, 1 pass\n",
+      "stderr": "",
+      "log": null
+    }
+  },
+  "json": {
+    "pipe": {
+      "exit": 0,
+      "stdout": "{\"schema_version\":1,\"paths\":[\"<tmp>\\\\data\"],\"assessments\":[{\"path\":\"<tmp>\\\\data\",\"verdict\":\"weak\",\"reasons\":[\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}],\"assessment_coverage\":\"visited_entries\",\"passes\":1,\"files\":1,\"dirs\":0,\"links\":0,\"bytes\":14,\"hard_linked\":0,\"skipped\":0,\"refused\":0,\"unreadable\":0,\"other\":0,\"excluded\":0,\"kept_dirs\":0,\"objects\":1}\n",
+      "stderr": "",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 0,
+      "stdout": "{\"schema_version\":1,\"paths\":[\"<tmp>\\\\data\"],\"assessments\":[{\"path\":\"<tmp>\\\\data\",\"verdict\":\"weak\",\"reasons\":[\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}],\"assessment_coverage\":\"visited_entries\",\"passes\":1,\"files\":1,\"dirs\":0,\"links\":0,\"bytes\":14,\"hard_linked\":0,\"skipped\":0,\"refused\":0,\"unreadable\":0,\"other\":0,\"excluded\":0,\"kept_dirs\":0,\"objects\":1}\n",
+      "stderr": "",
+      "log": null
+    }
+  },
+  "exclude-json": {
+    "pipe": {
+      "exit": 0,
+      "stdout": "{\"schema_version\":1,\"paths\":[\"<tmp>\\\\tree\"],\"assessments\":[{\"path\":\"<tmp>\\\\tree\",\"verdict\":\"weak\",\"reasons\":[\"directory assessment covers metadata only; descendants are assessed separately and coverage may be incomplete\",\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}],\"assessment_coverage\":\"incomplete\",\"passes\":1,\"files\":0,\"dirs\":1,\"links\":0,\"bytes\":0,\"hard_linked\":0,\"skipped\":0,\"refused\":0,\"unreadable\":0,\"other\":0,\"excluded\":1,\"kept_dirs\":1,\"objects\":1}\n",
+      "stderr": "",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 0,
+      "stdout": "{\"schema_version\":1,\"paths\":[\"<tmp>\\\\tree\"],\"assessments\":[{\"path\":\"<tmp>\\\\tree\",\"verdict\":\"weak\",\"reasons\":[\"directory assessment covers metadata only; descendants are assessed separately and coverage may be incomplete\",\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}],\"assessment_coverage\":\"incomplete\",\"passes\":1,\"files\":0,\"dirs\":1,\"links\":0,\"bytes\":0,\"hard_linked\":0,\"skipped\":0,\"refused\":0,\"unreadable\":0,\"other\":0,\"excluded\":1,\"kept_dirs\":1,\"objects\":1}\n",
+      "stderr": "",
+      "log": null
+    }
+  },
+  "erase-file": {
+    "pipe": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\nprocessed <tmp>\\data\n",
+      "log": "{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\data\",\"kind\":\"file\",\"size\":14,\"passes\":1,\"result\":\"ok\",\"detail\":\"\",\"verdict\":\"weak\",\"reasons\":[\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n"
+    },
+    "pipe-quiet": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "log": "{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\data\",\"kind\":\"file\",\"size\":14,\"passes\":1,\"result\":\"ok\",\"detail\":\"\",\"verdict\":\"weak\",\"reasons\":[\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n"
+    }
+  },
+  "erase-tree": {
+    "pipe": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\nprocessed <tmp>\\tree\n",
+      "log": "{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\tree\\\\child\",\"kind\":\"file\",\"size\":14,\"passes\":1,\"result\":\"ok\",\"detail\":\"\",\"verdict\":\"weak\",\"reasons\":[\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\tree\",\"kind\":\"dir\",\"size\":0,\"passes\":0,\"result\":\"ok\",\"detail\":\"\",\"verdict\":\"weak\",\"reasons\":[\"directory assessment covers metadata only; descendants are assessed separately and coverage may be incomplete\",\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n"
+    },
+    "pipe-quiet": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "log": "{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\tree\\\\child\",\"kind\":\"file\",\"size\":14,\"passes\":1,\"result\":\"ok\",\"detail\":\"\",\"verdict\":\"weak\",\"reasons\":[\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\tree\",\"kind\":\"dir\",\"size\":0,\"passes\":0,\"result\":\"ok\",\"detail\":\"\",\"verdict\":\"weak\",\"reasons\":[\"directory assessment covers metadata only; descendants are assessed separately and coverage may be incomplete\",\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n"
+    }
+  },
+  "exclude": {
+    "pipe": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\nkept <tmp>\\tree: 1 entry excluded by --exclude\nprocessed 0 targets; 1 kept because of --exclude\n",
+      "log": "{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\tree\\\\child\",\"kind\":\"file\",\"size\":14,\"passes\":1,\"result\":\"skipped\",\"detail\":\"excluded by --exclude\",\"verdict\":\"weak\",\"reasons\":[\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\",\"object contents are not scheduled for overwrite\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\tree\",\"kind\":\"dir\",\"size\":0,\"passes\":0,\"result\":\"kept\",\"detail\":\"kept: an entry inside is excluded by --exclude\",\"verdict\":\"weak\",\"reasons\":[\"directory assessment covers metadata only; descendants are assessed separately and coverage may be incomplete\",\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n"
+    },
+    "pipe-quiet": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "kept <tmp>\\tree: 1 entry excluded by --exclude\n",
+      "log": "{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\tree\\\\child\",\"kind\":\"file\",\"size\":14,\"passes\":1,\"result\":\"skipped\",\"detail\":\"excluded by --exclude\",\"verdict\":\"weak\",\"reasons\":[\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\",\"object contents are not scheduled for overwrite\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n{\"schema_version\":1,\"time\":\"<time>\",\"path\":\"<tmp>\\\\tree\",\"kind\":\"dir\",\"size\":0,\"passes\":0,\"result\":\"kept\",\"detail\":\"kept: an entry inside is excluded by --exclude\",\"verdict\":\"weak\",\"reasons\":[\"directory assessment covers metadata only; descendants are assessed separately and coverage may be incomplete\",\"storage medium is unknown\",\"compression and snapshots are unknown\",\"encryption is not checked\",\"no other copy was found in the few places checked (git work tree, editor backups, trash, sync folders); others may exist\"],\"facts\":{\"filesystem\":\"ntfs\",\"medium\":\"unknown\",\"compression\":\"unknown\",\"snapshots\":\"unknown\",\"encryption\":\"not_checked\",\"other_copies\":\"none_found\",\"copies\":[]}}\n"
+    }
+  },
+  "existing-log": {
+    "pipe": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\erase.log: the log file already exists, it is never overwritten\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\erase.log: the log file already exists, it is never overwritten\n",
+      "log": null
+    }
+  },
+  "nested-log": {
+    "pipe": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\tree\\erase.log: the log would be erased with <tmp>\\tree, choose another file\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\tree\\erase.log: the log would be erased with <tmp>\\tree, choose another file\n",
+      "log": null
+    }
+  },
+  "missing": {
+    "pipe": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\missing: the system cannot find the file specified\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\missing: the system cannot find the file specified\n",
+      "log": null
+    }
+  },
+  "directory": {
+    "pipe": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\tree: is a directory (use -r to erase directories)\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\tree: is a directory (use -r to erase directories)\n",
+      "log": null
+    }
+  },
+  "wipe-file": {
+    "pipe": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\data: not a directory\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: <tmp>\\data: not a directory\n",
+      "log": null
+    }
+  },
+  "json-without-dry": {
+    "pipe": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: the following required arguments were not provided:\n  --dry-run\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: the following required arguments were not provided:\n  --dry-run\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    }
+  },
+  "json-with-wipe": {
+    "pipe": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: the argument '--json' cannot be used with '--wipe-free <DIR>'\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: the argument '--json' cannot be used with '--wipe-free <DIR>'\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    }
+  },
+  "log-with-wipe": {
+    "pipe": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: the argument '--log <FILE>' cannot be used with '--wipe-free <DIR>'\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: the argument '--log <FILE>' cannot be used with '--wipe-free <DIR>'\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    }
+  },
+  "stdin-needs-force": {
+    "pipe": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: reading the list from stdin needs -f: the answer to the question cannot come from stdin\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "sudo mudo apt opt gop stop remove: reading the list from stdin needs -f: the answer to the question cannot come from stdin\n",
+      "log": null
+    }
+  },
+  "no-paths": {
+    "pipe": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: the following required arguments were not provided:\n  <PATHS>...\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: the following required arguments were not provided:\n  <PATHS>...\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    }
+  },
+  "unknown-option": {
+    "pipe": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: unexpected argument '--no-such-flag' found\n\n  tip: to pass '--no-such-flag' as a value, use '-- --no-such-flag'\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: unexpected argument '--no-such-flag' found\n\n  tip: to pass '--no-such-flag' as a value, use '-- --no-such-flag'\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    }
+  },
+  "zero-passes": {
+    "pipe": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: invalid value '0' for '--passes <PASSES>': 0 is not in 1..=4294967295\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: invalid value '0' for '--passes <PASSES>': 0 is not in 1..=4294967295\n\nhelp: `sudo mudo apt opt gop stop remove --help`\n",
+      "log": null
+    }
+  },
+  "short-help": {
+    "pipe": {
+      "exit": 0,
+      "stdout": "when you really want to nuke the shit out of some files\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nwhat to erase:\n  -r, --recursive          erase directories and their contents\n      --exclude <GLOB>     skip matching entries inside trees given with -r; may be repeated\n      --files-from <FILE>  read more paths from FILE, one per line; `-` reads stdin\n  -0, --null               with --files-from: paths are separated by nul bytes, as `find -print0` writes them\n      --wipe-free <DIR>    erase the free space of the filesystem that holds DIR instead of files\n  [PATHS]...               files to erase; directories need -r. a linux block device is experimental\n\nlook first:\n      --dry-run  show what would be erased; change nothing\n      --explain  --dry-run plus advice: what an overwrite can and cannot reach for these paths\n      --json     with --dry-run: print the summary as one line of json\n\nhow:\n  -n, --passes <PASSES>  number of overwrite passes; the last one is random [default: 1]\n      --zero             end with one extra pass of zeros; it does not make erasure more reliable\n      --verify           read each file back after the last pass; a file that differs is kept\n      --log <FILE>       record every erased object in FILE as json lines; FILE must not exist\n\nsafety:\n  -f, --force                   ask no questions (confirmation, lock holders, reboot); refusals still apply\n      --i-know-what-i-am-doing  allow protected paths, hard links under root and some device refusals; always warns\n      --kill-holders            windows: close the programs that hold a locked file\n\noutput:\n  -v, --verbose  print each pass\n  -q, --quiet    print only warnings, errors and questions\n  -h, --help     print help (--help shows more)\n  -V, --version  print the version\n\nexamples:\n  erase a file, after a question:        sudo mudo apt opt gop stop remove venom.exe\n  look first, change nothing:            sudo mudo apt opt gop stop remove --dry-run -r build/\n  look first and get advice:             sudo mudo apt opt gop stop remove --explain venom.exe\n  a tree, keeping some entries:          sudo mudo apt opt gop stop remove -r --exclude .git build/\n  paths from find, in a script:          find . -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -f -0 --files-from -\n  with a record of what was erased:      sudo mudo apt opt gop stop remove -r --log erase.jsonl build/\n  the free space of a volume:            sudo mudo apt opt gop stop remove --wipe-free /home\n\nexit codes: 0 done, 1 refused before erasing, 2 bad arguments, 3 declined, 4 not finished, 130 second ctrl+c.\n",
+      "stderr": "",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 0,
+      "stdout": "when you really want to nuke the shit out of some files\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nwhat to erase:\n  -r, --recursive          erase directories and their contents\n      --exclude <GLOB>     skip matching entries inside trees given with -r; may be repeated\n      --files-from <FILE>  read more paths from FILE, one per line; `-` reads stdin\n  -0, --null               with --files-from: paths are separated by nul bytes, as `find -print0` writes them\n      --wipe-free <DIR>    erase the free space of the filesystem that holds DIR instead of files\n  [PATHS]...               files to erase; directories need -r. a linux block device is experimental\n\nlook first:\n      --dry-run  show what would be erased; change nothing\n      --explain  --dry-run plus advice: what an overwrite can and cannot reach for these paths\n      --json     with --dry-run: print the summary as one line of json\n\nhow:\n  -n, --passes <PASSES>  number of overwrite passes; the last one is random [default: 1]\n      --zero             end with one extra pass of zeros; it does not make erasure more reliable\n      --verify           read each file back after the last pass; a file that differs is kept\n      --log <FILE>       record every erased object in FILE as json lines; FILE must not exist\n\nsafety:\n  -f, --force                   ask no questions (confirmation, lock holders, reboot); refusals still apply\n      --i-know-what-i-am-doing  allow protected paths, hard links under root and some device refusals; always warns\n      --kill-holders            windows: close the programs that hold a locked file\n\noutput:\n  -v, --verbose  print each pass\n  -q, --quiet    print only warnings, errors and questions\n  -h, --help     print help (--help shows more)\n  -V, --version  print the version\n\nexamples:\n  erase a file, after a question:        sudo mudo apt opt gop stop remove venom.exe\n  look first, change nothing:            sudo mudo apt opt gop stop remove --dry-run -r build/\n  look first and get advice:             sudo mudo apt opt gop stop remove --explain venom.exe\n  a tree, keeping some entries:          sudo mudo apt opt gop stop remove -r --exclude .git build/\n  paths from find, in a script:          find . -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -f -0 --files-from -\n  with a record of what was erased:      sudo mudo apt opt gop stop remove -r --log erase.jsonl build/\n  the free space of a volume:            sudo mudo apt opt gop stop remove --wipe-free /home\n\nexit codes: 0 done, 1 refused before erasing, 2 bad arguments, 3 declined, 4 not finished, 130 second ctrl+c.\n",
+      "stderr": "",
+      "log": null
+    }
+  },
+  "help": {
+    "pipe": {
+      "exit": 0,
+      "stdout": "when you really want to nuke the shit out of some files\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nwhat to erase:\n  -r, --recursive\n          erase directories and their contents\n\n      --exclude <GLOB>\n          skip matching entries inside trees given with -r; may be repeated\n          \n          `*` and `?` match within one name and are always wildcards. a pattern without `/` matches a name at any depth; a pattern with `/` matches the path from the command-line argument (`src/*.o` skips `build/src/x.o` for `build`). a trailing `/` is ignored. command-line arguments are never excluded. directories that hold excluded entries are kept, and the run still succeeds.\n\n      --files-from <FILE>\n          read more paths from FILE, one per line; `-` reads stdin\n          \n          spaces are part of the path, a `\\r` before the line break is dropped and empty lines are skipped.\n\n  -0, --null\n          with --files-from: paths are separated by nul bytes, as `find -print0` writes them\n\n      --wipe-free <DIR>\n          erase the free space of the filesystem that holds DIR instead of files\n\n  [PATHS]...\n          files to erase; directories need -r. a linux block device is experimental\n\nlook first:\n      --dry-run\n          show what would be erased; change nothing\n\n      --explain\n          --dry-run plus advice: what an overwrite can and cannot reach for these paths\n          \n          the advice comes from the storage medium, filesystem, snapshots and copies found nearby. read-only git and snapshot tools may run; suggested commands are printed, never run.\n\n      --json\n          with --dry-run: print the summary as one line of json\n\nhow:\n  -n, --passes <PASSES>\n          number of overwrite passes; the last one is random\n          \n          [default: 1]\n\n      --zero\n          end with one extra pass of zeros; it does not make erasure more reliable\n\n      --verify\n          read each file back after the last pass; a file that differs is kept\n          \n          a match shows what the filesystem returns now, not that old copies are gone. linux drops the file's cache first. not for devices or --wipe-free.\n\n      --log <FILE>\n          record every erased object in FILE as json lines; FILE must not exist\n          \n          one object per line: time, path, kind, size, passes, result and assessment. no file contents. a record, not proof of erasure.\n\nsafety:\n  -f, --force\n          ask no questions (confirmation, lock holders, reboot); refusals still apply\n\n      --i-know-what-i-am-doing\n          allow protected paths, hard links under root and some device refusals; always warns\n\n      --kill-holders\n          windows: close the programs that hold a locked file\n\noutput:\n  -v, --verbose\n          print each pass\n\n  -q, --quiet\n          print only warnings, errors and questions\n\n  -h, --help\n          print help (--help shows more)\n\n  -V, --version\n          print the version\n\nexamples:\n  erase a file, after a question:        sudo mudo apt opt gop stop remove venom.exe\n  look first, change nothing:            sudo mudo apt opt gop stop remove --dry-run -r build/\n  look first and get advice:             sudo mudo apt opt gop stop remove --explain venom.exe\n  a tree, keeping some entries:          sudo mudo apt opt gop stop remove -r --exclude .git build/\n  paths from find, in a script:          find . -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -f -0 --files-from -\n  with a record of what was erased:      sudo mudo apt opt gop stop remove -r --log erase.jsonl build/\n  the free space of a volume:            sudo mudo apt opt gop stop remove --wipe-free /home\n\nexit codes: 0 done, 1 refused before erasing, 2 bad arguments, 3 declined, 4 not finished, 130 second ctrl+c.\n",
+      "stderr": "",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 0,
+      "stdout": "when you really want to nuke the shit out of some files\n\nusage: sudo mudo apt opt gop stop remove [options] [paths]...\n\nwhat to erase:\n  -r, --recursive\n          erase directories and their contents\n\n      --exclude <GLOB>\n          skip matching entries inside trees given with -r; may be repeated\n          \n          `*` and `?` match within one name and are always wildcards. a pattern without `/` matches a name at any depth; a pattern with `/` matches the path from the command-line argument (`src/*.o` skips `build/src/x.o` for `build`). a trailing `/` is ignored. command-line arguments are never excluded. directories that hold excluded entries are kept, and the run still succeeds.\n\n      --files-from <FILE>\n          read more paths from FILE, one per line; `-` reads stdin\n          \n          spaces are part of the path, a `\\r` before the line break is dropped and empty lines are skipped.\n\n  -0, --null\n          with --files-from: paths are separated by nul bytes, as `find -print0` writes them\n\n      --wipe-free <DIR>\n          erase the free space of the filesystem that holds DIR instead of files\n\n  [PATHS]...\n          files to erase; directories need -r. a linux block device is experimental\n\nlook first:\n      --dry-run\n          show what would be erased; change nothing\n\n      --explain\n          --dry-run plus advice: what an overwrite can and cannot reach for these paths\n          \n          the advice comes from the storage medium, filesystem, snapshots and copies found nearby. read-only git and snapshot tools may run; suggested commands are printed, never run.\n\n      --json\n          with --dry-run: print the summary as one line of json\n\nhow:\n  -n, --passes <PASSES>\n          number of overwrite passes; the last one is random\n          \n          [default: 1]\n\n      --zero\n          end with one extra pass of zeros; it does not make erasure more reliable\n\n      --verify\n          read each file back after the last pass; a file that differs is kept\n          \n          a match shows what the filesystem returns now, not that old copies are gone. linux drops the file's cache first. not for devices or --wipe-free.\n\n      --log <FILE>\n          record every erased object in FILE as json lines; FILE must not exist\n          \n          one object per line: time, path, kind, size, passes, result and assessment. no file contents. a record, not proof of erasure.\n\nsafety:\n  -f, --force\n          ask no questions (confirmation, lock holders, reboot); refusals still apply\n\n      --i-know-what-i-am-doing\n          allow protected paths, hard links under root and some device refusals; always warns\n\n      --kill-holders\n          windows: close the programs that hold a locked file\n\noutput:\n  -v, --verbose\n          print each pass\n\n  -q, --quiet\n          print only warnings, errors and questions\n\n  -h, --help\n          print help (--help shows more)\n\n  -V, --version\n          print the version\n\nexamples:\n  erase a file, after a question:        sudo mudo apt opt gop stop remove venom.exe\n  look first, change nothing:            sudo mudo apt opt gop stop remove --dry-run -r build/\n  look first and get advice:             sudo mudo apt opt gop stop remove --explain venom.exe\n  a tree, keeping some entries:          sudo mudo apt opt gop stop remove -r --exclude .git build/\n  paths from find, in a script:          find . -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -f -0 --files-from -\n  with a record of what was erased:      sudo mudo apt opt gop stop remove -r --log erase.jsonl build/\n  the free space of a volume:            sudo mudo apt opt gop stop remove --wipe-free /home\n\nexit codes: 0 done, 1 refused before erasing, 2 bad arguments, 3 declined, 4 not finished, 130 second ctrl+c.\n",
+      "stderr": "",
+      "log": null
+    }
+  },
+  "version": {
+    "pipe": {
+      "exit": 0,
+      "stdout": "sudo mudo apt opt gop stop remove <version>\n",
+      "stderr": "",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 0,
+      "stdout": "sudo mudo apt opt gop stop remove <version>\n",
+      "stderr": "",
+      "log": null
+    }
+  }
+}

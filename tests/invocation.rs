@@ -77,7 +77,17 @@ fn direct_invocation_refuses_help_version_and_erase() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&output.stderr).contains("run with sudo"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.starts_with("sudo mudo apt opt gop stop remove: run with sudo"),
+            "{stderr}"
+        );
+        // the cause depends on the host's native sudo setup, so only the windows lead is checked.
+        #[cfg(windows)]
+        assert!(
+            stderr.contains(": run with sudo from an elevated console: "),
+            "{stderr}"
+        );
         assert_eq!(std::fs::read(&path).unwrap(), b"kept");
     }
 }

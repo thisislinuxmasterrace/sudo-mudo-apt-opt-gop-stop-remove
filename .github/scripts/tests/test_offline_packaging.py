@@ -65,6 +65,7 @@ class OfflinePackaging(unittest.TestCase):
         locale = (fresh / f"{package_id}.locale.en-US.yaml").read_text(encoding="utf-8")
         description = json.dumps(PACKAGE["description"], ensure_ascii=False)
         self.assertIn(f"ShortDescription: {description}\n", locale)
+        self.assertIn('PackageName: "sudo mudo apt opt gop stop remove"\n', locale)
 
     def test_aur_prerelease_keeps_archive_tag_and_description(self):
         tag = "v9.8.7-rc-1"

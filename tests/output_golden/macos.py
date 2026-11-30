@@ -19,6 +19,8 @@ FREE_SPACE = re.compile(
     r"[0-9]+(?:\.[0-9]+)? (?:bytes|kib|mib|gib|tib|pib)$"
 )
 TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+# the corpus keeps the program name as printed and drops the release number.
+VERSION = re.compile(r" [0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\n\Z")
 
 
 def environment():
@@ -103,6 +105,8 @@ def run_case(binary, sudo, case, quiet, env):
             stdout = FREE_SPACE.sub(r"\1<size>", stdout)
         if case == "wipe-decline":
             stderr = FREE_SPACE.sub(r"\1<size>", stderr)
+        if case == "version":
+            stdout = VERSION.sub(" <version>\n", stdout)
         if case == "existing-log" and log.read_bytes() != b"existing log":
             raise ValueError("the existing log changed")
         record = None if case == "existing-log" else read_log(log, normalize, sudo, env)
@@ -129,7 +133,8 @@ def collect(binary):
         }
         for case in names
     }
-    if available and report["version"]["pipe"][:2] != [0, "mudo 0.2.1\n"]:
+    version = report["version"]["pipe"] if available else None
+    if version and (version[0] != 0 or not version[1].endswith(" <version>\n")):
         raise ValueError(f"could not invoke the cli through sudo: {report['version']}")
     return report
 
@@ -143,6 +148,9 @@ def main():
     parser.add_argument("mode", choices=("capture", "check"))
     parser.add_argument("binary", type=Path)
     parser.add_argument("corpus", type=Path)
+    parser.add_argument(
+        "--actual", type=Path, help="check: write the actual output here when it differs"
+    )
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("this corpus requires macos")
@@ -151,9 +159,14 @@ def main():
         args.corpus.write_text(serialize(actual), encoding="utf-8")
         return
     expected = json.loads(args.corpus.read_text(encoding="utf-8"))
-    if set(actual) == {"direct"}:
+    complete = set(actual) != {"direct"}
+    if not complete:
         expected = {"direct": expected["direct"]}
     if actual != expected:
+        if args.actual and complete:
+            args.actual.parent.mkdir(parents=True, exist_ok=True)
+            args.actual.write_text(serialize(actual), encoding="utf-8")
+            print(f"actual output in {args.actual}", file=sys.stderr)
         sys.stderr.writelines(difflib.unified_diff(
             serialize(expected).splitlines(keepends=True),
             serialize(actual).splitlines(keepends=True),

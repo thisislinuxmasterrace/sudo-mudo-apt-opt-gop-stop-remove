@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, Command, CommandFactory, FromArgMatches, Parser};
 
+/// the program's name in `--version`, the man page and the prefix of every diagnostic.
+pub const NAME: &str = "sudo mudo apt opt gop stop remove";
 const PREFIX: [&str; 5] = ["apt", "opt", "gop", "stop", "remove"];
 const USAGE: &str = "sudo mudo apt opt gop stop remove [options] [paths]...";
 const HELP: &str = "sudo mudo apt opt gop stop remove --help";
@@ -183,7 +185,7 @@ pub fn leaf() -> Command {
 
 /// builds the complete command tree for parsing and completion generation.
 pub fn command() -> Command {
-    let mut child = leaf().name("remove").display_name("mudo");
+    let mut child = leaf().name("remove").display_name(NAME);
     for name in ["stop", "gop", "opt", "apt", "mudo"] {
         child = Command::new(name)
             .disable_help_flag(true)
@@ -199,7 +201,7 @@ pub fn parse() -> Cli {
     // about the nested subcommands they are built from.
     let given: Vec<_> = std::env::args_os().skip(1).take(PREFIX.len()).collect();
     if given.len() < PREFIX.len() || given.iter().zip(PREFIX).any(|(word, want)| word != want) {
-        eprintln!("mudo: the command is `{USAGE}`, all five words in this order. help: `{HELP}`");
+        eprintln!("{NAME}: all five words are required, in this order. help: `{HELP}`");
         std::process::exit(2);
     }
     let mut matches = command().try_get_matches().unwrap_or_else(|err| exit(err));
@@ -248,7 +250,24 @@ fn parse_exclude(raw: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_exclude;
+    use super::{HELP, NAME, USAGE, command, parse_exclude};
+
+    #[test]
+    fn the_usage_help_and_version_use_the_program_name() {
+        assert!(USAGE.starts_with(&format!("{NAME} ")));
+        assert!(HELP.starts_with(&format!("{NAME} ")));
+        let version = command()
+            .find_subcommand("apt")
+            .and_then(|c| c.find_subcommand("opt"))
+            .and_then(|c| c.find_subcommand("gop"))
+            .and_then(|c| c.find_subcommand("stop"))
+            .and_then(|c| c.find_subcommand("remove"))
+            .map(|leaf| leaf.clone().render_version());
+        assert_eq!(
+            version.as_deref(),
+            Some(format!("{NAME} {}\n", env!("CARGO_PKG_VERSION")).as_str())
+        );
+    }
 
     #[test]
     fn leading_dot_slash_and_trailing_slashes_are_removed() {

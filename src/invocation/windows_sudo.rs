@@ -10,27 +10,9 @@ use windows_sys::Win32::System::Registry::RRF_SUBKEY_WOW6464KEY;
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Mode {
-    Missing,
-    Disabled,
-    NewWindow,
-    InputDisabled,
-    Inline,
-    Unrecognized(u32),
-    Unavailable(u32),
-}
+use super::windows_advice::{Configuration, Mode};
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub(crate) struct Configuration {
-    pub(crate) mode: Mode,
-    pub(crate) build: Option<u32>,
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "reserved for future user-facing reporting")
-)]
+/// the native sudo mode and the windows build, read when the launch check has failed.
 pub(crate) fn configuration() -> Configuration {
     Configuration {
         mode: registry_mode(),

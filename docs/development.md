@@ -46,9 +46,17 @@ cargo nextest run --all-targets --locked --profile vm \
 
 the runner sets the temp directory after sudo and makes mount setup failures fail the tests. the vm profile skips test names containing `device` and starts the large directory fixtures first.
 
+### golden output
+
+`tests/output_golden/` holds the exact cli output per platform: `linux.json` (checked by `cargo test`), `macos.json` (hosted macos ci) and `windows.json` (the [windows vm](#windows-vm)). the macos and windows corpora store the `--version` number as `<version>`; linux checks the exact version. a change to user-facing output updates every platform whose output changed. set `MUDO_GOLDEN_BLESS=1` to write the actual output instead of comparing, then review the diff:
+
+- linux: `cargo --config "target.$host.runner=['sudo','-n','MUDO_GOLDEN_BLESS=1','TMPDIR=/var/tmp']" test --locked --test output_golden`
+- macos: a failed ci comparison uploads the `macos-golden-actual` artifact; `gh run download <run id> -n macos-golden-actual -D tests/output_golden`
+- windows: `MUDO_GOLDEN_BLESS=1 tests/windows/vm/run.sh`; a failed comparison keeps the output in `<shared>/results/<id>-windows.json`
+
 ## windows vm
 
-`tests/windows/vm/run.sh` runs the windows checks in a local windows 11 vm under native sudo: the unit and invocation tests that windows ci runs, the locked-file scenarios (`tests/windows/locks.ps1`) and the fat32 volume checks (`tests/windows/fat32.ps1`). it cross-builds with the `x86_64-pc-windows-gnu` target (needs mingw-w64 and `jq`), copies the binaries into the vm's shared folder and prints the vm's output; the exit code is 0 when every check passed. results are kept in `<shared>/results/`.
+`tests/windows/vm/run.sh` runs the windows checks in a local windows 11 vm under native sudo: the unit and invocation tests that windows ci runs, the locked-file scenarios (`tests/windows/locks.ps1`), the fat32 volume checks (`tests/windows/fat32.ps1`) and the [golden output](#golden-output) corpus (`tests/output_golden/windows.ps1`). it cross-builds with the `x86_64-pc-windows-gnu` target (needs mingw-w64 and `jq`), copies the binaries into the vm's shared folder and prints the vm's output; the exit code is 0 when every check passed. results are kept in `<shared>/results/`.
 
 the vm is a [dockurr/windows](https://github.com/dockur/windows) container on a linux host with `/dev/kvm`. set it up once:
 
@@ -72,7 +80,9 @@ run by hand or by a ci job, outside `cargo test`:
 | `npm/tests.mjs` | offline release archive, package and launcher checks (needs node, python 3, tar and unzip) | `node --test npm/tests.mjs` |
 | `tests/windows/locks.ps1` | locked-file scenarios on windows, including unicode paths, json logging, a holder that shares delete and read-only files (needs pwsh 7+ and native sudo; touches only a fresh temp directory) | `tests/windows/vm/run.sh`, the `windows locks` workflow when the runner has native sudo, or `pwsh -File tests/windows/locks.ps1 -Binary <path>` |
 | `tests/windows/fat32.ps1` | free-space wipe on disposable 128 mib and 5 gib fat32 virtual disks (administrator, vm only) | `tests/windows/vm/run.sh` |
-| `tests/windows/vm/run.sh` | every windows check above plus the windows unit tests, in a local windows vm | see [windows vm](#windows-vm) |
+| `tests/output_golden/macos.py capture\|check [--actual <path>] <binary> <corpus>` | exact macos pipe output through sudo, with and without `-q` | the macos ci job |
+| `tests/output_golden/windows.ps1` | exact windows pipe output through native sudo, with and without `-q` (vm only) | `tests/windows/vm/run.sh` |
+| `tests/windows/vm/run.sh` | every windows check above plus the windows unit tests, in a local windows vm; `MUDO_GOLDEN_BLESS=1` rewrites `windows.json` | see [windows vm](#windows-vm) |
 | `tests/network/network_fs.sh <binary> <mount dir> <nfs\|cifs>` | a file on a network mount gets the warning and is still erased; `--wipe-free` there is refused | the manual `network filesystems` workflow (linux, root) |
 | `tests/manual/macos_bind_mount.sh [binary]` | a `-r` walk on macos does not enter a bind mount (`mount_nullfs`) or touch its source | by hand, macos only, needs `sudo` |
 

@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
+use std::fs;
 use std::io;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStringExt;
@@ -8,7 +9,7 @@ use std::ptr;
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE,
+    CloseHandle, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
@@ -22,6 +23,9 @@ use windows_sys::Win32::System::Threading::{
     QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
+
+use super::windows_advice::{self, Failure};
+use super::windows_sudo;
 
 /// profile directory of the account that started sudo.exe, read while the process ancestry is still
 /// known. empty when the ancestry check did not run or the profile could not be resolved.
@@ -43,14 +47,34 @@ impl Drop for Handle {
 }
 
 pub(super) fn check() -> Result<(), String> {
-    check_native_sudo().map_err(|err| {
-        format!("start an elevated console, then use native system sudo.exe; launch could not be verified: {err}")
+    // the settings are read only after a refusal, so an accepted launch does no extra work.
+    check_native_sudo().map_err(|failure| {
+        windows_advice::reason(&failure, windows_sudo::configuration(), sudo_installed())
     })
 }
 
-fn check_native_sudo() -> io::Result<()> {
+/// whether `%SystemRoot%\System32\sudo.exe` exists; `None` when that cannot be told.
+fn sudo_installed() -> Option<bool> {
+    let path = system_sudo().ok()?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Some(metadata.is_file()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// an ancestor that has already exited breaks the chain to sudo.exe, as a lost uac handoff does.
+fn ancestor_failure(err: io::Error) -> Failure {
+    if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+        Failure::NoSudoParent
+    } else {
+        Failure::Probe(err)
+    }
+}
+
+fn check_native_sudo() -> Result<(), Failure> {
     if !elevated()? {
-        return Err(io::Error::other("process is not elevated"));
+        return Err(Failure::NotElevated);
     }
     let expected = system_sudo()?;
     let parents = process_parents()?;
@@ -64,7 +88,14 @@ fn check_native_sudo() -> io::Result<()> {
         if !seen.insert(parent) {
             break;
         }
-        if process_image(parent)?.eq_ignore_ascii_case(&expected) {
+        let image = match process_image(parent) {
+            Ok(image) => image,
+            Err(err) => match ancestor_failure(err) {
+                Failure::NoSudoParent => break,
+                failure => return Err(failure),
+            },
+        };
+        if image.eq_ignore_ascii_case(&expected) {
             // the process that started sudo.exe runs as the account that asked for the elevation.
             let starter = parents.get(&parent).copied().filter(|pid| *pid != 0);
             let _ = INVOKING_HOME.set(starter.and_then(|pid| profile_of(pid).ok()));
@@ -72,9 +103,7 @@ fn check_native_sudo() -> io::Result<()> {
         }
         pid = parent;
     }
-    Err(io::Error::other(
-        "native sudo ancestry was not found; use windows 11 24h2 or later with inline sudo",
-    ))
+    Err(Failure::NoSudoParent)
 }
 
 /// profile directory of the account that owns process `pid`.
@@ -181,4 +210,18 @@ fn process_image(pid: u32) -> io::Result<String> {
     }
     String::from_utf16(&path[..len as usize])
         .map_err(|_| io::Error::other("ancestor process path is not valid unicode"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
+    #[test]
+    fn an_exited_ancestor_ends_the_walk_and_other_errors_are_probe_failures() {
+        let exited = io::Error::from_raw_os_error(ERROR_INVALID_PARAMETER as i32);
+        assert!(matches!(ancestor_failure(exited), Failure::NoSudoParent));
+        let denied = io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32);
+        assert!(matches!(ancestor_failure(denied), Failure::Probe(_)));
+    }
 }

@@ -17,7 +17,7 @@ name="sudo-mudo-apt-opt-gop-stop-remove"
 repo="thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.+-]+)?$ ]]; then
   echo "error: '$tag' is not a vX.Y.Z tag" >&2
   exit 2
 fi

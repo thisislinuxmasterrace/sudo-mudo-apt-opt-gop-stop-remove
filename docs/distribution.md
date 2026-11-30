@@ -1,6 +1,6 @@
 # distribution
 
-installing `sudo mudo apt opt gop stop remove` through release archives, cargo, npm, homebrew or scoop. the release procedure is in [releasing](../RELEASING.md).
+installing `sudo mudo apt opt gop stop remove` through release archives, cargo, npm, homebrew, scoop, winget or the aur. the release procedure is in [releasing](../RELEASING.md).
 
 ## cargo
 
@@ -43,7 +43,25 @@ scoop bucket add archhaze24 https://github.com/archhaze24/scoop-bucket
 scoop install sudo-mudo-apt-opt-gop-stop-remove
 ```
 
-installs the windows x64 executable. see [releasing](../RELEASING.md) for rendering the homebrew and scoop package files.
+installs the windows x64 executable.
+
+## winget
+
+```powershell
+winget install thisislinuxmasterrace.mudo
+```
+
+installs the windows x64 executable as `mudo`; native sudo needs windows 11 24h2 or later. stable versions only.
+
+## aur
+
+```sh
+yay -S sudo-mudo-apt-opt-gop-stop-remove-bin
+```
+
+or any other aur helper. installs the static musl binary, the man page and completions on x86_64 and aarch64. stable versions only.
+
+see [releasing](../RELEASING.md) for rendering the homebrew, scoop, winget and aur package files.
 
 ## from source
 

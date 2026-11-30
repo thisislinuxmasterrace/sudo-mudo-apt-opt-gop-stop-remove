@@ -6,7 +6,8 @@ from packaging_common import Release, render_main
 
 
 def renderer(release: Release) -> dict[str, str]:
-    name = "mudo-bin"
+    # package identifiers keep the hyphenated project name, as on crates.io, npm, homebrew and scoop.
+    name = f"{release.name}-bin"
     arches = ("x86_64", "aarch64")
     if any(char in release.description for char in "\r\n"):
         raise ValueError("the package description must fit on one line")
@@ -27,8 +28,8 @@ def renderer(release: Release) -> dict[str, str]:
     arrays = {
         "arch": arches,
         "license": (release.license,),
-        "provides": ("mudo",),
-        "conflicts": ("mudo",),
+        "provides": (release.name,),
+        "conflicts": (release.name,),
     }
     for arch, asset in assets.items():
         arrays[f"source_{arch}"] = (asset.url,)

@@ -284,22 +284,31 @@ jobs:
               binary="mudo"
             fi
             prefix="${name}-${ref}-${target}"
+            # fixed strings: a `+` in a tag would change a regular expression.
             for path in "$binary" LICENSE README.md "man/man1/mudo.1" \
-              "completions/mudo.bash" "completions/_mudo" "completions/mudo.fish"; do
+              "completions/mudo.bash" "completions/_mudo" "completions/mudo.fish" \
+              "completions/_mudo.ps1"; do
               grep -Fx "$prefix/$path" "$RUNNER_TEMP/archive-files"
             done
-            grep -E "^${prefix}/completions/[^/]+[.]ps1$" "$RUNNER_TEMP/archive-files"
             if [ "$IS_TAG" != "true" ]; then
-              cp "dist/$checksum" "dist/${name}-${tag}-${target}.${ext}.sha256"
+              # the fixture sidecar names the fixture archive: the winget and aur generators check it.
+              read -r hash _ < "dist/$checksum"
+              printf '%s  %s\n' "$hash" "${name}-${tag}-${target}.${ext}" \
+                > "dist/${name}-${tag}-${target}.${ext}.sha256"
             fi
           done
           .github/scripts/render-packaging.sh "$tag" dist "$RUNNER_TEMP/packaging"
+          # rendered on every run so a broken generator shows up before a stable tag; only stable
+          # versions are published to winget and the aur (see RELEASING.md).
+          python3 -B .github/scripts/render-winget.py "$tag" dist "$RUNNER_TEMP/packaging/winget"
+          python3 -B .github/scripts/render-aur.py "$tag" dist "$RUNNER_TEMP/packaging/aur"
 
       - name: upload packaging files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ github.event_name == 'push' && 'packaging' || 'packaging-validation' }}
-          path: ${{ runner.temp }}/packaging/*
+          path: ${{ runner.temp }}/packaging
+          include-hidden-files: true
           if-no-files-found: error
 
   release:

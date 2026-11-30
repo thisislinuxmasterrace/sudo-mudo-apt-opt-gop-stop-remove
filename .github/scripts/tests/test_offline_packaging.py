@@ -86,6 +86,49 @@ class OfflinePackaging(unittest.TestCase):
                 self.assertIn(f"\t{key} = {value}\n", srcinfo)
                 self.assertIn(f"{key}=({value})\n", pkgbuild)
 
+    def test_aur_package_keeps_the_hyphenated_name(self):
+        tag = "v9.8.7"
+        for arch in ("x86_64", "aarch64"):
+            self.sidecar(tag, f"{arch}-unknown-linux-musl", "tar.gz")
+        output = self.root / "aur"
+        result = self.render("aur", tag, output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        name = PACKAGE["name"]
+        srcinfo = (output / ".SRCINFO").read_text(encoding="utf-8")
+        self.assertTrue(srcinfo.startswith(f"pkgbase = {name}-bin\n"))
+        self.assertTrue(srcinfo.endswith(f"\npkgname = {name}-bin\n"))
+        self.assertIn(f"\tprovides = {name}\n\tconflicts = {name}\n", srcinfo)
+        pkgbuild = (output / "PKGBUILD").read_text(encoding="utf-8")
+        self.assertTrue(pkgbuild.startswith(f"pkgname={name}-bin\n"))
+        self.assertIn(f"provides=({name})\nconflicts=({name})\n", pkgbuild)
+        self.assertIn(f'"$pkgdir/usr/share/licenses/{name}-bin/LICENSE"', pkgbuild)
+        self.assertIn('install -Dm755 mudo "$pkgdir/usr/bin/mudo"', pkgbuild)
+
+    def test_release_layout_renders_both_channels_beside_other_files(self):
+        # release.yml renders into subdirectories of one packaging directory, also for a tag with
+        # build metadata.
+        tag = "v9.8.7-rc.1+build.5"
+        self.sidecar(tag, "x86_64-pc-windows-msvc", "zip")
+        for arch in ("x86_64", "aarch64"):
+            self.sidecar(tag, f"{arch}-unknown-linux-musl", "tar.gz")
+        packaging = self.root / "packaging"
+        packaging.mkdir()
+        formula = packaging / f"{PACKAGE['name']}.rb"
+        formula.write_text("formula\n", encoding="utf-8")
+        for channel in ("winget", "aur"):
+            result = self.render(channel, tag, packaging / channel)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            {path.name for path in packaging.iterdir()}, {formula.name, "winget", "aur"}
+        )
+        self.assertEqual(formula.read_text(encoding="utf-8"), "formula\n")
+        self.assertEqual(
+            {path.name for path in (packaging / "aur").iterdir()}, {"PKGBUILD", ".SRCINFO"}
+        )
+        self.assertEqual(len(list((packaging / "winget").iterdir())), 3)
+        srcinfo = (packaging / "aur" / ".SRCINFO").read_text(encoding="utf-8")
+        self.assertIn("\tpkgver = 9.8.7pre.rc.1\n", srcinfo)
+
 
 if __name__ == "__main__":
     unittest.main()

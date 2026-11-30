@@ -1,14 +1,15 @@
 # releasing
 
-publish in order: github release, crates.io, npm, then homebrew and scoop. ci creates only the github release; publish the rest manually. replace `X.Y.Z` with the version (for example `0.2.0-rc.1` for a prerelease).
+publish in order: github release, crates.io, npm, then homebrew and scoop, then winget and the aur. ci creates only the github release; publish the rest manually. replace `X.Y.Z` with the version (for example `0.2.0-rc.1` for a prerelease).
 
-run the tag and publishing commands from a machine authenticated with github, crates.io and npm. all five channels are part of the release. release binaries are unsigned; macos notarization and windows authenticode are not configured.
+run the tag and publishing commands from a machine authenticated with github, crates.io and npm. every release goes to the first five channels; winget and the aur get stable versions only. release binaries are unsigned; macos notarization and windows authenticode are not configured.
 
 ## 0. prerequisites
 
 - crates.io publishing access and npm login as `archhaze24`; npm may request a one-time password.
-- node 18 or newer and `tar`; `gh` is optional.
+- node 18 or newer, python 3.11 or newer and `tar`; `gh` is optional for prereleases.
 - access to `archhaze24/homebrew-tap` and `archhaze24/scoop-bucket`.
+- for stable versions: an aur account with an ssh key, and a fork of `microsoft/winget-pkgs` (`gh repo fork microsoft/winget-pkgs --clone=false`, once).
 
 ## 1. prepare
 
@@ -62,6 +63,45 @@ sudo mudo apt opt gop stop remove --version
 download the workflow's `packaging` artifact with `gh run download <run-id> -n packaging`, or render it with `.github/scripts/render-packaging.sh vX.Y.Z`.
 
 copy the `.rb` file to `Formula/` in `archhaze24/homebrew-tap` and the `.json` file to `bucket/` in `archhaze24/scoop-bucket`, commit and push. check with `brew install archhaze24/tap/sudo-mudo-apt-opt-gop-stop-remove` and `scoop bucket add archhaze24 https://github.com/archhaze24/scoop-bucket && scoop install sudo-mudo-apt-opt-gop-stop-remove`. skip this step for a prerelease. the templates are in `packaging/`.
+
+## 7. winget and aur
+
+stable versions only; skip this step for a prerelease. take `winget/` and `aur/` from the `packaging` artifact, or render them:
+
+```
+gh release download vX.Y.Z --pattern '*.sha256' --dir packaging-out/sums
+python3 .github/scripts/render-winget.py vX.Y.Z packaging-out/sums packaging-out/winget
+python3 .github/scripts/render-aur.py vX.Y.Z packaging-out/sums packaging-out/aur
+```
+
+the generators need a new or empty output directory. use fresh clone destinations; if these paths exist, choose others.
+
+aur (the first push creates the package):
+
+```
+git clone ssh://aur@aur.archlinux.org/sudo-mudo-apt-opt-gop-stop-remove-bin.git /tmp/aur
+cp packaging-out/aur/PKGBUILD packaging-out/aur/.SRCINFO /tmp/aur/
+git -C /tmp/aur add PKGBUILD .SRCINFO
+git -C /tmp/aur commit -S -m "X.Y.Z"
+git -C /tmp/aur push origin HEAD:master
+```
+
+winget:
+
+```
+gh repo sync archhaze24/winget-pkgs
+git clone --depth 1 --sparse git@github.com:archhaze24/winget-pkgs.git /tmp/winget-pkgs
+git -C /tmp/winget-pkgs sparse-checkout set manifests/t/thisislinuxmasterrace
+git -C /tmp/winget-pkgs switch -c mudo-X.Y.Z
+mkdir -p /tmp/winget-pkgs/manifests/t/thisislinuxmasterrace/mudo/X.Y.Z
+cp packaging-out/winget/* /tmp/winget-pkgs/manifests/t/thisislinuxmasterrace/mudo/X.Y.Z/
+git -C /tmp/winget-pkgs add manifests
+git -C /tmp/winget-pkgs commit -S -m "New version: thisislinuxmasterrace.mudo version X.Y.Z"
+git -C /tmp/winget-pkgs push -u origin HEAD
+gh pr create --repo microsoft/winget-pkgs --head archhaze24:mudo-X.Y.Z --title "New version: thisislinuxmasterrace.mudo version X.Y.Z" --body ""
+```
+
+the first submission uses `New package:` instead of `New version:` in both messages. the winget-pkgs checks validate the pr; after it is merged, check with `winget install thisislinuxmasterrace.mudo`. check the aur with `yay -S sudo-mudo-apt-opt-gop-stop-remove-bin`.
 
 ## notes
 

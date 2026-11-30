@@ -74,3 +74,37 @@ fn overlaps(target: &Target, sys: &Path, disk: &Path) -> bool {
             target.sys == disk
         }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(name: &str, sys: &Path, partition: bool, rdev: u64) -> Target {
+        let typed = format!("/dev/{name}");
+        Target {
+            shown: PathBuf::from(&typed),
+            path: PathBuf::from(&typed),
+            typed,
+            name: name.to_owned(),
+            sys: sys.to_path_buf(),
+            partition,
+            rdev,
+        }
+    }
+
+    #[test]
+    fn log_device_overlap_checks_disk_and_partition_relationships() {
+        let disk = Path::new("/sys/devices/pci/block/sdb");
+        let partition = disk.join("sdb1");
+        let sibling = disk.join("sdb2");
+        let other_disk = Path::new("/sys/devices/pci/block/sdc");
+        let disk_target = target("sdb", disk, false, 0x810);
+        let partition_target = target("sdb1", &partition, true, 0x811);
+
+        assert!(overlaps(&partition_target, &partition, disk));
+        assert!(overlaps(&disk_target, &partition, disk));
+        assert!(overlaps(&partition_target, disk, disk));
+        assert!(!overlaps(&partition_target, &sibling, disk));
+        assert!(!overlaps(&disk_target, other_disk, other_disk));
+    }
+}

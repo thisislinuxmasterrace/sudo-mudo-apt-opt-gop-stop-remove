@@ -114,3 +114,32 @@ fn opened_path(dir: &File, parent: &Path) -> io::Result<PathBuf> {
 fn opened_path(_dir: &File, parent: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(parent)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_rejects_dot() {
+        let err = Selected::open(Path::new(".")).err().unwrap();
+
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            err.to_string(),
+            "refusing to erase '.', '..' or a filesystem root"
+        );
+    }
+
+    #[test]
+    fn check_requires_recursion_for_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let selected = Selected::open(dir.path()).unwrap();
+
+        let err = selected.check(false, false).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "is a directory (use -r to erase directories)"
+        );
+        selected.check(true, false).unwrap();
+    }
+}

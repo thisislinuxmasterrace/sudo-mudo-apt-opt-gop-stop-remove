@@ -136,6 +136,7 @@ pub(super) fn node_of(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::ffi::OsStrExt;
 
     fn target(name: &str, sys: &str, partition: bool, rdev: u64) -> Target {
         Target {
@@ -161,6 +162,43 @@ mod tests {
         let first = target("sdb", "/sys/devices/pci/block/sdb", false, 0x800);
         let second = target("sdb", "/sys/devices/pci/block/sdb", false, 0x800);
         assert!(overlap_error(&[first, second]).is_some());
+    }
+
+    #[test]
+    fn duplicate_device_number_under_distinct_names_is_refused() {
+        let first = target("sdb", "/sys/devices/pci/block/sdb", false, 0x810);
+        let second = target("sdc", "/sys/devices/pci/block/sdc", false, 0x810);
+        let expected = format!(
+            "{}: the same device is listed more than once",
+            crate::ui::shown(&second.shown)
+        );
+
+        assert_eq!(
+            overlap_error(&[first, second]).as_deref(),
+            Some(expected.as_str())
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_a_regular_file() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+
+        let err = Target::resolve(file.path()).err().unwrap();
+
+        assert!(err.ends_with(": not a block device"), "{err}");
+    }
+
+    #[test]
+    fn resolve_refuses_a_path_with_invalid_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(std::ffi::OsStr::from_bytes(b"device-\xff"));
+
+        let err = Target::resolve(&path).err().unwrap();
+
+        assert!(
+            err.ends_with(": the path is not valid utf-8, it cannot be typed to confirm"),
+            "{err}"
+        );
     }
 
     /// a sysfs tree with one disk, `sdb` (8:16), and its partition `sdb1` whose `dev` file says `dev1`.

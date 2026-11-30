@@ -115,6 +115,21 @@ mod tests {
     }
 
     #[test]
+    fn an_io_error_during_a_later_hole_seek_discards_partial_ranges() {
+        let mut answers = [
+            Ok(10),
+            Ok(20),
+            Ok(40),
+            Err(io::Error::from_raw_os_error(libc::EIO)),
+        ]
+        .into_iter();
+
+        let error = discover(100, |_, _| answers.next().unwrap()).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EIO));
+        assert_eq!(answers.len(), 0);
+    }
+
+    #[test]
     fn sparse_overwrite_and_verify_whole_file() {
         use crate::erase::{Options, overwrite::overwrite};
         use crate::verify::{self, Expected, SEED_LEN};

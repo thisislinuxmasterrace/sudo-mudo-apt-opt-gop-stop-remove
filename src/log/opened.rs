@@ -139,3 +139,31 @@ fn check_entry(_path: &Path, _file: &File) -> io::Result<()> {
 pub(super) fn discard(_path: &Path, _file: &File) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn checked_parent_rejects_a_symlink_or_another_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("log");
+        let other = dir.path().join("other");
+        let link = dir.path().join("link");
+        fs::write(&original, b"log").unwrap();
+        fs::write(&other, b"keep this file").unwrap();
+        symlink(&original, &link).unwrap();
+        let opened = File::open(&original).unwrap();
+
+        assert!(checked_parent(&original, &opened).is_ok());
+        for path in [&link, &other] {
+            let err = checked_parent(path, &opened).unwrap_err();
+            assert_eq!(err.to_string(), "the log entry changed");
+        }
+        assert_eq!(fs::read_link(&link).unwrap(), original);
+        assert_eq!(fs::read(&original).unwrap(), b"log");
+        assert_eq!(fs::read(&other).unwrap(), b"keep this file");
+    }
+}

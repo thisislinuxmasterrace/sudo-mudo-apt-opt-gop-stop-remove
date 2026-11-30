@@ -368,5 +368,6 @@ mod tests {
         let err = Directory::open(&file, false).err().unwrap();
 
         assert_eq!(err.to_string(), "not a directory");
+        assert_eq!(fs::read(&file).unwrap(), b"x");
     }
 }

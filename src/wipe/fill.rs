@@ -347,6 +347,31 @@ mod tests {
     }
 
     #[test]
+    fn fill_distinguishes_pass_and_file_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let selected = Directory::open(dir.path(), false).unwrap();
+        let pass_limit = 32;
+
+        for (file_limit, file_too_large) in [(pass_limit, false), (16, true)] {
+            let fill = fill_file(
+                &selected,
+                Pattern::Zeros,
+                Some(pass_limit),
+                Some(file_limit),
+                false,
+                &mut Progress::new(None, true),
+            )
+            .unwrap();
+
+            assert_eq!(fill.written, file_limit);
+            assert_eq!(fill.file.metadata().unwrap().len(), file_limit);
+            assert_eq!(fill.file_too_large, file_too_large);
+            drop(fill);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
     fn bounded_files_roll_over_until_pass_limit() {
         let dir = tempfile::tempdir().unwrap();
         let mut progress = Progress::new(None, true);
@@ -386,6 +411,17 @@ mod tests {
         assert!(done.exceeded);
         assert_eq!(done.written, 2 * MIB + 1);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn zero_pass_limit_skips_file_creation() {
+        let done = fill_pass_with(Some(0), Some(MIB), |_| {
+            panic!("a fill file must not be created for a zero limit");
+        })
+        .unwrap();
+
+        assert_eq!(done.written, 0);
+        assert!(!done.exceeded);
     }
 
     #[test]

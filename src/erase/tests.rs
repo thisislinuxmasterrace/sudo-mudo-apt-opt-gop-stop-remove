@@ -146,6 +146,8 @@ fn erase_stops_after_a_log_line_cannot_be_written() {
         Box::new(Torn {
             memory: Memory::default(),
             room: 0,
+            fail_cut: false,
+            writes: Default::default(),
         }),
     );
 

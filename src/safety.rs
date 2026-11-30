@@ -370,6 +370,41 @@ mod tests {
         assert!(target.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn rejects_socket_even_when_protected_paths_are_allowed() {
+        use std::os::unix::fs::FileTypeExt;
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("socket");
+        let _listener = UnixListener::bind(&path).unwrap();
+
+        let err = validate_target(&path, false, true).unwrap_err();
+
+        assert!(
+            err.ends_with(": not a regular file, directory or symbolic link"),
+            "{err}"
+        );
+        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_socket());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identity_distinguishes_exact_and_subtree_roots_named_by_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let child = root.join("child");
+        let alias = dir.path().join("alias");
+        fs::create_dir_all(&child).unwrap();
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        let roots = [alias];
+
+        assert!(is_protected_by_identity(&root, &[], &roots));
+        assert!(!is_protected_by_identity(&child, &[], &roots));
+        assert!(is_protected_by_identity(&child, &roots, &[]));
+    }
+
     #[test]
     fn rejects_dot_and_dot_dot() {
         assert!(validate_target(Path::new("."), true, false).is_err());

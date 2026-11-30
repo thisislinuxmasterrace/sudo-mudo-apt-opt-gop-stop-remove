@@ -452,3 +452,44 @@ fn space_lines(free_bytes: Option<u64>) -> Vec<String> {
         None => vec!["free space: unknown".to_owned()],
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_log_removes_only_the_log_whose_location_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let log_path = target.join("erase.log");
+        let sentinel = target.join("keep");
+        std::fs::write(&sentinel, b"keep this file").unwrap();
+        #[cfg(unix)]
+        let selected = [erase::Selected::open(&target).unwrap()];
+
+        let check = |created: &log::Log| {
+            created.check_open_location(
+                std::slice::from_ref(&target),
+                #[cfg(unix)]
+                &selected,
+            )
+        };
+        let mut rechecked = false;
+        let result = open_log(&log_path, 1, |created| {
+            rechecked = true;
+            assert!(log_path.is_file());
+            let error = check(created).unwrap_err();
+            assert!(error.contains("the log would be erased with"), "{error}");
+            Err(error)
+        });
+
+        assert_eq!(result.err(), Some(ExitCode::from(EXIT_INVALID)));
+        assert!(rechecked);
+        assert!(!log_path.exists());
+        let accepted = dir.path().join("erase.log");
+        drop(open_log(&accepted, 1, check).unwrap());
+        assert!(accepted.is_file());
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep this file");
+    }
+}

@@ -421,7 +421,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::io::{self, Write};
     use std::rc::Rc;
 
@@ -461,10 +461,13 @@ pub(crate) mod test_support {
     pub(crate) struct Torn {
         pub(crate) memory: Memory,
         pub(crate) room: usize,
+        pub(crate) fail_cut: bool,
+        pub(crate) writes: Rc<Cell<usize>>,
     }
 
     impl Write for Torn {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes.set(self.writes.get() + 1);
             if self.room == 0 {
                 return Err(io::Error::other("no space left on device"));
             }
@@ -480,6 +483,9 @@ pub(crate) mod test_support {
 
     impl Sink for Torn {
         fn cut_to(&mut self, len: u64) -> io::Result<()> {
+            if self.fail_cut {
+                return Err(io::Error::other("could not cut the log"));
+            }
             self.memory.cut_to(len)
         }
     }

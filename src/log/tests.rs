@@ -36,25 +36,36 @@ fn interrupted_is_written_once_per_run() {
 }
 
 #[test]
-fn a_line_that_fails_half_way_is_cut_off() {
-    let memory = Memory::default();
-    // room for the first line and part of the second one.
-    let log = Log::new(
-        Path::new("erase.log"),
-        1,
-        Box::new(Torn {
-            memory: memory.clone(),
-            room: 150,
-        }),
-    );
+fn failed_write_keeps_the_completed_line_even_if_cutting_fails() {
+    for fail_cut in [false, true] {
+        let memory = Memory::default();
+        let writes = std::rc::Rc::new(Cell::new(0));
+        let log = Log::new(
+            Path::new("erase.log"),
+            1,
+            Box::new(Torn {
+                memory: memory.clone(),
+                room: 150,
+                fail_cut,
+                writes: writes.clone(),
+            }),
+        );
 
-    log.record(Path::new("a"), Kind::File, 5, Outcome::Ok, "");
-    log.record(Path::new("b"), Kind::File, 5, Outcome::Ok, "");
-
-    let text = memory.text();
-    assert!(log.failed());
-    assert_eq!(text.lines().count(), 1, "{text:?}");
-    assert!(text.ends_with("}\n"), "{text:?}");
+        log.record(Path::new("a"), Kind::File, 5, Outcome::Ok, "");
+        let complete = memory.text();
+        assert_eq!(complete.lines().count(), 1);
+        assert!(complete.ends_with("}\n"));
+        assert!(!log.failed());
+        log.record(Path::new("b"), Kind::File, 5, Outcome::Ok, "");
+        assert!(log.failed());
+        let text = memory.text();
+        assert!(text.starts_with(&complete), "{text:?}");
+        assert_eq!(text == complete, !fail_cut);
+        let attempts = writes.get();
+        log.record(Path::new("c"), Kind::File, 5, Outcome::Ok, "");
+        assert_eq!(writes.get(), attempts);
+        assert_eq!(memory.text(), text);
+    }
 }
 
 #[test]
@@ -110,4 +121,10 @@ fn existing_log_is_refused() {
     fs::write(&log, b"").unwrap();
 
     assert!(check_path(&log, &[]).is_err());
+}
+
+#[test]
+fn empty_log_path_is_refused_before_checking_targets() {
+    let error = check_path(Path::new(""), &[PathBuf::from("missing-target")]).unwrap_err();
+    assert!(error.contains("the log needs a file name"), "{error}");
 }

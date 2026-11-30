@@ -52,15 +52,24 @@ impl Expected {
             buf.fill(0);
             return;
         }
-        let mut position = offset;
-        let mut done = 0;
-        while done < buf.len() {
-            let word = self.word(position / 8).to_le_bytes();
-            let skip = (position % 8) as usize;
-            let take = (8 - skip).min(buf.len() - done);
-            buf[done..done + take].copy_from_slice(&word[skip..skip + take]);
-            done += take;
-            position += take as u64;
+        let mut index = offset / 8;
+        let skip = (offset % 8) as usize;
+        let aligned = if skip == 0 || buf.is_empty() {
+            buf
+        } else {
+            let (head, rest) = buf.split_at_mut((8 - skip).min(buf.len()));
+            let bytes = self.word(index).to_le_bytes();
+            head.copy_from_slice(&bytes[skip..skip + head.len()]);
+            index += 1;
+            rest
+        };
+        let (words, tail) = aligned.as_chunks_mut::<8>();
+        for word in words {
+            *word = self.word(index).to_le_bytes();
+            index += 1;
+        }
+        if !tail.is_empty() {
+            tail.copy_from_slice(&self.word(index).to_le_bytes()[..tail.len()]);
         }
     }
 
@@ -233,6 +242,22 @@ mod tests {
         assert_eq!(bytes(&stream, 1234, 77), whole[1234..1311]);
         assert_eq!(bytes(&stream, 3, 1000), whole[3..1003]);
         assert_eq!(bytes(&stream, 4999, 1), whole[4999..]);
+    }
+
+    #[test]
+    fn fills_whole_and_partial_words_in_order() {
+        let stream = expected(3);
+        let words: Vec<u8> = (0..16)
+            .flat_map(|index| stream.word(index).to_le_bytes())
+            .collect();
+        for offset in 0..16 {
+            for end in offset..=words.len() {
+                assert_eq!(
+                    bytes(&stream, offset as u64, end - offset),
+                    words[offset..end]
+                );
+            }
+        }
     }
 
     #[test]

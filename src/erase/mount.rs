@@ -184,6 +184,22 @@ pub(super) fn is_boundary(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn reports_the_actual_filesystem_and_link_count() {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        fs::write(&first, b"data").unwrap();
+        let original = fs::metadata(&first).unwrap();
+        assert_eq!(device(&original), fs::metadata(dir.path()).unwrap().dev());
+        assert_eq!(link_count(&first, &original), 1);
+        fs::hard_link(&first, &second).unwrap();
+        assert_eq!(link_count(&second, &fs::metadata(&second).unwrap()), 2);
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn mount_table_lists_the_root_filesystem() {

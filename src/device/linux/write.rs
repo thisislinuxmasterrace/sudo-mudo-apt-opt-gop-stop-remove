@@ -170,7 +170,7 @@ fn overwrite_passes(
             erase::check_interrupted()?;
             let len = (size - offset).min(buf.len() as u64) as usize;
             erase::fill(&mut buf[..len], pattern);
-            file.write_all(&buf[..len]).map_err(|err| {
+            fault_io!("write", file.write_all(&buf[..len])).map_err(|err| {
                 io::Error::new(
                     err.kind(),
                     format!("write failed at offset {offset}: {err}"),
@@ -219,6 +219,10 @@ impl Drop for AlignedBuf {
         unsafe { alloc::dealloc(self.ptr.as_ptr(), self.layout) }
     }
 }
+
+#[cfg(test)]
+#[path = "write/confirmation_tests.rs"]
+mod confirmation_tests;
 
 #[cfg(test)]
 mod tests {

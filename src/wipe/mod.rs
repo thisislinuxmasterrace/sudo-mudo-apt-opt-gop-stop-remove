@@ -406,6 +406,57 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "waits for the full filesystem release timeout"]
+    fn release_timeout_reports_whether_another_pass_remains() {
+        const CHILD: &str = "MUDO_TEST_WIPE_RELEASE_TIMEOUT_PASS";
+        if let Ok(pass) = std::env::var(CHILD) {
+            let dir = tempfile::tempdir().unwrap();
+            let selected = Directory::open(dir.path(), false).unwrap();
+            space_given_back(
+                &selected,
+                u64::MAX,
+                pass.parse().unwrap(),
+                &options(2, false),
+                &mut Progress::new(None, true),
+            )
+            .unwrap();
+            return;
+        }
+
+        let run = |pass: &str| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "wipe::tests::release_timeout_reports_whether_another_pass_remains",
+                    "--nocapture",
+                ])
+                .env(CHILD, pass)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let first = run("1");
+        let last = run("2");
+        for (child, pass, effect) in [
+            (first, 1, "the next pass may fill less"),
+            (last, 2, "the volume may still look full for a while"),
+        ] {
+            let output = child.wait_with_output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}{stderr}");
+            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{stderr}");
+            assert!(
+                stderr.contains(&format!("the space of pass {pass}")),
+                "{stderr}"
+            );
+            assert!(stderr.contains(effect), "{stderr}");
+        }
+    }
+
+    #[test]
     fn a_pass_beyond_the_volume_size_ends_the_run() {
         let dir = tempfile::tempdir().unwrap();
 

@@ -131,4 +131,17 @@ mod tests {
         assert!(!source_is(Path::new("tmpfs"), node, "8:17"));
         assert!(!source_is(Path::new("/dev/null"), node, "1:3"));
     }
+
+    #[test]
+    #[ignore = "requires the disposable virtio mutation probe disk"]
+    fn a_block_alias_matches_only_the_correct_device_number() {
+        let alias = Path::new("/dev/disk/by-id/virtio-mutation-probe");
+        let node = fs::canonicalize(alias).unwrap();
+        let number = fs::metadata(&node).unwrap().rdev();
+        let major = libc::major(number);
+        let minor = libc::minor(number);
+
+        assert!(source_is(alias, &node, &format!("{major}:{minor}")));
+        assert!(!source_is(alias, &node, &format!("{major}:{}", minor ^ 1)));
+    }
 }

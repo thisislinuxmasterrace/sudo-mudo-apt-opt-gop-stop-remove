@@ -155,4 +155,17 @@ mod tests {
         let error = check_log(&path, &[], &[]).unwrap_err();
         assert!(error.contains("could not identify a block device for the log"));
     }
+
+    #[test]
+    #[ignore = "requires the disposable virtio mutation disk and a guest loop node"]
+    fn log_validation_distinguishes_plain_and_virtual_block_sources() {
+        let plain = std::fs::metadata("/dev/disk/by-id/virtio-mutation-probe")
+            .unwrap()
+            .rdev();
+        let virtual_source = std::fs::metadata("/dev/loop0").unwrap().rdev();
+
+        assert!(check_log_device("fixture.log", plain, &[]).is_ok());
+        let error = check_log_device("fixture.log", virtual_source, &[]).unwrap_err();
+        assert!(error.contains("log is on a virtual or stacked device"));
+    }
 }

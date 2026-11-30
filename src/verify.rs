@@ -283,6 +283,75 @@ mod tests {
             .unwrap();
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "requires strace and tracing permission on linux"]
+    fn readback_requests_cache_eviction_and_uses_bounded_reads() {
+        const CHILD: &str = "MUDO_TEST_READBACK_TRACE_PATH";
+        const SIZE: u64 = (1 << 20) + 17;
+        if let Some(path) = std::env::var_os(CHILD) {
+            let mut file = File::open(path).unwrap();
+            check(&mut file, &Expected::new(true), SIZE).unwrap();
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("readback-data");
+        File::create(&data).unwrap().set_len(SIZE).unwrap();
+        let trace = dir.path().join("readback.trace");
+        let output = std::process::Command::new("strace")
+            .args([
+                "-f",
+                "-qq",
+                "-yy",
+                "-s",
+                "0",
+                "-e",
+                "trace=read,fadvise64",
+                "-o",
+            ])
+            .arg(&trace)
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "verify::tests::readback_requests_cache_eviction_and_uses_bounded_reads",
+            ])
+            .env(CHILD, &data)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}{stderr}");
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{stderr}");
+
+        let trace = fs::read_to_string(trace).unwrap();
+        let calls: Vec<_> = trace
+            .lines()
+            .filter(|line| line.contains("readback-data>"))
+            .collect();
+        assert!(
+            calls.iter().any(|line| {
+                line.contains("fadvise64(") && line.contains("POSIX_FADV_DONTNEED")
+            })
+        );
+        let requests: Vec<usize> = calls
+            .iter()
+            .filter(|line| line.contains("read("))
+            .map(|line| {
+                line.split_once(") = ")
+                    .unwrap()
+                    .0
+                    .rsplit_once(", ")
+                    .unwrap()
+                    .1
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(requests, [1 << 20, 17, 1]);
+    }
+
     #[test]
     fn byte_depends_only_on_its_offset() {
         let stream = expected(3);

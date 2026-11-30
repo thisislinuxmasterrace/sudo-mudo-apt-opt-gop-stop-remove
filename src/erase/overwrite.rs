@@ -97,6 +97,30 @@ mod tests {
     use std::fs;
     use std::fs::OpenOptions;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_second_write_leaves_one_mib_written() {
+        const MIB: u64 = 1 << 20;
+        let mut file = tempfile::tempfile().unwrap();
+        let opts = Options {
+            passes: 1,
+            zero: true,
+            verbose: false,
+            force: false,
+            kill_holders: false,
+            allow_protected: false,
+            quiet: true,
+            verify: false,
+        };
+        let range = 0..MIB + 1;
+        let error = crate::fault::with_failure("write", 2, libc::EIO, || {
+            overwrite(&mut file, std::slice::from_ref(&range), &opts, None)
+        })
+        .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EIO));
+        assert_eq!(file.metadata().unwrap().len(), MIB);
+    }
+
     #[test]
     fn zeros_pass_replaces_contents_and_keeps_length() {
         let dir = tempfile::tempdir().unwrap();

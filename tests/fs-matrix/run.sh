@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# > 1 )) || { (( $# == 1 )) && [[ $1 != performance ]]; }; then
-    echo 'usage: run.sh [performance]' >&2
+if (( $# > 1 )) || { (( $# == 1 )) && [[ $1 != performance && $1 != interrupts ]]; }; then
+    echo 'usage: run.sh [performance|interrupts]' >&2
     exit 2
 fi
 
@@ -40,10 +40,26 @@ base=noble-server-cloudimg-amd64.img
 source=https://cloud-images.ubuntu.com/noble/current
 mkdir -- "$fixture/payload"
 cp -- "target/$target/release/mudo" "$matrix_dir/"{guest.sh,formats.sh,marker.py} "$fixture/payload/"
-if [[ ${1:-} == performance ]]; then
-    cp -- tests/performance/free-space.sh "$fixture/payload/guest.sh"
+case ${1:-} in
+    performance) cp -- tests/performance/free-space.sh "$fixture/payload/guest.sh" ;;
+    interrupts)
+        iterations=${MUDO_INTERRUPT_ITERATIONS:-2100}
+        seed=${MUDO_INTERRUPT_SEED:-9357}
+        [[ $iterations =~ ^[1-9][0-9]{0,3}$ && $seed =~ ^[0-9]{1,10}$ ]]
+        test_bin=$(cargo test --locked --target "$target" --bin mudo --no-run --message-format=json |
+            jq -er 'select(.reason == "compiler-artifact" and .target.name == "mudo" and
+                .profile.test and .executable != null) | .executable')
+        cp -- "$test_bin" "$fixture/payload/interrupt-unit"
+        cp -- tests/interrupts/linux.py "$fixture/payload/"
+        cp -- tests/interrupts/guest.sh "$fixture/payload/guest.sh"
+        cp -- tests/interrupts/user-data "$fixture/user-data"
+        printf '%s %s\n' "$iterations" "$seed" >"$fixture/payload/interrupt-campaign"
+        ;;
+esac
+cp -- "$matrix_dir/"{host-run.sh,meta-data} "$fixture/"
+if [[ ! -f "$fixture/user-data" ]]; then
+    cp -- "$matrix_dir/user-data" "$fixture/"
 fi
-cp -- "$matrix_dir/"{host-run.sh,user-data,meta-data} "$fixture/"
 cd -- "$fixture"
 
 curl --fail --silent --show-error --location --proto '=https' --output SHA256SUMS "$source/SHA256SUMS"

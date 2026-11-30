@@ -1,0 +1,157 @@
+use std::cell::Cell;
+use std::fs;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::process::ExitCode;
+use std::rc::Rc;
+
+use clap::Parser;
+use nix::sys::signal::{Signal, raise};
+
+use super::Options;
+use super::at::seam::{self, Stage};
+
+#[test]
+#[ignore = "the signal campaign runs each stage in a fresh process"]
+fn interrupt_at_stage() {
+    let stage = match std::env::var("MUDO_INTERRUPT_STAGE").unwrap().as_str() {
+        "hide" => Stage::Hide,
+        "hidden-name" => Stage::HiddenName,
+        "open" => Stage::Open,
+        "before-verify" => Stage::BeforeVerify,
+        "written" => Stage::Written,
+        "put-back" => Stage::PutBack,
+        name => panic!("unknown stage: {name}"),
+    };
+    let signal = match std::env::var("MUDO_INTERRUPT_SIGNAL").unwrap().as_str() {
+        "int" => Signal::SIGINT,
+        "term" => Signal::SIGTERM,
+        "hup" => Signal::SIGHUP,
+        name => panic!("unknown signal: {name}"),
+    };
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("payload");
+    let sentinel = fixture.path().join("sentinel");
+    let log = fixture.path().join("erase.jsonl");
+    let original = b"interrupt fixture";
+    fs::write(&path, original).unwrap();
+    fs::write(&sentinel, b"keep").unwrap();
+
+    if stage == Stage::PutBack {
+        // a verify mismatch enters recovery independently of the signal.
+        let parent = fixture.path().to_path_buf();
+        seam::set(Stage::BeforeVerify, None, move |hidden| {
+            let hidden = parent.join(std::ffi::OsStr::from_bytes(hidden.to_bytes()));
+            fs::OpenOptions::new()
+                .write(true)
+                .open(hidden)
+                .unwrap()
+                .write_all(b"x")
+                .unwrap();
+        });
+    }
+    let delivered = Rc::new(Cell::new(false));
+    let observed = Rc::clone(&delivered);
+    seam::set(stage, None, move |_| {
+        raise(signal).unwrap();
+        observed.set(true);
+    });
+
+    let code = erase_with_log(&path, &log, false);
+
+    assert!(delivered.get(), "the requested stage was skipped");
+    assert!(super::interrupted(), "the installed handler did not run");
+    assert_eq!(code, ExitCode::from(crate::EXIT_INCOMPLETE));
+    assert_eq!(fs::read(&sentinel).unwrap(), b"keep");
+    let kept = fs::read(&path).unwrap();
+    assert_eq!(kept.len(), original.len());
+    match stage {
+        Stage::BeforeVerify | Stage::Written => assert_eq!(kept, vec![0; original.len()]),
+        Stage::PutBack => {
+            assert_eq!(kept[0], b'x');
+            assert!(kept[1..].iter().all(|&byte| byte == 0));
+        }
+        _ => assert_eq!(kept, original),
+    }
+    assert_eq!(
+        fs::read_dir(fixture.path()).unwrap().count(),
+        3,
+        "a staged name was left behind"
+    );
+    let record = only_record(&log);
+    assert_eq!(record["path"], path.to_str().unwrap());
+    assert_eq!(record["kind"], "file");
+    assert_eq!(record["size"], original.len());
+    assert_eq!(record["result"], "error");
+    if stage == Stage::PutBack {
+        assert!(record["detail"].as_str().unwrap().contains("verify failed"));
+    } else {
+        assert_eq!(record["detail"], "interrupted");
+    }
+}
+
+#[test]
+#[ignore = "requires a fresh root process for the hard-link inventory"]
+fn interrupt_during_tree_inventory() {
+    assert!(nix::unistd::geteuid().is_root());
+    let fixture = tempfile::tempdir().unwrap();
+    let tree = fixture.path().join("tree");
+    let file = tree.join("payload");
+    let log = fixture.path().join("erase.jsonl");
+    fs::create_dir(&tree).unwrap();
+    fs::write(&file, b"original tree payload").unwrap();
+    seam::set(Stage::Open, Some("tree"), |_| {
+        raise(Signal::SIGTERM).unwrap();
+    });
+
+    assert_eq!(
+        erase_with_log(&tree, &log, true),
+        ExitCode::from(crate::EXIT_INCOMPLETE)
+    );
+    assert!(super::interrupted());
+    assert_eq!(fs::read(file).unwrap(), b"original tree payload");
+    assert_eq!(fs::read_dir(&tree).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 2);
+    let record = only_record(&log);
+    assert_eq!(record["path"], tree.to_str().unwrap());
+    assert_eq!(record["kind"], "other");
+    assert_eq!(record["size"], 0);
+    assert_eq!(record["passes"], 0);
+    assert_eq!(record["result"], "error");
+    assert_eq!(record["detail"], "interrupted by signal");
+}
+
+fn erase_with_log(path: &Path, log: &Path, recursive: bool) -> ExitCode {
+    let mut args = vec![
+        "mudo",
+        "-f",
+        "--verify",
+        "--zero",
+        "--log",
+        log.to_str().unwrap(),
+        path.to_str().unwrap(),
+    ];
+    if recursive {
+        args.push("-r");
+    }
+    let cli = crate::cli::Cli::try_parse_from(args).unwrap();
+    let opts = Options {
+        passes: cli.passes + 1,
+        zero: cli.zero,
+        verify: cli.verify,
+        force: cli.force,
+        verbose: cli.verbose,
+        quiet: cli.quiet,
+        kill_holders: cli.kill_holders,
+        allow_protected: cli.allow_protected,
+    };
+    crate::run::run_erase(&[path.to_path_buf()], &cli, &opts)
+}
+
+fn only_record(log: &Path) -> serde_json::Value {
+    let text = fs::read_to_string(log).unwrap();
+    let (line, rest) = text.split_once('\n').unwrap();
+    assert!(rest.is_empty(), "the log must contain exactly one record");
+    serde_json::from_str(line).unwrap()
+}

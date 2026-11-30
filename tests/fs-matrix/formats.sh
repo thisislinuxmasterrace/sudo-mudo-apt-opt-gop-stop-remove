@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034 # the caller reads the matrix result variables.
 
 matrix_open() {
-    local name=$1 row_root=$2 base device expected options=defaults version
+    local name=$1 row_root=$2 size=${3:-640M} base device expected options=defaults version
     case "$name" in
         ext4-ordered|overlayfs) expected=ext4; options=data=ordered ;;
         ext4-journal) expected=ext4; options=data=journal ;;
@@ -36,7 +36,7 @@ matrix_open() {
     fi
     mkdir -- "$matrix_mount" || return
     (set -o noclobber; : > "$matrix_image") || return
-    truncate -s 640M -- "$matrix_image" || return
+    truncate -s "$size" -- "$matrix_image" || return
 
     if [[ $name == zfs ]]; then
         version=$(zfs version) || return

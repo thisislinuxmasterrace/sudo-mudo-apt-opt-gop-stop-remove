@@ -6,6 +6,9 @@
 mod at;
 mod hard_link;
 mod interrupt;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../tests/interrupts/seams.rs"]
+mod interrupt_seam_tests;
 mod mount;
 mod overwrite;
 mod pattern;

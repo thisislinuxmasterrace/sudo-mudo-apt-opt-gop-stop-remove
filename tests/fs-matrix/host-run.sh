@@ -6,7 +6,14 @@ cloud-localds seed.img user-data meta-data
 genisoimage -quiet -R -V MUDO_FS_MATRIX -o payload.iso payload
 chmod a-w payload.iso
 qemu-img create -f qcow2 -F qcow2 -b /fixtures/noble-server-cloudimg-amd64.img boot.qcow2 8G
-qemu-img create -f qcow2 scratch.qcow2 12G
+scratch=()
+if [[ ! -f payload/interrupt-campaign ]]; then
+    qemu-img create -f qcow2 scratch.qcow2 12G
+    scratch=(
+        -drive 'if=none,id=scratch,format=qcow2,file=scratch.qcow2'
+        -device 'virtio-blk-pci,drive=scratch,serial=mudo-fs-matrix'
+    )
+fi
 cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
 chmod u+w vars.fd
 
@@ -17,8 +24,7 @@ timeout --kill-after=10s 20m qemu-system-x86_64 \
     -drive if=pflash,unit=1,format=raw,file=vars.fd \
     -drive if=none,id=boot,format=qcow2,file=boot.qcow2 \
     -device virtio-blk-pci,drive=boot,bootindex=1 \
-    -drive if=none,id=scratch,format=qcow2,file=scratch.qcow2 \
-    -device virtio-blk-pci,drive=scratch,serial=mudo-fs-matrix \
+    "${scratch[@]}" \
     -drive if=virtio,format=raw,readonly=on,file=seed.img \
     -drive media=cdrom,format=raw,readonly=on,file=payload.iso \
     -netdev user,id=network -device virtio-net-pci,netdev=network,romfile= \

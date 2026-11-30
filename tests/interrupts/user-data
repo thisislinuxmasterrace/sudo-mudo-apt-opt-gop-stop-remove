@@ -1,0 +1,17 @@
+#cloud-config
+package_update: true
+packages:
+  - dosfstools
+  - e2fsprogs
+  - python3
+runcmd:
+  - |
+    set -eu
+    mkdir -p /mnt/input
+    mount -o ro /dev/disk/by-label/MUDO_FS_MATRIX /mnt/input
+    bash /mnt/input/guest.sh /mnt/input/mudo /mnt/input
+    echo 'cloud-init: fs-matrix: pass' > /dev/ttyS0
+power_state:
+  mode: poweroff
+  timeout: 30
+  condition: true

@@ -1,0 +1,28 @@
+#cloud-config
+package_update: true
+packages:
+  - btrfs-progs
+  - xfsprogs
+  - e2fsprogs
+  - f2fs-tools
+  - zfsutils-linux
+  - dosfstools
+  - exfatprogs
+  - ntfs-3g
+  - python3
+runcmd:
+  - |
+    set -eu
+    if ! modprobe f2fs || ! modprobe ntfs3; then
+      DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-modules-extra-$(uname -r)"
+      modprobe f2fs
+      modprobe ntfs3
+    fi
+    mkdir -p /mnt/input
+    mount -o ro /dev/disk/by-label/MUDO_FS_MATRIX /mnt/input
+    bash /mnt/input/guest.sh /mnt/input/mudo /mnt/input
+    echo 'cloud-init: fs-matrix: pass' > /dev/ttyS0
+power_state:
+  mode: poweroff
+  timeout: 30
+  condition: true

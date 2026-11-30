@@ -102,8 +102,10 @@ if [[ $# == 3 ]]; then
         after=$(python3 "$payload/marker.py" count "$label" "$matrix_image")
         printf 'fs-matrix: result %s %s %d %d %d %d\n' "$name" "$scenario" "$code" "$live" "$before" "$after"
         if [[ $name == overlayfs && $scenario == tree ]]; then
-            # with redirects disabled, renaming a lower directory returns exdev.
-            if [[ $code != 4 || $output != *'cross-device link'* || ! -d $target/nested || -e $file ]]; then
+            # with redirects disabled, renaming a lower directory returns exdev; the emptied
+            # directories are removed by name instead, and the lower layer keeps its tree.
+            if [[ $code != 0 || $output == *'cross-device link'* || -e $target || -L $target
+                || ! -d $retained_dir/case-tree/nested || ! -f $retained_dir/case-$item ]]; then
                 printf 'fs-matrix: unexpected overlay tree result\n%s\n' "$output" >&2
                 failed=1
             fi

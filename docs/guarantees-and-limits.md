@@ -12,7 +12,7 @@
 | snapshots and backups | earlier versions outside the file being overwritten |
 | network or remote storage | server-side copies and snapshots |
 
-the tool warns about copy-on-write, network, fuse and unknown filesystems. overlay, f2fs, nilfs2 and ubifs count as copy-on-write or log-structured (on overlay the lower layer's copy is never overwritten). tmpfs and ramfs are memory: old pages may sit in swap. for a symlink the warnings describe the filesystem that holds the link. flash warnings require linux and a known non-rotational device; no warning does not establish safe media. a file erase continues; [free-space wiping](wipe-free.md) refuses memory, network, fuse and unknown filesystems.
+the tool warns about copy-on-write, network, fuse and unknown filesystems. overlay, f2fs, nilfs2 and ubifs count as copy-on-write or log-structured (on overlay the lower layer's copy is never overwritten). on overlay without `redirect_dir=on` (the usual container setup) a directory from a lower layer cannot be renamed, so once emptied it is checked again and removed by its name; it is gone from the merged view and the lower layer keeps its copy. tmpfs and ramfs are memory: old pages may sit in swap. for a symlink the warnings describe the filesystem that holds the link. flash warnings require linux and a known non-rotational device; no warning does not establish safe media. a file erase continues; [free-space wiping](wipe-free.md) refuses memory, network, fuse and unknown filesystems.
 
 each pass is synced before the next one. syncing does not make the drive overwrite its old physical blocks. on linux, sparse-file holes are skipped; unsupported range queries fall back to a whole-file overwrite. the byte estimate uses logical file sizes.
 

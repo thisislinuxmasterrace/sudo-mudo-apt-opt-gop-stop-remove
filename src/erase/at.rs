@@ -1,6 +1,7 @@
 //! openat primitives of the unix erase: opens and mode changes with an identity check (dev, ino, type),
 //! and the rename to a hidden name before every delete. `hide_entry` verifies the entry after the
-//! rename and puts a swapped one back; the delete then goes by the hidden name.
+//! rename and puts a swapped one back; the delete then goes by the hidden name. the one exception is
+//! an emptied lower-layer directory on overlay, which cannot be renamed (see `remove_checked`).
 
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::File;
@@ -28,6 +29,18 @@ pub(super) fn hide_entry(
     #[cfg(test)]
     seam::fire(seam::Stage::Hide, name);
     let hidden = rename_to_hidden(parent, name)?;
+    check_hidden(parent, name, hidden, st, shown)
+}
+
+/// checks the entry under its hidden name against `st`, and puts a swapped entry back.
+#[cfg(unix)]
+fn check_hidden(
+    parent: &File,
+    name: &CStr,
+    hidden: CString,
+    st: &FileStat,
+    shown: &Path,
+) -> io::Result<CString> {
     let checked = fstatat(parent, hidden.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW)
         .map_err(io::Error::from)
         .and_then(|now| {
@@ -284,6 +297,10 @@ fn set_mode_at(parent: &File, name: &CStr, st: &FileStat, mode: Mode) -> io::Res
 /// renames the entry to a hidden name, checks it against `st` (`hide_entry`), then deletes the hidden
 /// name, so the original name does not stay in the directory and a swapped entry is put back, not
 /// deleted. used for links and for directories that were already emptied.
+///
+/// an overlay without `redirect_dir=on` cannot rename a directory that comes from a lower layer (the
+/// rename fails with exdev), but it can remove the emptied directory. there the directory is checked
+/// against `st` by name and removed by name (`remove_lower_dir`).
 #[cfg(unix)]
 pub(super) fn remove_checked(
     parent: &File,
@@ -291,8 +308,56 @@ pub(super) fn remove_checked(
     st: &FileStat,
     shown: &Path,
 ) -> io::Result<()> {
-    let hidden = hide_entry(parent, name, st, shown)?;
+    #[cfg(test)]
+    seam::fire(seam::Stage::Hide, name);
+    let hidden = match rename_to_hidden(parent, name) {
+        Ok(hidden) => hidden,
+        Err(err) if is_overlay_lower_dir(parent, st, &err) => {
+            return remove_lower_dir(parent, name, st);
+        }
+        Err(err) => return Err(err),
+    };
+    let hidden = check_hidden(parent, name, hidden, st, shown)?;
     remove_hidden(parent, name, &hidden, st, shown)
+}
+
+/// true when the rename of a directory failed with exdev in a parent on overlay: the directory
+/// comes from a lower layer and the overlay does not redirect directory renames.
+#[cfg(unix)]
+fn is_overlay_lower_dir(parent: &File, st: &FileStat, err: &io::Error) -> bool {
+    err.raw_os_error() == Some(libc::EXDEV)
+        && file_kind(st) == SFlag::S_IFDIR
+        && parent_is_overlay(parent)
+}
+
+#[cfg(unix)]
+fn parent_is_overlay(parent: &File) -> bool {
+    #[cfg(test)]
+    if seam::overlay() {
+        return true;
+    }
+    crate::storage::opened_filesystem_name(parent).as_deref() == Some("overlay")
+}
+
+/// removes an emptied directory by its name, after checking that the name still holds the entry
+/// `st` describes, like the hidden name before the final unlink. the gap between the check and the
+/// removal is the same as there; rmdir refuses a directory that is not empty. nothing was renamed,
+/// so nothing has to be put back.
+#[cfg(unix)]
+fn remove_lower_dir(parent: &File, name: &CStr, st: &FileStat) -> io::Result<()> {
+    let now = fstatat(parent, name, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|err| {
+        io::Error::new(
+            io::Error::from(err).kind(),
+            format!("could not check the directory again: {err}"),
+        )
+    })?;
+    if !same_entry(&now, st) {
+        return Err(io::Error::other("entry changed while it was being erased"));
+    }
+    super::check_interrupted().and_then(|()| {
+        fault_errno!("unlinkat", unlinkat(parent, name, UnlinkatFlags::RemoveDir))
+            .map_err(io::Error::from)
+    })
 }
 
 /// checks the hidden entry again before the final unlink. if unlink fails, the name is put back.
@@ -534,6 +599,29 @@ pub(super) mod seam {
     ) {
         let name = name.map(|name| CString::new(name).unwrap());
         HOOKS.with(|hooks| hooks.borrow_mut().push((stage, name, Box::new(hook))));
+    }
+
+    thread_local! {
+        static OVERLAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// runs `action` as if every parent directory were on overlay. the exdev to pair it with comes
+    /// from the linux `renameat2` fault seam.
+    #[cfg(target_os = "linux")]
+    pub(in crate::erase) fn as_overlay<T>(action: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                OVERLAY.set(false);
+            }
+        }
+        OVERLAY.set(true);
+        let _reset = Reset;
+        action()
+    }
+
+    pub(super) fn overlay() -> bool {
+        OVERLAY.get()
     }
 
     pub(in crate::erase) fn fire(stage: Stage, name: &CStr) {

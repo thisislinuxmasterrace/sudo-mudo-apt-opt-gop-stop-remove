@@ -10,7 +10,7 @@ missing paths and directories without `-r` are refused with code 1. storage warn
 
 paths are normalized first (`.` components are dropped), so `link/` is the link, not its target. a symlink is never followed: erasing one removes the link. a link to a protected directory can therefore be removed, while the directory it points to stays. an empty path argument is an argument error (code 2).
 
-on unix, `-r` walks open directory descriptors, preventing a swapped directory from redirecting the walk. entries are renamed and checked against their earlier identity; a detected substitution is reported and restored when possible. the later unlink is separate, so another process with parent-directory write access can still replace the hidden name between checks.
+on unix, `-r` walks open directory descriptors, preventing a swapped directory from redirecting the walk. entries are renamed and checked against their earlier identity; a detected substitution is reported and restored when possible. the later unlink is separate, so another process with parent-directory write access can still replace the hidden name between checks. one exception: on overlay, an emptied directory from a lower layer cannot be renamed (exdev), so its name is checked against the same identity and removed with rmdir, which refuses a directory that is not empty. the gap between that check and the removal is the same as before the unlink.
 
 unix retains each selected parent directory and target identity before confirmation. changing a parent symlink cannot redirect the confirmed erase; replacing the selected entry returns code 4. opened ancestors and protected directory identities are checked again during erasure. these checks remain separate from later writes and deletion.
 

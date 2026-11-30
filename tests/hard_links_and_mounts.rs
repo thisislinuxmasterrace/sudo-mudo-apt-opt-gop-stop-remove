@@ -228,11 +228,93 @@ fn external_and_excluded_hard_links_keep_original_contents() {
 #[cfg(target_os = "linux")]
 #[test]
 fn mount_point_inside_a_tree_is_skipped_and_its_content_kept() {
-    use std::path::PathBuf;
+    let dir = tempfile::tempdir().unwrap();
+    let tree = make_tree(dir.path(), "tree", 2);
+    let mount = tree.join("mnt");
+    let sub = tree.join("sub");
+    fs::create_dir(&mount).unwrap();
+    fs::create_dir(&sub).unwrap();
+    write_file(&sub, "deep.txt");
+    let Some(_mounted) = mounted::mount(&["-t", "tmpfs", "tmpfs"], &mount, "a tmpfs") else {
+        return;
+    };
+    let inner = write_file(&mount, "inner.txt");
+
+    let out = run(&["-r", "-f", path_str(&tree)], "");
+
+    assert_exit(&out, 4);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("mount point or on another filesystem"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read(&inner).unwrap(), b"sensitive data");
+    assert!(mount.is_dir() && tree.is_dir());
+    assert!(!tree.join("f0.txt").exists() && !tree.join("f1.txt").exists());
+    assert!(!sub.exists());
+}
+
+/// an overlay without `redirect_dir=on` cannot rename directories from a lower layer. the emptied
+/// directories are removed by name instead: exit code 0, nothing stays in the merged view, and the
+/// lower layer keeps its bytes. needs root to mount, like the tmpfs case above.
+#[cfg(target_os = "linux")]
+#[test]
+fn nested_lower_overlay_tree_is_removed_from_the_merged_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let [lower, upper, work, merged] =
+        ["lower", "upper", "work", "merged"].map(|name| dir.path().join(name));
+    let lower_tree = lower.join("tree");
+    fs::create_dir_all(lower_tree.join("nested/deeper")).unwrap();
+    fs::create_dir_all(lower_tree.join("other")).unwrap();
+    write_file(&lower_tree, "top");
+    write_file(&lower_tree.join("nested"), "payload");
+    write_file(&lower_tree.join("nested/deeper"), "more");
+    for empty in [&upper, &work, &merged] {
+        fs::create_dir(empty).unwrap();
+    }
+    let options = format!(
+        "lowerdir={},upperdir={},workdir={},redirect_dir=off",
+        lower.display(),
+        upper.display(),
+        work.display()
+    );
+    let Some(_mounted) = mounted::mount(
+        &["-t", "overlay", "overlay", "-o", &options],
+        &merged,
+        "an overlay",
+    ) else {
+        return;
+    };
+    let tree = merged.join("tree");
+    // a directory created through the overlay lives only in the upper layer.
+    fs::create_dir(tree.join("fresh")).unwrap();
+    write_file(&tree.join("fresh"), "new");
+
+    let out = run(&["-r", "-f", path_str(&tree)], "");
+
+    assert_exit(&out, 0);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("lower copy is never overwritten"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("cross-device"), "{stderr}");
+    assert!(!tree.exists());
+    assert_eq!(fs::read_dir(&merged).unwrap().count(), 0);
+    for file in ["top", "nested/payload", "nested/deeper/more"] {
+        assert_eq!(fs::read(lower_tree.join(file)).unwrap(), b"sensitive data");
+    }
+    assert!(lower_tree.join("other").is_dir());
+}
+
+#[cfg(target_os = "linux")]
+mod mounted {
+    use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
-    // unmounts on drop, so a panic still lets `TempDir` remove the tree.
-    struct Mounted(PathBuf);
+    /// unmounts on drop, so a panic still lets `TempDir` remove the tree.
+    pub struct Mounted(PathBuf);
+
     impl Drop for Mounted {
         fn drop(&mut self) {
             let unmounted = |extra: &[&str]| {
@@ -250,40 +332,23 @@ fn mount_point_inside_a_tree_is_skipped_and_its_content_kept() {
         }
     }
 
-    let dir = tempfile::tempdir().unwrap();
-    let tree = make_tree(dir.path(), "tree", 2);
-    let mount = tree.join("mnt");
-    let sub = tree.join("sub");
-    fs::create_dir(&mount).unwrap();
-    fs::create_dir(&sub).unwrap();
-    write_file(&sub, "deep.txt");
-    let mounted = Command::new("mount")
-        .args(["-t", "tmpfs", "tmpfs"])
-        .arg(&mount)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if !mounted {
-        if std::env::var_os("CI").is_some() {
-            panic!("a tmpfs could not be mounted: the mount point case was not tested");
+    /// mounts with `args` on `target`. without root the test is skipped locally (`None`); under CI
+    /// (where the variable `CI` is set) it fails instead.
+    pub fn mount(args: &[&str], target: &Path, what: &str) -> Option<Mounted> {
+        let mounted = Command::new("mount")
+            .args(args)
+            .arg(target)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !mounted {
+            if std::env::var_os("CI").is_some() {
+                panic!("{what} could not be mounted: the case was not tested");
+            }
+            eprintln!("skipped: {what} could not be mounted (not root?)");
+            return None;
         }
-        eprintln!("skipped: a tmpfs could not be mounted (not root?)");
-        return;
+        Some(Mounted(target.to_path_buf()))
     }
-    let _mounted = Mounted(mount.clone());
-    let inner = write_file(&mount, "inner.txt");
-
-    let out = run(&["-r", "-f", path_str(&tree)], "");
-
-    assert_exit(&out, 4);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("mount point or on another filesystem"),
-        "{stderr}"
-    );
-    assert_eq!(fs::read(&inner).unwrap(), b"sensitive data");
-    assert!(mount.is_dir() && tree.is_dir());
-    assert!(!tree.join("f0.txt").exists() && !tree.join("f1.txt").exists());
-    assert!(!sub.exists());
 }

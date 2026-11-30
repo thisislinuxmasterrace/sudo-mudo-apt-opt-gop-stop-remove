@@ -10,6 +10,8 @@ mod interrupt;
 #[path = "../../tests/interrupts/seams.rs"]
 mod interrupt_seam_tests;
 mod mount;
+#[cfg(all(test, target_os = "linux"))]
+mod overlay_tests;
 mod overwrite;
 mod pattern;
 mod report;

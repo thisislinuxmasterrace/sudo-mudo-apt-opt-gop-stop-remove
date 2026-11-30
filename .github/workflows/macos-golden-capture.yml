@@ -1,0 +1,41 @@
+name: macos golden capture
+
+on:
+  push:
+    branches: [dev-0.3]
+    paths:
+      - .github/workflows/macos-golden-capture.yml
+      - tests/output_golden/macos.py
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 0bf2adfcaa8a8bdb72623387ff16ec07c8a8cab5
+          path: golden-baseline
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - name: capture baseline and branch output
+        shell: bash
+        run: |
+          mkdir golden-capture
+          cargo build --locked --manifest-path golden-baseline/Cargo.toml
+          cargo build --locked
+          python3 tests/output_golden/macos.py capture golden-baseline/target/debug/mudo golden-capture/macos.json
+          python3 tests/output_golden/macos.py capture target/debug/mudo golden-capture/branch.json
+          test "$(git -C golden-baseline rev-parse HEAD)" = 0bf2adfcaa8a8bdb72623387ff16ec07c8a8cab5
+          git -C golden-baseline rev-parse HEAD > golden-capture/baseline.txt
+          git rev-parse HEAD > golden-capture/branch.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-golden-capture
+          path: golden-capture/
+          if-no-files-found: error

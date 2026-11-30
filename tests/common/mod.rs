@@ -88,9 +88,10 @@ pub fn make_tree(root: &Path, name: &str, files: usize) -> PathBuf {
 /// SIGXFSZ is ignored first, so the failed write is an error and does not end the process.
 #[cfg(unix)]
 pub fn run_with_one_block_file_limit(args: &[&str]) -> Output {
-    Command::new("sh")
+    Command::new("sudo")
+        .args(["-n", "sh"])
         .arg("-c")
-        .arg("trap '' XFSZ; ulimit -f 1 && exec sudo -n \"$0\" apt opt gop stop remove \"$@\"")
+        .arg("trap '' XFSZ; ulimit -f 1 && exec \"$0\" apt opt gop stop remove \"$@\"")
         .arg(BIN)
         .args(args)
         .stdin(Stdio::null())

@@ -185,13 +185,65 @@ fn tmpfs_target_gets_the_memory_filesystem_warning_and_advice() {
 }
 
 #[test]
-fn explain_conflicts_with_json_and_wipe_free() {
+fn explain_conflicts_with_json() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     assert_exit(&run(&["--explain", "--json", path_str(&file)], ""), 2);
     assert_exit(
-        &run(&["--explain", "--wipe-free", path_str(dir.path())], ""),
+        &run(
+            &["--explain", "--wipe-free", path_str(dir.path()), "--json"],
+            "",
+        ),
         2,
     );
     assert!(file.exists());
+}
+
+#[test]
+fn explain_wipe_free_describes_the_volume_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    // a question would read this answer and start the fill.
+    let out = run(&["--explain", "--wipe-free", path_str(dir.path())], "y\n");
+    assert_exit(&out, 0);
+    let text = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("dry run: would fill the free space of"),
+        "{text}"
+    );
+    assert!(text.contains("\nadvice\n"), "{text}");
+    assert!(
+        text.lines().any(|line| line.starts_with("  - volume: ")),
+        "{text}"
+    );
+    assert!(
+        text.trim_end()
+            .lines()
+            .last()
+            .is_some_and(|line| line.starts_with("  - a fill is best effort")),
+        "{text}"
+    );
+    assert!(!stderr.contains("continue?"), "{stderr}");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn explain_wipe_free_with_force_still_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(
+        &[
+            "--explain",
+            "--wipe-free",
+            path_str(dir.path()),
+            "-f",
+            "-n",
+            "3",
+        ],
+        "",
+    );
+    assert_exit(&out, 0);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("  3 passes\n"), "{text}");
+    assert!(text.contains("\nadvice\n"), "{text}");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }

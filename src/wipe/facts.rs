@@ -30,10 +30,8 @@ pub(crate) struct WipeVolumeFacts {
     pub(crate) reserved_bytes: Option<u64>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "reserved for future user-facing reporting")
-)]
+/// read only for `--explain --wipe-free`: on macos and windows it may start diskutil, tmutil or
+/// powershell queries.
 pub(crate) fn inspect(directory: &Directory) -> WipeVolumeFacts {
     let file = &directory.file;
     let filesystem = storage::opened_filesystem_name(file);

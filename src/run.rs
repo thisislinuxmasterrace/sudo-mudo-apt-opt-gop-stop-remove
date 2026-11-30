@@ -355,11 +355,17 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
 
     // warnings describe the filesystem that gets filled, so a link is resolved first.
     let filled = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    for warning in storage::warnings(&[filled]) {
+    for warning in storage::warnings(std::slice::from_ref(&filled)) {
         crate::ui::message!(warning, "{NAME}: warning: {warning}");
     }
 
-    let space = space_lines(selected.free_bytes());
+    // only --explain reads the volume facts; it is always a dry run, so nothing below writes.
+    let advice = cli.explain.then(|| wipe_advice(&selected, &filled));
+    let free = match &advice {
+        Some((free, _)) => *free,
+        None => selected.free_bytes(),
+    };
+    let space = space_lines(free);
 
     if cli.dry_run {
         crate::ui::section("dry run: would fill the free space of", false);
@@ -372,6 +378,12 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
             "  {}",
             crate::ui::count(cli.passes.into(), "pass", "passes")
         ));
+        if let Some((_, lines)) = &advice {
+            crate::ui::section("advice", false);
+            for line in lines {
+                crate::ui::stdout_line(format_args!("{line}"));
+            }
+        }
         return ExitCode::SUCCESS;
     }
 
@@ -433,6 +445,19 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
             ExitCode::from(EXIT_INCOMPLETE)
         }
     }
+}
+
+/// the free space and the advice for `--explain --wipe-free`, from one observation of the retained
+/// directory. `filled` is the resolved path, because the fill follows a link.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn wipe_advice(selected: &wipe::Directory, filled: &Path) -> (Option<u64>, Vec<String>) {
+    let facts = wipe::facts::inspect(selected);
+    (facts.free_bytes, explain::wipe_lines(filled, &facts))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn wipe_advice(selected: &wipe::Directory, _filled: &Path) -> (Option<u64>, Vec<String>) {
+    (selected.free_bytes(), Vec::new())
 }
 
 /// routes ctrl+c, sigterm and sighup to the interrupt flag for the erase that follows the confirmation.

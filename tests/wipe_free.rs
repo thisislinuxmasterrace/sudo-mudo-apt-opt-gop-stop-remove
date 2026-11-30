@@ -18,6 +18,23 @@ fn wipe_free_rejects_a_file() {
 }
 
 #[test]
+fn explain_wipe_free_keeps_the_refusals() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "a.txt");
+
+    let out = run(&["--explain", "--wipe-free", path_str(&file)], "");
+    assert_exit(&out, 1);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not a directory"));
+    assert!(out.stdout.is_empty());
+    assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
+
+    let root = if cfg!(windows) { r"C:\" } else { "/" };
+    let out = run(&["--explain", "--wipe-free", root], "");
+    assert_exit(&out, 1);
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("advice"));
+}
+
+#[test]
 fn wipe_free_dry_run_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
 
@@ -109,5 +126,12 @@ fn wipe_free_refuses_a_memory_filesystem() {
 
     assert_exit(&out, 1);
     assert!(String::from_utf8_lossy(&out.stderr).contains("refusing to fill a memory filesystem"));
+    assert_eq!(fs::read_dir(&mount).unwrap().count(), 0);
+
+    // the refusals come before the advice.
+    let out = run(&["--explain", "--wipe-free", path_str(&mount)], "");
+    assert_exit(&out, 1);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("refusing to fill a memory filesystem"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("advice"));
     assert_eq!(fs::read_dir(&mount).unwrap().count(), 0);
 }

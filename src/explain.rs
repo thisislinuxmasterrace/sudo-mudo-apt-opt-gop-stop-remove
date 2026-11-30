@@ -5,6 +5,11 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 mod volume;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod wipe;
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) use wipe::wipe_lines;
 
 use crate::assessment::Verdict;
 use crate::copies::{self, git};

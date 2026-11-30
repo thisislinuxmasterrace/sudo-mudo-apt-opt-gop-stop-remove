@@ -89,11 +89,12 @@ pub struct Cli {
     #[arg(long, help_heading = "look first")]
     pub dry_run: bool,
 
-    /// --dry-run plus advice: what an overwrite can and cannot reach for these paths
+    /// --dry-run plus advice: what an overwrite or a free-space fill can and cannot reach
     ///
-    /// the advice comes from the storage medium, filesystem, snapshots and copies found nearby. read-only
-    /// git and snapshot tools may run; suggested commands are printed, never run.
-    #[arg(long, help_heading = "look first", conflicts_with_all = ["wipe_free", "json"])]
+    /// the advice comes from the storage medium, filesystem, encryption, snapshots and copies found
+    /// nearby, or with --wipe-free from the volume that would be filled. read-only git, snapshot, disk
+    /// and volume tools may run; suggested commands are printed, never run.
+    #[arg(long, help_heading = "look first", conflicts_with = "json")]
     pub explain: bool,
 
     /// with --dry-run: print the summary as one line of json

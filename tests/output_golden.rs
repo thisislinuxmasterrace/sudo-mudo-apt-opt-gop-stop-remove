@@ -184,7 +184,8 @@ fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool)
         "json-without-dry" => &["--json", file],
         "json-with-wipe" => &["--dry-run", "--json", "--wipe-free", dir],
         "log-with-wipe" => &["--log", log, "--wipe-free", dir],
-        "explain-with-wipe" => &["--explain", "--wipe-free", dir],
+        // the fixture is the tmpfs, so the refusal comes before any advice.
+        "explain-wipe-memory" => &["--explain", "--wipe-free", dir],
         "stdin-needs-force" => &["--files-from", "-"],
         "missing-list" => &["--files-from", path_str(&list)],
         "direct" => &[file],
@@ -355,7 +356,7 @@ const CASES: [&str; 38] = [
     "json-without-dry",
     "json-with-wipe",
     "log-with-wipe",
-    "explain-with-wipe",
+    "explain-wipe-memory",
     "stdin-needs-force",
     "missing-list",
     "direct",

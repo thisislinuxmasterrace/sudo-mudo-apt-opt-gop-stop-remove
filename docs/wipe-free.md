@@ -4,6 +4,7 @@
 
 ```sh
 sudo mudo apt opt gop stop remove --dry-run --wipe-free /home    # shows the space it would fill
+sudo mudo apt opt gop stop remove --explain --wipe-free /home    # advice about the volume, writes nothing
 sudo mudo apt opt gop stop remove --wipe-free /home -n 3
 ```
 
@@ -19,6 +20,10 @@ each pass fills temporary files until the volume is full, then removes them. aft
 - the dry run and the prompt show the free space. the run is root, so blocks reserved for root (ext4 reserves 5% by default) are filled too and the shown figure includes them. if nothing could be written, the run fails with a message (exit code 4).
 - other programs writing to the volume may fail while it is full. on large disks this takes a long time. `-v` prints a line for every gigabyte written and a total for each pass; a progress line is drawn on a terminal unless `-q` is given.
 - the prompt is skipped with `-f`. ctrl+c, sigterm or sighup stops the fill, removes the temporary files and ends with exit code 4.
+
+## advice
+
+`--explain` is a dry run that also describes the volume that would be filled: the filesystem and how it writes (copy-on-write, log-structured, ext3/ext4 journal mode), the storage medium, trim on flash storage, encryption (dm-crypt, ecryptfs, and filevault or bitlocker when they are reported on), local snapshots on macos and shadow copies on windows, and blocks reserved for root. it then says what a fill cannot reach there. it writes nothing and asks nothing, also with `-f`, and the refusals below still apply. read-only `btrfs`, `zfs`, `diskutil`, `tmutil` and windows management queries may run; what they cannot tell stays unknown.
 
 ## what it refuses
 
@@ -44,4 +49,4 @@ the general picture is in [guarantees and limits](guarantees-and-limits.md#by-ki
 
 ## flags
 
-used with `--wipe-free`: `-n`, `-f`, `-v`, `-q`, `--dry-run`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--json`, `--log` and `--verify` together with `--wipe-free` are argument errors (exit code 2).
+used with `--wipe-free`: `-n`, `-f`, `-v`, `-q`, `--dry-run`, `--explain`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--json`, `--log` and `--verify` together with `--wipe-free` are argument errors (exit code 2).

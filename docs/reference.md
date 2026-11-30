@@ -15,7 +15,7 @@ usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
 | `-0`, `--null` | off | with `--files-from`: entries are separated by nul bytes |
 | `--wipe-free <DIR>` | | erase the free space of the filesystem holding `DIR` instead of files. see [wipe-free](wipe-free.md) |
 | `--dry-run` | off | show what would be erased and change nothing |
-| `--explain` | off | a dry run with advice for the paths; commands are printed, never run. see [usage](usage.md#before-anything-is-erased) |
+| `--explain` | off | a dry run with advice for the paths, or with `--wipe-free` for the volume; commands are printed, never run. see [usage](usage.md#before-anything-is-erased) and [wipe-free](wipe-free.md#advice) |
 | `--json` | off | with `--dry-run`: the summary as one line of json on stdout |
 | `-n`, `--passes <N>` | 1 | number of overwrite passes, at least 1. zeros, ones, random, repeating; the last is random |
 | `--zero` | off | end with one extra pass of zeros. summaries and logs count it; it does not make erasure more reliable |
@@ -29,13 +29,13 @@ usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
 | `-h`, `--help` | | print help (`-h` short, `--help` long) |
 | `-V`, `--version` | | print the version |
 
-combinations that are argument errors (exit code 2): `--json` without `--dry-run`, `--explain` together with `--json` or `--wipe-free`, `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-f` (unless `--dry-run`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--json`, `--log` or `--verify`.
+combinations that are argument errors (exit code 2): `--json` without `--dry-run`, `--explain` together with `--json`, `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-f` (unless `--dry-run`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--json`, `--log` or `--verify`.
 
 ## exit codes
 
 | code | meaning |
 | --- | --- |
-| 0 | everything was erased; a dry run (also with `--json`); `--wipe-free` finished; `--help` or `--version`; directories kept because of `--exclude` |
+| 0 | everything was erased; a dry run (also with `--json` or `--explain`); `--wipe-free` finished; `--help` or `--version`; directories kept because of `--exclude` |
 | 1 | refused or failed before anything was erased: a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--verify` or `-r` on a device, `--wipe-free` on a file or on a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given |
 | 2 | bad command line: an unknown flag, no paths, `-n 0`, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows |
 | 3 | declined: an answer other than `y` or `yes`, no input, a wrong name for a large erase, the same for `--wipe-free`, a device run without a terminal, a wrong device path. also a signal that arrives before the first path is erased (`aborted` is printed), `-f` included |

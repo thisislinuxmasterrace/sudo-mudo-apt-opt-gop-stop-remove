@@ -27,7 +27,10 @@ impl Platform {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Op {
     Erase,
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the free-space advice"))]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos", windows)),
+        allow(dead_code)
+    )]
     Fill,
 }
 

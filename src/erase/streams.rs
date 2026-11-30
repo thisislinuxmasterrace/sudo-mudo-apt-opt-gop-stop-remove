@@ -259,8 +259,19 @@ mod tests {
         #[test]
         fn arbitrary_stream_record_bytes_do_not_panic(
             records in proptest::collection::vec(any::<u8>(), 0..512),
+            names in proptest::collection::vec("[a-z0-9é]{1,12}", 1..6),
+            index in any::<usize>(),
+            byte in any::<u8>(),
         ) {
             let _ = parse_records(&records);
+            let mut shaped = Vec::new();
+            append_record(&mut shaped, "::$DATA", false);
+            for (i, name) in names.iter().enumerate() {
+                append_record(&mut shaped, &format!(":{name}:$DATA"), i + 1 == names.len());
+            }
+            let offset = index % shaped.len();
+            shaped[offset] = byte;
+            let _ = parse_records(&shaped);
         }
     }
 

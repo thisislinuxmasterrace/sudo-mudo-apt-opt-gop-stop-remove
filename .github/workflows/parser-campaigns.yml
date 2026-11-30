@@ -5,7 +5,7 @@ on:
     branches: [dev-0.3]
     paths:
       - .github/workflows/parser-campaigns.yml
-      - tests/parser-campaign.sh
+      - tests/parser-campaign.py
       - src/erase/streams.rs
       - src/storage/facts/macos/**
 
@@ -32,13 +32,14 @@ jobs:
           binary=$(cargo test --locked --bin mudo --no-run --message-format=json |
             jq -er 'select(.reason == "compiler-artifact" and .target.name == "mudo" and .profile.test) | .executable')
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            binary=$(cygpath -u "$binary")
+            python=python
             properties=(
               erase::streams::tests::stream_records_return_sorted_named_streams
               erase::streams::tests::malformed_stream_records_are_rejected
               erase::streams::tests::arbitrary_stream_record_bytes_do_not_panic
             )
           else
+            python=python3
             properties=(
               storage::facts::macos::tests::diskutil_facts_round_trip
               storage::facts::macos::tests::diskutil_snapshot_names_round_trip
@@ -47,7 +48,7 @@ jobs:
           fi
           pids=()
           for property in "${properties[@]}"; do
-            bash tests/parser-campaign.sh "$binary" "$property" &
+            "$python" tests/parser-campaign.py "$binary" "$property" &
             pids+=("$!")
           done
           failed=0

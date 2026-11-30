@@ -138,6 +138,11 @@ mod tests {
     use super::*;
     use std::os::unix::ffi::OsStrExt;
 
+    #[test]
+    fn kernel_node_name_is_looked_up_under_dev() {
+        assert_eq!(node_of("vda1"), Path::new("/dev/vda1"));
+    }
+
     fn target(name: &str, sys: &str, partition: bool, rdev: u64) -> Target {
         Target {
             shown: PathBuf::from(format!("/dev/{name}")),

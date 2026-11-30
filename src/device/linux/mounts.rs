@@ -83,6 +83,13 @@ mod tests {
     }
 
     #[test]
+    fn current_swap_inventory_matches_the_kernel_source() {
+        let current = read_swaps().unwrap();
+        let table = fs::read("/proc/swaps").unwrap();
+        assert_eq!(current, parse_swaps(&table));
+    }
+
+    #[test]
     fn mountinfo_fields_are_read_by_position() {
         let table = b"36 35 8:17 / /mnt/my\\040disk rw,relatime shared:1 - ext4 /dev/sdb1 rw\n";
 

@@ -194,10 +194,13 @@ mod tests {
         unsafe {
             sigaction(Signal::SIGTERM, &ignore).unwrap();
             sigaction(Signal::SIGINT, &default).unwrap();
+            sigaction(Signal::SIGHUP, &default).unwrap();
         }
         let guard = InterruptGuard::install().unwrap();
         raise(Signal::SIGTERM).unwrap();
         assert!(!interrupted());
+        raise(Signal::SIGHUP).unwrap();
+        assert!(interrupted());
         drop(guard);
         println!("{RESTORED}");
         std::io::stdout().flush().unwrap();

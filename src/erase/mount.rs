@@ -229,6 +229,25 @@ mod tests {
         assert!(!is_mount_boundary_in(&link, parent_dev ^ 1, &listed).unwrap());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn descriptor_boundary_refuses_each_mount_signal_independently() {
+        use nix::sys::stat::fstat;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("child");
+        fs::create_dir(&path).unwrap();
+        let child = fstat(fs::File::open(&path).unwrap()).unwrap();
+        let mut parent = fstat(fs::File::open(dir.path()).unwrap()).unwrap();
+        let empty = MountTable(Ok(HashSet::new()));
+        let listed = MountTable(Ok([path.clone()].into()));
+
+        assert!(!is_boundary(&child, &parent, &path, &empty).unwrap());
+        assert!(is_boundary(&child, &parent, &path, &listed).unwrap());
+        parent.st_dev ^= 1;
+        assert!(is_boundary(&child, &parent, &path, &empty).unwrap());
+    }
+
     #[test]
     fn link_count_reports_both_names_of_one_file() {
         let dir = tempfile::tempdir().unwrap();

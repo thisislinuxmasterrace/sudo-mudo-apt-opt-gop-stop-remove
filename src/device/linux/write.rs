@@ -303,9 +303,12 @@ mod tests {
 
         let path = Path::new("/dev/disk/by-id/virtio-mutation-probe");
         let mut target = Target::resolve(path).unwrap();
-        let file = open_for_write(&target, false).unwrap();
+        let mut file = open_for_write(&target, false).unwrap();
 
         assert!(check_node(&file, &target).is_ok());
+        let observed = inspect(&target).unwrap();
+        assert!(observed.disk_sequence.is_some());
+        assert!(unchanged(&target, &observed, &mut file).unwrap());
         target.rdev ^= 1;
         assert!(check_node(&file, &target).is_err());
 
@@ -313,6 +316,15 @@ mod tests {
         assert_ne!(flags & libc::O_DIRECT, 0);
         assert_ne!(flags & libc::O_NONBLOCK, 0);
         assert_eq!(flags & libc::O_ACCMODE, libc::O_WRONLY);
+        drop(file);
+
+        let dir = tempfile::tempdir().unwrap();
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&target.path, &alias).unwrap();
+        target.path = alias;
+        target.rdev ^= 1;
+        let error = open_for_write(&target, false).unwrap_err();
+        assert!(error.ends_with("the device changed while it was opened"));
     }
 
     #[test]

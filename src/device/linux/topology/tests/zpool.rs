@@ -113,7 +113,11 @@ fn zpool_accepts_counterless_rows_only_for_supported_spare_states() {
 
 #[test]
 fn zpool_root_must_be_the_named_pool_and_cannot_be_a_group() {
-    for (pool, root) in [("tank", "root ONLINE 0 0 0"), ("logs", "logs")] {
+    for (pool, root) in [
+        ("tank", "root ONLINE 0 0 0"),
+        ("logs", "logs"),
+        ("bad pool", "bad pool ONLINE 0 0 0"),
+    ] {
         let output = format!(
             "pool: {pool}\nconfig:\n\tNAME STATE READ WRITE CKSUM\n\t{root}\n\t  /dev/one ONLINE 0 0 0\nerrors: no known data errors\n"
         );

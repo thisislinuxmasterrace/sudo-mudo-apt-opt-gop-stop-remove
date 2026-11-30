@@ -406,6 +406,70 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "requires a disposable ext4 filesystem of at most 4 gib"]
+    fn last_wipe_pass_stays_complete_when_release_wait_is_interrupted() {
+        use std::cell::RefCell;
+
+        use nix::fcntl::{FallocateFlags, fallocate};
+        use nix::sys::signal::{Signal, raise};
+
+        const CHILD: &str = "MUDO_TEST_WIPE_LAST_PASS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "wipe::tests::last_wipe_pass_stays_complete_when_release_wait_is_interrupted",
+                    "--ignored",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}{stderr}");
+            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{stderr}");
+            return;
+        }
+
+        thread_local! {
+            static HOLD: RefCell<Option<(File, i64)>> = const { RefCell::new(None) };
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let selected = Directory::open(dir.path(), false).unwrap();
+        let initial = selected.free_bytes().unwrap();
+        assert!((16 * MIB..=4 * 1024 * MIB).contains(&initial));
+        assert_eq!(
+            nix::sys::statfs::fstatfs(&selected.file)
+                .unwrap()
+                .filesystem_type(),
+            nix::sys::statfs::EXT4_SUPER_MAGIC
+        );
+        let bytes = (initial / 100 + 2 * MIB).try_into().unwrap();
+        HOLD.set(Some((tempfile::tempfile_in(dir.path()).unwrap(), bytes)));
+
+        let _guard = crate::erase::InterruptGuard::install().unwrap();
+        let outcome = crate::fault::with_hook(
+            "fsync",
+            1,
+            || {
+                HOLD.with_borrow(|held| {
+                    let (file, bytes) = held.as_ref().unwrap();
+                    fallocate(file, FallocateFlags::empty(), 0, *bytes).unwrap();
+                });
+                raise(Signal::SIGTERM).unwrap();
+            },
+            || wipe_passes(&selected, &options(1, false), Some(4096), None),
+        );
+        assert!(crate::erase::interrupted());
+        assert!(selected.free_bytes().unwrap() < initial - initial / 100 - MIB);
+        assert_eq!(outcome.unwrap().written, 4096);
+        HOLD.set(None);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
     #[ignore = "waits for the full filesystem release timeout"]
     fn release_timeout_reports_whether_another_pass_remains() {
         const CHILD: &str = "MUDO_TEST_WIPE_RELEASE_TIMEOUT_PASS";

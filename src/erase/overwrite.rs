@@ -98,20 +98,77 @@ mod tests {
     use std::fs::OpenOptions;
 
     #[cfg(unix)]
-    #[test]
-    fn a_failed_second_write_leaves_one_mib_written() {
-        const MIB: u64 = 1 << 20;
-        let mut file = tempfile::tempfile().unwrap();
-        let opts = Options {
+    fn zero_pass(quiet: bool) -> Options {
+        Options {
             passes: 1,
             zero: true,
             verbose: false,
             force: false,
             kill_holders: false,
             allow_protected: false,
-            quiet: true,
+            quiet,
             verify: false,
-        };
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "waits for the terminal progress interval"]
+    fn overwrite_progress_counts_only_the_selected_range() {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+
+        const CHILD: &str = "MUDO_TEST_OVERWRITE_PROGRESS_CHILD";
+        const MIB: u64 = 1 << 20;
+        if std::env::var_os(CHILD).is_some() {
+            let mut file = tempfile::tempfile().unwrap();
+            let range = MIB..3 * MIB;
+            let opts = zero_pass(false);
+            crate::fault::with_hook(
+                "write",
+                2,
+                || std::thread::sleep(Duration::from_millis(550)),
+                || overwrite(&mut file, std::slice::from_ref(&range), &opts, None),
+            )
+            .unwrap();
+            return;
+        }
+
+        let terminal = nix::pty::openpty(None, None).unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "erase::overwrite::tests::overwrite_progress_counts_only_the_selected_range",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("NO_COLOR", "1")
+            .stderr(Stdio::from(terminal.slave))
+            .output()
+            .unwrap();
+        let mut bytes = Vec::new();
+        let error = File::from(terminal.master)
+            .read_to_end(&mut bytes)
+            .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EIO));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let progress = String::from_utf8_lossy(&bytes);
+        assert!(output.status.success(), "{stdout}{progress}");
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{progress}");
+        assert!(
+            progress.contains("progress: 100% 2.0 mib of 2.0 mib"),
+            "{progress}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_second_write_leaves_one_mib_written() {
+        const MIB: u64 = 1 << 20;
+        let mut file = tempfile::tempfile().unwrap();
+        let opts = zero_pass(true);
         let range = 0..MIB + 1;
         let error = crate::fault::with_failure("write", 2, libc::EIO, || {
             overwrite(&mut file, std::slice::from_ref(&range), &opts, None)

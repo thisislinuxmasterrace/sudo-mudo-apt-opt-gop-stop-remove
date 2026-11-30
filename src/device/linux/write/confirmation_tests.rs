@@ -182,6 +182,40 @@ fn device_recheck_uses_the_exit_code_for_its_position() {
 
 #[test]
 #[ignore = "requires the disposable virtio mutation probe disk"]
+fn device_interruption_before_first_write_declines_the_erase() {
+    use nix::sys::signal::{Signal, raise};
+
+    const CHILD: &str = "MUDO_TEST_DEVICE_PREWRITE_INTERRUPT";
+    if std::env::var_os(CHILD).is_some() {
+        // the third disposition query is reached after the sigterm handler is installed.
+        let exit = crate::fault::with_hook(
+            "sigaction_query",
+            3,
+            || raise(Signal::SIGTERM).unwrap(),
+            || erase_probe(&[FIRST], &[]),
+        );
+        assert_eq!(exit, ExitCode::from(crate::EXIT_DECLINED));
+        return;
+    }
+
+    let pty = openpty(None, None).unwrap();
+    let mut master = File::from(pty.master);
+    writeln!(master, "{FIRST}").unwrap();
+    let output = test_child(concat!(
+        module_path!(),
+        "::device_interruption_before_first_write_declines_the_erase"
+    ))
+    .env(CHILD, "1")
+    .stdin(Stdio::from(pty.slave))
+    .output()
+    .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("aborted, nothing was erased."), "{stderr}");
+}
+
+#[test]
+#[ignore = "requires the disposable virtio mutation probe disk"]
 fn device_distinguishes_first_and_later_buffer_failures() {
     const CHILD: &str = "MUDO_TEST_DEVICE_BUFFER_FAILURE_CALL";
     if let Ok(call) = std::env::var(CHILD) {

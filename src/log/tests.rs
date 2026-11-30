@@ -1,6 +1,58 @@
 use super::*;
 use test_support::{Memory, Torn};
 
+#[cfg(target_os = "linux")]
+#[test]
+fn opened_log_reports_the_filesystem_of_its_handle() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("erase.log");
+    let log = Log::create(&path, 1).unwrap();
+    let expected = fs::metadata(&path).unwrap().dev();
+    fs::remove_file(&path).unwrap();
+
+    assert_eq!(log.filesystem_device().unwrap(), expected);
+    let memory = Log::new(&path, 1, Box::new(Memory::default()));
+    assert!(memory.filesystem_device().is_err());
+}
+
+#[test]
+fn directory_identity_omits_regular_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("file");
+    fs::write(&target, b"data").unwrap();
+
+    assert!(directory_identity(&target).unwrap().is_none());
+    assert!(directory_identity(dir.path()).unwrap().is_some());
+}
+
+#[test]
+fn relative_log_name_uses_the_current_directory_as_its_parent() {
+    let relative = Path::new("erase.log");
+    let absolute = std::env::current_dir().unwrap().join(relative);
+
+    assert_eq!(
+        log_dir_chain(relative).unwrap(),
+        log_dir_chain(&absolute).unwrap()
+    );
+}
+
+#[test]
+fn timestamp_is_sampled_from_the_current_wall_clock() {
+    let seconds = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let before = seconds();
+    let timestamp = now_secs();
+    let after = seconds();
+
+    assert!((before.min(after)..=before.max(after)).contains(&timestamp));
+}
+
 #[test]
 fn utc_time_matches_known_values() {
     assert_eq!(rfc3339_utc(0), "1970-01-01T00:00:00Z");

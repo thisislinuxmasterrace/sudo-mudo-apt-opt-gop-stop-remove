@@ -376,6 +376,7 @@ mod tests {
                 .args([
                     "--exact",
                     "wipe::tests::cancellation_of_final_release_does_not_mark_wipe_incomplete",
+                    "--nocapture",
                 ])
                 .env(CHILD, "1")
                 .output()
@@ -384,18 +385,21 @@ mod tests {
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(output.status.success(), "{stdout}{stderr}");
             assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{stderr}");
+            assert!(!stderr.contains("the space of pass"), "{stderr}");
             return;
         }
 
         use nix::sys::signal::{Signal, raise};
 
-        let _guard = crate::erase::InterruptGuard::install().unwrap();
-        raise(Signal::SIGTERM).unwrap();
-        assert!(crate::erase::check_interrupted().is_err());
         let dir = tempfile::tempdir().unwrap();
         let selected = Directory::open(dir.path(), false).unwrap();
         let opts = options(2, false);
         let mut progress = Progress::new(None, true);
+        space_given_back(&selected, 0, 1, &opts, &mut progress).unwrap();
+
+        let _guard = crate::erase::InterruptGuard::install().unwrap();
+        raise(Signal::SIGTERM).unwrap();
+        assert!(crate::erase::check_interrupted().is_err());
         let early = space_given_back(&selected, u64::MAX, 1, &opts, &mut progress);
         assert_eq!(early.unwrap_err().kind(), io::ErrorKind::Interrupted);
         space_given_back(&selected, u64::MAX, 2, &opts, &mut progress).unwrap();

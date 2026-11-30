@@ -65,6 +65,57 @@ fn denied_statx_falls_back_to_the_same_open_descriptor() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn statx_mount_id_is_available_even_without_a_spare_descriptor() {
+    const CHILD: &str = "MUDO_TEST_STATX_WITHOUT_SPARE_DESCRIPTOR";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "erase::at::tests::statx_mount_id_is_available_even_without_a_spare_descriptor",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}{stderr}");
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{stderr}");
+        return;
+    }
+
+    let file = tempfile::tempfile().unwrap();
+    let mut stat = std::mem::MaybeUninit::<libc::statx>::uninit();
+    // safety: the file owns the descriptor and stat is writable for the syscall.
+    let status = unsafe {
+        libc::statx(
+            file.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_EMPTY_PATH,
+            libc::STATX_MNT_ID,
+            stat.as_mut_ptr(),
+        )
+    };
+    if status != 0 {
+        return;
+    }
+    // safety: statx succeeded and initialized the output.
+    let stat = unsafe { stat.assume_init() };
+    if stat.stx_mask & libc::STATX_MNT_ID == 0 {
+        return;
+    }
+    let limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // safety: limit is initialized and this changes only the disposable test subprocess.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+
+    assert_eq!(mount_id_from_fdinfo(&file), None);
+    assert_eq!(mount_id(&file).unwrap(), Some(stat.stx_mnt_id));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn path_and_directory_opens_do_not_reopen_through_procfs() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("file"), b"data").unwrap();

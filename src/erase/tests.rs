@@ -41,6 +41,7 @@ fn syscall_failures_keep_the_selected_name_and_restore_its_permissions() {
         ("open", 1, true),
         ("fstatat", 1, true),
         ("openat", 1, true),
+        #[cfg(target_os = "linux")]
         ("openat", 2, true),
         ("fstat", 1, true),
         ("fchmodat", 1, true),

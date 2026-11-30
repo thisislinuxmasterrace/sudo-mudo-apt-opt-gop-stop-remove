@@ -109,6 +109,45 @@ fn char_end(text: &[u8], at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    fn reference_glob(pattern: &str, text: &str) -> bool {
+        let characters: Vec<_> = text.chars().collect();
+        let mut previous = vec![false; characters.len() + 1];
+        previous[0] = true;
+        for token in pattern.chars() {
+            let mut next = vec![false; previous.len()];
+            next[0] = token == '*' && previous[0];
+            for (index, &character) in characters.iter().enumerate() {
+                let end = index + 1;
+                next[end] = match token {
+                    '*' => previous[end] || (character != '/' && next[index]),
+                    '?' => character != '/' && previous[index],
+                    literal => character == literal && previous[index],
+                };
+            }
+            previous = next;
+        }
+        previous[characters.len()]
+    }
+
+    proptest! {
+        #[test]
+        fn glob_agrees_with_a_reference_for_utf8_paths(
+            pattern in "[abå猫/?*]{0,36}",
+            text in "[abå猫/]{0,36}",
+        ) {
+            prop_assert_eq!(glob_match(pattern.as_bytes(), text.as_bytes()), reference_glob(&pattern, &text));
+        }
+
+        #[test]
+        fn glob_accepts_non_utf8_inputs_without_panicking(
+            pattern in prop::collection::vec(any::<u8>(), 0..96),
+            text in prop::collection::vec(any::<u8>(), 0..128),
+        ) {
+            let _ = glob_match(&pattern, &text);
+        }
+    }
 
     #[test]
     fn glob_star_matches_any_run_but_not_a_slash() {

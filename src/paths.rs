@@ -25,6 +25,10 @@ pub fn read_paths(source: &Path, null: bool) -> Result<Vec<PathBuf>, String> {
         fs::read(source)
     }
     .map_err(|err| format!("{label}: could not read the list of paths: {err}"))?;
+    parse_paths(&bytes, null, &label)
+}
+
+fn parse_paths(bytes: &[u8], null: bool, label: &str) -> Result<Vec<PathBuf>, String> {
     let separator = if null { b'\0' } else { b'\n' };
     bytes
         .split(|&byte| byte == separator)
@@ -71,6 +75,44 @@ pub fn normalize(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn path_lists_round_trip_with_their_delimiter(
+            paths in prop::collection::vec("[a-zA-Z0-9 /_.-]{1,40}", 0..32),
+            nul in any::<bool>(),
+            trailing in any::<bool>(),
+        ) {
+            let mut bytes = Vec::new();
+            let mut expected = Vec::new();
+            for (index, path) in paths.into_iter().enumerate() {
+                if index != 0 {
+                    bytes.extend_from_slice(if nul { b"\0\0" } else { b"\r\n\n" });
+                }
+                let path = if nul { format!("{path}\r\n") } else { path };
+                bytes.extend_from_slice(path.as_bytes());
+                expected.push(PathBuf::from(path));
+            }
+            if trailing {
+                bytes.extend_from_slice(if nul { b"\0" } else { b"\r\n" });
+            }
+            prop_assert_eq!(parse_paths(&bytes, nul, "list").unwrap(), expected);
+        }
+
+        #[test]
+        fn arbitrary_list_bytes_produce_at_most_one_path_per_entry(
+            bytes in prop::collection::vec(any::<u8>(), 0..1024),
+            nul in any::<bool>(),
+        ) {
+            let separator = if nul { 0 } else { b'\n' };
+            let entries = bytes.iter().filter(|&&byte| byte == separator).count() + 1;
+            if let Ok(paths) = parse_paths(&bytes, nul, "list") {
+                prop_assert!(paths.len() <= entries);
+                prop_assert!(paths.iter().all(|path| !path.as_os_str().is_empty()));
+            }
+        }
+    }
 
     #[test]
     fn normalize_drops_dot_components() {

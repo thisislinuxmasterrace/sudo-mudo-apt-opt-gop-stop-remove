@@ -184,6 +184,7 @@ fn parse_row(line: &[u8]) -> Option<Row<'_>> {
     }
     let mut fields = words(text);
     fields.next()?;
+    let mut row = None;
     for state in fields {
         if !matches!(
             state,
@@ -206,14 +207,17 @@ fn parse_row(line: &[u8]) -> Option<Row<'_>> {
             || state == b"AVAIL" && tail.is_empty()
             || state == b"INUSE" && tail.starts_with(b"in use")
         {
-            return Some(Row {
+            if row.is_some() {
+                return None;
+            }
+            row = Some(Row {
                 depth,
                 name: text[..start].trim_ascii_end(),
                 class: false,
             });
         }
     }
-    None
+    row
 }
 
 fn is_counter(word: &[u8]) -> bool {

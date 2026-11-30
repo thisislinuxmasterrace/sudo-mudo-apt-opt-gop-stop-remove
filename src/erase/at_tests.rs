@@ -1,5 +1,20 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+proptest::proptest! {
+    #[test]
+    fn fdinfo_mount_ids_round_trip(id in proptest::prelude::any::<u64>()) {
+        let info = format!("pos:\t0\nflags:\t0100000\nmnt_id:\t{id}\nino:\t99\n");
+        proptest::prop_assert_eq!(parse_mount_id(&info), Some(id));
+    }
+
+    #[test]
+    fn fdinfo_uses_only_the_first_exact_mount_id_field(id in proptest::prelude::any::<u64>()) {
+        let info = format!("old_mnt_id:\t{id}\nmnt_id:\t18446744073709551616\nmnt_id:\t{id}\n");
+        proptest::prop_assert_eq!(parse_mount_id(&info), None);
+    }
+}
+
 #[test]
 fn a_transient_hidden_lookup_error_restores_the_name() {
     let dir = tempfile::tempdir().unwrap();

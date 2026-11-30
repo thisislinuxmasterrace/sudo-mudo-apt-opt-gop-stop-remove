@@ -110,9 +110,59 @@ pub(crate) fn entry_for(table: &[u8], path: &std::path::Path) -> Option<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
+
+    fn encode_path(path: &[u8]) -> Vec<u8> {
+        let mut encoded = Vec::new();
+        for &byte in path {
+            match byte {
+                b' ' => encoded.extend(b"\\040"),
+                b'\t' => encoded.extend(b"\\011"),
+                b'\n' => encoded.extend(b"\\012"),
+                b'\\' => encoded.extend(b"\\134"),
+                _ => encoded.push(byte),
+            }
+        }
+        encoded
+    }
+
+    proptest! {
+        #[test]
+        fn arbitrary_mount_tables_are_bounded(bytes in prop::collection::vec(any::<u8>(), 0..2048)) {
+            let lines = bytes.iter().filter(|&&byte| byte == b'\n').count() + 1;
+            match parse(&bytes) {
+                Ok(entries) => prop_assert!(entries.len() <= lines),
+                Err(line) => prop_assert!((1..=lines).contains(&line)),
+            }
+        }
+
+        #[test]
+        fn escaped_mount_paths_round_trip(
+            raw in prop::collection::vec(1u8..=255, 0..256),
+            major in 1u32..4096,
+            minor in any::<u32>(),
+        ) {
+            let path = [b"/".as_slice(), &raw].concat();
+            let encoded = encode_path(&path);
+            let mut table = format!("11 1 {major}:{minor} / ").into_bytes();
+            table.extend(&encoded);
+            table.extend(b" rw shared:1 - ext4 ");
+            table.extend(&encoded);
+            table.extend(b" rw,discard\n");
+            let entries = parse(&table).unwrap();
+            prop_assert_eq!(entries.len(), 1);
+            let entry = &entries[0];
+            let expected = OsStr::from_bytes(&path);
+            prop_assert_eq!(entry.point.as_os_str(), expected);
+            prop_assert_eq!(entry.source.as_os_str(), expected);
+            prop_assert_eq!(&entry.dev, &format!("{major}:{minor}"));
+            prop_assert_eq!(entry.fs_type.as_str(), "ext4");
+            prop_assert_eq!(entry.options.as_str(), "rw,discard");
+        }
+    }
 
     #[test]
     fn fields_are_read_by_position() {

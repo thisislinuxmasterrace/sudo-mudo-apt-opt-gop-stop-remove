@@ -111,16 +111,23 @@ fn zfs(path: &Path) -> Found {
         "-t",
         "filesystem",
     ]))?;
-    let dataset = mounts
+    let dataset = zfs_dataset(&path, &mounts).ok_or(Failure::Unavailable)?;
+    let snapshots = read(
+        Command::new("zfs").args(["list", "-H", "-t", "snapshot", "-o", "name", "-r", dataset]),
+    )?;
+    Ok(zfs_result(dataset, &snapshots))
+}
+
+fn zfs_dataset<'a>(path: &Path, mounts: &'a str) -> Option<&'a str> {
+    mounts
         .lines()
         .filter_map(|line| line.split_once('\t'))
         .filter(|(_, mount)| Path::new(mount).is_absolute() && path.starts_with(mount))
         .max_by_key(|(_, mount)| mount.len())
-        .ok_or(Failure::Unavailable)?
-        .0;
-    let snapshots = read(
-        Command::new("zfs").args(["list", "-H", "-t", "snapshot", "-o", "name", "-r", dataset]),
-    )?;
+        .map(|(dataset, _)| dataset)
+}
+
+fn zfs_result(dataset: &str, snapshots: &str) -> String {
     let count = snapshots
         .lines()
         .filter(|line| {
@@ -128,19 +135,111 @@ fn zfs(path: &Path) -> Found {
                 .is_some_and(|(name, _)| name == dataset)
         })
         .count();
-    Ok(if count > 0 {
+    if count > 0 {
         format!(
             "{} of zfs dataset {dataset} may keep older versions; remove them first",
             crate::ui::count(count as u64, "snapshot", "snapshots")
         )
     } else {
         format!("no snapshots of zfs dataset {dataset} found")
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write;
+
+    use proptest::prelude::*;
+
     use super::*;
+
+    proptest! {
+        #[test]
+        fn btrfs_counts_only_rows_with_the_source_parent_uuid(
+            id in 256_u64..4096,
+            suffix in 0_u64..(1 << 48),
+            direct in 0_usize..10,
+            unrelated in 0_usize..10,
+            source_first in any::<bool>(),
+        ) {
+            let source = format!("00000000-0000-0000-0000-{suffix:012x}");
+            let other = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+            let source_row = format!("ID {id} gen 1 top level 5 parent_uuid - uuid {source} path live\n");
+            let mut output = String::new();
+            if source_first {
+                output.push_str(&source_row);
+            }
+            for index in 0..direct + unrelated {
+                let child_id = id + 1 + index as u64;
+                let parent = if index < direct { source.as_str() } else { other };
+                writeln!(
+                    output,
+                    "ID {child_id} gen 2 top level 5 uuid bbbbbbbb-bbbb-bbbb-bbbb-{index:012x} parent_uuid {parent} path snap {index}"
+                ).unwrap();
+            }
+            if !source_first {
+                output.push_str(&source_row);
+            }
+            let expected = match direct {
+                0 => "no direct snapshots of its btrfs subvolume found; older snapshot ancestry is unknown".to_owned(),
+                1 => "1 direct snapshot of its btrfs subvolume may keep older versions; remove them first".to_owned(),
+                _ => format!("{direct} direct snapshots of its btrfs subvolume may keep older versions; remove them first"),
+            };
+            prop_assert_eq!(btrfs_result(id, &output), Some(expected));
+        }
+
+        #[test]
+        fn btrfs_rejects_unusable_source_rows(id in any::<u64>(), uuid in "[a-f0-9-]{1,35}") {
+            let output = format!("ID {id} gen 1 top level 5 uuid {uuid} path live");
+            prop_assert_eq!(btrfs_result(id, &output), None);
+            let output = format!("ID {id} gen 1 top level 5 uuid");
+            prop_assert_eq!(btrfs_result(id, &output), None);
+        }
+
+        #[test]
+        fn zfs_uses_the_deepest_mount_and_counts_only_its_snapshots(
+            pool in "[a-z]{1,12}",
+            component in "[a-z0-9]{1,12}",
+            count in 0_usize..10,
+            reversed in any::<bool>(),
+        ) {
+            let mount = format!("/volumes/{pool}/{component}");
+            let dataset = format!("{pool}/{component}");
+            let mut rows = [
+                format!("{pool}\t/volumes/{pool}\n"),
+                format!("{dataset}\t{mount}\n"),
+                format!("{dataset}-other\t{mount}/fi\n"),
+                format!("{pool}/unmounted\tlegacy\n"),
+                format!("{pool}/truncated\n"),
+            ];
+            if reversed {
+                rows.reverse();
+            }
+            let path = Path::new(&mount).join("file");
+            let mounts = rows.concat();
+            prop_assert_eq!(zfs_dataset(&path, &mounts), Some(dataset.as_str()));
+
+            let mut snapshots = format!("{dataset}/child@backup\n{dataset}-other@backup\n{dataset}\n");
+            for index in 0..count {
+                writeln!(snapshots, "{dataset}@backup-{index}").unwrap();
+            }
+            let expected = match count {
+                0 => format!("no snapshots of zfs dataset {dataset} found"),
+                1 => format!("1 snapshot of zfs dataset {dataset} may keep older versions; remove them first"),
+                _ => format!("{count} snapshots of zfs dataset {dataset} may keep older versions; remove them first"),
+            };
+            prop_assert_eq!(zfs_result(&dataset, &snapshots), expected);
+        }
+
+        #[test]
+        fn zfs_rejects_mount_rows_without_an_absolute_mount(
+            dataset in "[a-z]{1,12}",
+            mount in "[a-z0-9 /]{0,32}",
+        ) {
+            let output = format!("{dataset}\tinvalid{mount}\n{dataset} /mnt");
+            prop_assert_eq!(zfs_dataset(Path::new("/mnt/file"), &output), None);
+        }
+    }
 
     #[cfg(unix)]
     #[test]

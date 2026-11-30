@@ -1,0 +1,55 @@
+name: parser campaigns
+
+on:
+  push:
+    branches: [dev-0.3]
+    paths:
+      - .github/workflows/parser-campaigns.yml
+      - tests/parser-campaign.sh
+      - src/erase/streams.rs
+      - src/storage/facts/macos/**
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: parser campaigns (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - name: run native parser properties for ten minutes
+        shell: bash
+        run: |
+          binary=$(cargo test --locked --bin mudo --no-run --message-format=json |
+            jq -er 'select(.reason == "compiler-artifact" and .target.name == "mudo" and .profile.test) | .executable')
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            binary=$(cygpath -u "$binary")
+            properties=(
+              erase::streams::tests::stream_records_return_sorted_named_streams
+              erase::streams::tests::malformed_stream_records_are_rejected
+              erase::streams::tests::arbitrary_stream_record_bytes_do_not_panic
+            )
+          else
+            properties=(
+              storage::facts::macos::tests::diskutil_facts_round_trip
+              storage::facts::macos::tests::diskutil_snapshot_names_round_trip
+              storage::facts::macos::tests::diskutil_rejects_wrong_plist_schema_types
+            )
+          fi
+          pids=()
+          for property in "${properties[@]}"; do
+            bash tests/parser-campaign.sh "$binary" "$property" &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          exit "$failed"

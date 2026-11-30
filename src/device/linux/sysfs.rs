@@ -74,6 +74,20 @@ pub(super) fn read_names(dir: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn sysfs_integer_values_round_trip(value in any::<u64>(), zeros in 0usize..8) {
+            let value_text = format!("\t{}{value}\n", "0".repeat(zeros));
+            prop_assert_eq!(parse_u64(Path::new("size"), &value_text), Ok(value));
+        }
+
+        #[test]
+        fn sysfs_integer_parser_rejects_u64_overflow(value in (u64::MAX as u128 + 1)..=u128::MAX) {
+            prop_assert!(parse_u64(Path::new("size"), &value.to_string()).is_err());
+        }
+    }
 
     #[test]
     fn optional_attribute_distinguishes_missing_invalid_and_valid_values() {

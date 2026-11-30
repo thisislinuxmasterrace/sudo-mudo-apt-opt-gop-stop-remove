@@ -140,6 +140,11 @@ fn mount_id(file: &File) -> io::Result<Option<u64>> {
 #[cfg(target_os = "linux")]
 fn mount_id_from_fdinfo(file: &File) -> Option<u64> {
     let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd())).ok()?;
+    parse_mount_id(&info)
+}
+
+#[cfg(target_os = "linux")]
+fn parse_mount_id(info: &str) -> Option<u64> {
     info.lines()
         .find_map(|line| line.strip_prefix("mnt_id:"))?
         .trim()

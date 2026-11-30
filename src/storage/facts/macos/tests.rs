@@ -1,8 +1,82 @@
+use std::fmt::Write;
+
+use proptest::prelude::*;
+
 use super::*;
 
 fn xml(body: &str) -> Vec<u8> {
     format!(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0">{body}</plist>"#)
         .into_bytes()
+}
+
+proptest! {
+    #[test]
+    fn diskutil_facts_round_trip(
+        disk in 0_u16..100,
+        slice in 1_u16..100,
+        solid_state in any::<bool>(),
+        filevault in any::<bool>(),
+        apfs in any::<bool>(),
+    ) {
+        let device = format!("disk{disk}s{slice}");
+        let boolean = |value| if value { "<true/>" } else { "<false/>" };
+        let info = xml(&format!(
+            "<dict><key>DeviceIdentifier</key><string>{device}</string>\
+             <key>SolidState</key>{}<key>FileVault</key>{}</dict>",
+            boolean(solid_state),
+            boolean(filevault),
+        ));
+        let solid_state = if solid_state {
+            Evidence::reported((), Source::DiskutilSolidState)
+        } else {
+            Evidence::Unknown
+        };
+        let protection = if apfs {
+            let value = if filevault { Protection::Enabled } else { Protection::Disabled };
+            Evidence::reported(value, Source::DiskutilFileVault)
+        } else {
+            Evidence::Unknown
+        };
+        prop_assert_eq!(disk_facts(&info, &device, apfs), Some((solid_state, protection)));
+        prop_assert_eq!(disk_facts(&info, &format!("disk{disk}s{}", slice + 1), apfs), None);
+    }
+
+    #[test]
+    fn diskutil_snapshot_names_round_trip(
+        rows in proptest::collection::vec((0_u8..8, any::<bool>()), 0..16),
+    ) {
+        let mut body = "<dict><key>Snapshots</key><array>".to_owned();
+        let mut expected = BTreeSet::new();
+        for (id, alternate_key) in rows {
+            let key = if alternate_key { "SnapshotName" } else { "Name" };
+            write!(
+                body,
+                "<dict><key>{key}</key><string>sauvegarde-é&amp;{id}</string></dict>"
+            ).unwrap();
+            expected.insert(format!("sauvegarde-é&{id}"));
+        }
+        body.push_str("</array></dict>");
+        prop_assert_eq!(diskutil_snapshot_names(&xml(&body)), Some(expected));
+    }
+
+    #[test]
+    fn diskutil_rejects_wrong_plist_schema_types(
+        integer in 0_u16..1000,
+        key in prop_oneof![Just("Name"), Just("SnapshotName")],
+        wrong_value in prop_oneof![Just("<array/>"), Just("<true/>"), Just("<dict/>")],
+    ) {
+        let info = xml(&format!(
+            "<dict><key>DeviceIdentifier</key><integer>{integer}</integer></dict>"
+        ));
+        prop_assert_eq!(disk_facts(&info, &integer.to_string(), true), None);
+
+        let snapshots = xml(&format!(
+            "<dict><key>Snapshots</key><array>\
+             <dict><key>Name</key><string>valid</string></dict>\
+             <dict><key>{key}</key>{wrong_value}</dict></array></dict>"
+        ));
+        prop_assert_eq!(diskutil_snapshot_names(&snapshots), None);
+    }
 }
 
 #[test]

@@ -198,6 +198,71 @@ pub(super) fn open_named(path: &Path, base: &File) -> io::Result<(Vec<OsString>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    fn append_record(records: &mut Vec<u8>, name: &str, last: bool) {
+        const HEADER: usize = offset_of!(FILE_STREAM_INFO, StreamName);
+        let start = records.len();
+        let name_bytes = name.encode_utf16().count() * 2;
+        let record_bytes = (HEADER + name_bytes).next_multiple_of(8);
+        records.resize(start + HEADER, 0);
+        if !last {
+            records[start..start + 4].copy_from_slice(&(record_bytes as u32).to_ne_bytes());
+        }
+        records[start + 4..start + 8].copy_from_slice(&(name_bytes as u32).to_ne_bytes());
+        for code in name.encode_utf16() {
+            records.extend_from_slice(&code.to_ne_bytes());
+        }
+        records.resize(start + record_bytes, 0);
+    }
+
+    proptest! {
+        #[test]
+        fn stream_records_return_sorted_named_streams(
+            names in proptest::collection::vec("[a-zA-Z0-9_é🦀]{1,16}", 0..9),
+            extra_buffer in 0usize..64,
+        ) {
+            let mut records = Vec::new();
+            append_record(&mut records, "::$DATA", names.is_empty());
+            let mut expected = Vec::new();
+            for (index, name) in names.iter().enumerate() {
+                let name = format!(":{name}:$DATA");
+                append_record(&mut records, &name, index + 1 == names.len());
+                expected.push(OsString::from(name));
+            }
+            records.resize(records.len() + extra_buffer, 0);
+            expected.sort();
+            prop_assert_eq!(parse_records(&records).unwrap(), expected);
+        }
+
+        #[test]
+        fn malformed_stream_records_are_rejected(
+            name in "[a-z0-9]{1,16}",
+            separator in prop::sample::select(vec!['/', '\\', ':', '\0']),
+            odd_length in (0u32..32).prop_map(|n| n * 2 + 1),
+        ) {
+            let mut records = Vec::new();
+            append_record(&mut records, &format!(":{name}{separator}:$DATA"), true);
+            prop_assert!(parse_records(&records).is_err());
+
+            records.clear();
+            append_record(&mut records, &format!(":{name}:$DATA"), true);
+            let end = offset_of!(FILE_STREAM_INFO, StreamName) + (name.len() + 7) * 2;
+            prop_assert!(parse_records(&records[..end - 1]).is_err());
+            records[..4].copy_from_slice(&8u32.to_ne_bytes());
+            prop_assert!(parse_records(&records).is_err());
+            records[..4].fill(0);
+            records[4..8].copy_from_slice(&odd_length.to_ne_bytes());
+            prop_assert!(parse_records(&records).is_err());
+        }
+
+        #[test]
+        fn arbitrary_stream_record_bytes_do_not_panic(
+            records in proptest::collection::vec(any::<u8>(), 0..512),
+        ) {
+            let _ = parse_records(&records);
+        }
+    }
 
     #[test]
     fn stream_name_constants_are_the_code_units_windows_reports() {

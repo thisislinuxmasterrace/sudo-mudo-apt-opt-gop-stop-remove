@@ -55,6 +55,21 @@ pub(crate) use walk::{MAX_DEPTH, check_depth};
 #[cfg(windows)]
 pub use win::erase_path;
 
+thread_local! {
+    static PLACEHOLDERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// counts a flagged file the erase handled: removed by name only (macos) or overwritten (windows).
+/// the run and its erase share one thread, so `-f` can warn without walking the tree twice.
+pub(crate) fn note_placeholder() {
+    PLACEHOLDERS.set(PLACEHOLDERS.get() + 1);
+}
+
+/// the flagged files handled on this thread since the last call.
+pub(crate) fn take_placeholders() -> u64 {
+    PLACEHOLDERS.replace(0)
+}
+
 /// settings for one erase run.
 pub struct Options {
     pub passes: u32,

@@ -8,6 +8,7 @@ mod flash;
 mod fs_name;
 #[cfg(target_os = "linux")]
 pub(crate) mod mountinfo;
+mod placeholder;
 #[cfg(unix)]
 mod space;
 
@@ -36,6 +37,10 @@ pub(crate) use fs_name::filesystem_name as assessment_filesystem;
 pub(crate) use fs_name::filesystem_name;
 pub(crate) use fs_name::opened_filesystem_name;
 use fs_name::remote_drive;
+pub(crate) use placeholder::{
+    PlaceholderFlags, PlaceholderKind, placeholder_advice, placeholder_kind, placeholder_of,
+    placeholder_warning,
+};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use space::free_and_reserved_bytes_of_open;
 #[cfg(unix)]
@@ -129,15 +134,18 @@ pub fn warnings(paths: &[PathBuf]) -> Vec<String> {
     }
     grouped
         .into_iter()
-        .map(|(message, first, count)| {
-            let first = crate::ui::shown(first);
-            match count - 1 {
-                0 => format!("{first}: {message}"),
-                1 => format!("{first} and 1 more path: {message}"),
-                more => format!("{first} and {more} more paths: {message}"),
-            }
-        })
+        .map(|(message, first, count)| grouped_line(first, count - 1, &message))
         .collect()
+}
+
+/// `<first>[ and N more paths]: <message>`, the shape of every grouped path warning.
+fn grouped_line(first: &Path, more: usize, message: &str) -> String {
+    let first = crate::ui::shown(first);
+    match more {
+        0 => format!("{first}: {message}"),
+        1 => format!("{first} and 1 more path: {message}"),
+        more => format!("{first} and {more} more paths: {message}"),
+    }
 }
 
 const REFUSE_NETWORK: &str =

@@ -138,8 +138,15 @@ fn erase_object(
         ""
     };
     // checked before each object, so nothing new is started after a signal.
-    let result =
+    let handled =
         check_interrupted().and_then(|()| erase_entry(parent, name, st, shown, real, walk, opts));
+    if matches!(handled, Ok(Handled::NameOnly)) {
+        if let Some(log) = walk.log {
+            log.record_name_only(shown, size, &assessment);
+        }
+        return Ok(false);
+    }
+    let result = handled.map(|handled| handled == Handled::Kept);
     if result.as_ref().is_ok_and(|kept| !kept) && unlink_only {
         if let Some(log) = walk.log {
             log.record_unlinked(shown, size, &assessment);
@@ -184,6 +191,23 @@ fn inventory_stopped(
         unreachable!("the result is the inventory error")
     };
     err
+}
+
+/// what happened to an entry the erase handled without an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Handled {
+    /// overwritten as needed and removed.
+    Erased,
+    /// a file with no local data: its name was removed and nothing was written.
+    NameOnly,
+    /// kept because an entry inside is excluded by `--exclude`.
+    Kept,
+}
+
+impl Handled {
+    fn kept(kept: bool) -> Self {
+        if kept { Self::Kept } else { Self::Erased }
+    }
 }
 
 /// kind of an entry from its stat, and its size: only regular files have one.
@@ -252,7 +276,7 @@ fn erase_entry(
     real: &Path,
     walk: Walk<'_>,
     opts: &Options,
-) -> io::Result<bool> {
+) -> io::Result<Handled> {
     let kind = file_kind(st);
     super::check_depth(walk.rel)?;
     if walk.rel.as_os_str().is_empty() {
@@ -263,9 +287,9 @@ fn erase_entry(
         crate::safety::unix::check_walk_entry(st, opts.allow_protected)?;
     }
     if kind == SFlag::S_IFLNK {
-        remove_checked(parent, name, st, shown).map(|()| false)
+        remove_checked(parent, name, st, shown).map(|()| Handled::Erased)
     } else if kind == SFlag::S_IFDIR {
-        erase_dir_at(parent, name, st, shown, real, walk, opts)
+        erase_dir_at(parent, name, st, shown, real, walk, opts).map(Handled::kept)
     } else if kind == SFlag::S_IFREG {
         if running_as_root()
             && !opts.allow_protected
@@ -275,9 +299,9 @@ fn erase_entry(
             // remove redundant names without writing shared data; overwrite only the last name.
             remove_checked(parent, name, st, shown)?;
             walk.tree_links.removed(st);
-            return Ok(false);
+            return Ok(Handled::Erased);
         }
-        erase_file_at(parent, name, st, shown, opts).map(|()| false)
+        erase_file_at(parent, name, st, shown, opts)
     } else {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -435,14 +459,15 @@ pub(super) fn list_names(dir: &File) -> io::Result<Vec<CString>> {
 }
 
 /// overwrites the file's contents, then deletes it. the name is moved away first, so a file that
-/// cannot be deleted is refused before anything is overwritten.
+/// cannot be deleted is refused before anything is overwritten. a file with no local data (a macos
+/// dataless file) has nothing to overwrite: only its name is removed, and nothing is downloaded.
 fn erase_file_at(
     parent: &File,
     name: &CStr,
     st: &FileStat,
     shown: &Path,
     opts: &Options,
-) -> io::Result<()> {
+) -> io::Result<Handled> {
     check_hard_links(shown, st.st_nlink > 1, opts)?;
     // --verify reads the file back, so it needs the read bit too.
     let owner_bits = if opts.verify {
@@ -456,24 +481,81 @@ fn erase_file_at(
     } else {
         OFlag::O_WRONLY
     };
+    let mut opened = false;
     // nonblock: a fifo swapped in must not block the open. noctty: a tty swapped in must not become
     // the controlling terminal.
-    with_owner_access(
-        parent,
-        &hidden,
-        st,
-        access | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_NOCTTY | OFlag::O_CLOEXEC,
-        owner_bits,
-        |file| overwrite_hidden(file, &hidden, opts),
-    )
+    let handled = without_materializing(|| {
+        with_owner_access(
+            parent,
+            &hidden,
+            st,
+            access | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_NOCTTY | OFlag::O_CLOEXEC,
+            owner_bits,
+            |file| {
+                opened = true;
+                overwrite_hidden(file, &hidden, opts)
+            },
+        )
+    });
+    let handled = match handled {
+        // with materialization off, the open of a dataless file fails instead of downloading it.
+        Err(err) if !opened && is_no_local_data(&err) => Ok(Handled::NameOnly),
+        handled => handled,
+    }
     .map_err(|err| keep_partly_overwritten(parent, name, &hidden, shown, err))?;
-    remove_hidden(parent, name, &hidden, st, shown)
+    remove_hidden(parent, name, &hidden, st, shown)?;
+    if handled == Handled::NameOnly {
+        super::note_placeholder();
+    }
+    Ok(handled)
 }
 
-/// overwrites the contents of the renamed entry through its checked descriptor.
-fn overwrite_hidden(file: &mut File, _hidden: &CStr, opts: &Options) -> io::Result<()> {
+/// runs `action` with this thread's materialization of dataless files turned off. if the policy
+/// cannot be set, it runs as before, and opening a dataless file may download it.
+#[cfg(target_os = "macos")]
+fn without_materializing<T>(action: impl FnOnce() -> T) -> T {
+    let mut action = Some(action);
+    crate::storage::facts::without_materializing(|| action.take().map(|action| action()))
+        .flatten()
+        .unwrap_or_else(|| (action.take().expect("not run when the policy was not set"))())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn without_materializing<T>(action: impl FnOnce() -> T) -> T {
+    action()
+}
+
+/// the error an open of a dataless file returns while materialization is off.
+fn is_no_local_data(err: &io::Error) -> bool {
+    cfg!(target_os = "macos") && err.raw_os_error() == Some(libc::EDEADLK)
+}
+
+/// whether the open file reports no local data: the macos dataless flag, read from the descriptor.
+/// a file that is local when it is opened stays local while it is written, so the check cannot
+/// make the log claim an overwrite that did not happen.
+fn reports_no_local_data(file: &File) -> io::Result<bool> {
+    #[cfg(test)]
+    if crate::fault::take("dataless").is_some() {
+        return Ok(true);
+    }
+    #[cfg(target_os = "macos")]
+    let dataless = crate::storage::facts::is_dataless(fstat(file)?.st_flags);
+    #[cfg(not(target_os = "macos"))]
+    let dataless = {
+        let _ = file;
+        false
+    };
+    Ok(dataless)
+}
+
+/// overwrites the contents of the renamed entry through its checked descriptor. a file with no local
+/// data is left unwritten.
+fn overwrite_hidden(file: &mut File, _hidden: &CStr, opts: &Options) -> io::Result<Handled> {
     if !opts.allow_protected {
         check_hard_links(Path::new("opened file"), fstat(&*file)?.st_nlink > 1, opts)?;
+    }
+    if reports_no_local_data(file)? {
+        return Ok(Handled::NameOnly);
     }
     // length from the open handle, not from a second lookup.
     let len = file.metadata()?.len();
@@ -498,5 +580,5 @@ fn overwrite_hidden(file: &mut File, _hidden: &CStr, opts: &Options) -> io::Resu
             "the file changed size during the overwrite",
         ));
     }
-    Ok(())
+    Ok(Handled::Erased)
 }

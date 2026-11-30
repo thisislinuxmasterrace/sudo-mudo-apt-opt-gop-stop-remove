@@ -165,7 +165,7 @@ fn placeholder_at(path: &Path) -> Evidence<Placeholder> {
     entry_at(path).map_or(Evidence::Unknown, |entry| entry.evidence)
 }
 
-fn placeholder_flags(attributes: u32) -> Evidence<Placeholder> {
+pub(super) fn placeholder_flags(attributes: u32) -> Evidence<Placeholder> {
     let recall_on_open = attributes & FILE_ATTRIBUTE_RECALL_ON_OPEN != 0;
     let recall_on_data_access = attributes & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0;
     let offline = attributes & FILE_ATTRIBUTE_OFFLINE != 0;

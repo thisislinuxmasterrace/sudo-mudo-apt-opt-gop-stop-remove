@@ -29,6 +29,30 @@ fn is_readonly(path: &Path) -> bool {
     fs::metadata(path).unwrap().permissions().readonly()
 }
 
+/// a plain file marked offline is overwritten as before and counted for the `-f` warning.
+#[test]
+fn an_offline_file_is_overwritten_and_counted() {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("offline");
+    fs::write(&path, b"local data marked offline").unwrap();
+    let plain = dir.path().join("plain");
+    fs::write(&plain, b"local data").unwrap();
+    let wide = windows::wide_nul(path.as_os_str());
+    // safety: wide is nul-terminated, and the path belongs to the disposable test directory.
+    assert_ne!(
+        unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_OFFLINE) },
+        0
+    );
+    crate::erase::take_placeholders();
+    assert!(!erase_path(&plain, &options(), &[], None).unwrap());
+    assert_eq!(crate::erase::take_placeholders(), 0);
+    assert!(!erase_path(&path, &options(), &[], None).unwrap());
+    assert!(!path.exists());
+    assert_eq!(crate::erase::take_placeholders(), 1);
+}
+
 fn holder() -> windows::Holder {
     windows::Holder {
         pid: 0,

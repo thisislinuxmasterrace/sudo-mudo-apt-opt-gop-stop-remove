@@ -44,6 +44,8 @@ pub struct Summary {
     pub unreadable: u64,
     /// fifos, sockets and device nodes: the erase refuses them and keeps their directory.
     pub other: u64,
+    /// regular files that report a cloud or offline placeholder flag. only for the warning, not in json.
+    pub placeholders: u64,
 }
 
 #[cfg(unix)]
@@ -115,6 +117,7 @@ pub fn total(parts: &[Summary]) -> Summary {
         total.refused += part.refused;
         total.unreadable += part.unreadable;
         total.other += part.other;
+        total.placeholders += part.placeholders;
     }
     total
 }
@@ -174,6 +177,9 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
         }
     } else if file_type.is_file() {
         summary.files += 1;
+        if !crate::storage::placeholder_of(&meta).is_empty() {
+            summary.placeholders += 1;
+        }
         if erase::link_count(path, &meta) > 1 {
             summary.hard_linked += 1;
             // a file whose identity cannot be read is counted: more than once is safer than never.

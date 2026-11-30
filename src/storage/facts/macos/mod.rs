@@ -25,7 +25,9 @@ unsafe extern "C" {
     fn setiopolicy_np(kind: c_int, scope: c_int, policy: c_int) -> c_int;
 }
 
-pub(super) fn without_materializing<T>(f: impl FnOnce() -> T) -> Option<T> {
+/// runs `f` with this thread's materialization of dataless files turned off. `None` when the policy
+/// could not be read or set; `f` has not run then.
+pub(crate) fn without_materializing<T>(f: impl FnOnce() -> T) -> Option<T> {
     struct RestorePolicy(c_int);
 
     impl Drop for RestorePolicy {
@@ -74,10 +76,8 @@ pub(super) fn entry_at(path: &Path) -> Option<PlaceholderEntry> {
     let kind = stat.st_mode & libc::S_IFMT;
     Some(PlaceholderEntry {
         evidence: placeholder_flags(stat.st_flags),
-        directory: kind == libc::S_IFDIR,
         skip: !matches!(kind, libc::S_IFREG | libc::S_IFDIR),
         reparse: false,
-        device: stat.st_dev as u64,
     })
 }
 
@@ -86,8 +86,13 @@ pub(super) fn placeholder_at(path: &Path) -> Evidence<Placeholder> {
     entry_at(path).map_or(Evidence::Unknown, |entry| entry.evidence)
 }
 
-fn placeholder_flags(flags: u32) -> Evidence<Placeholder> {
-    if flags & SF_DATALESS != 0 {
+/// whether `st_flags` mark a dataless file: its data is kept only by a file provider.
+pub(crate) fn is_dataless(flags: u32) -> bool {
+    flags & SF_DATALESS != 0
+}
+
+pub(super) fn placeholder_flags(flags: u32) -> Evidence<Placeholder> {
+    if is_dataless(flags) {
         Evidence::reported(Placeholder::Dataless, Source::DarwinDatalessFlag)
     } else {
         Evidence::Unknown

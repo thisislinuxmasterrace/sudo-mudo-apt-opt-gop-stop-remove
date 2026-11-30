@@ -198,10 +198,8 @@ fn entry_classifies_symlinks_without_following_them() {
     std::os::unix::fs::symlink(dir.path(), &link).unwrap();
     let entry = entry_at(&link).unwrap();
     assert!(entry.skip);
-    assert!(!entry.directory);
     let entry = entry_at(dir.path()).unwrap();
     assert!(!entry.skip);
-    assert!(entry.directory);
 }
 
 #[test]

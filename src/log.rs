@@ -13,6 +13,10 @@ use crate::json;
 
 mod opened;
 
+/// the detail of a file with no local data: only its name was removed.
+#[cfg(unix)]
+pub(crate) const NAME_ONLY_DETAIL: &str = "cloud placeholder with no local data: name removed, nothing overwritten; the cloud copy is not erased";
+
 /// the kind of object a line is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -211,6 +215,25 @@ impl Log {
         self.record_assessed_with_passes(path, Kind::File, size, Outcome::Ok,
             "internal hard link removed; not overwritten here; remaining name scheduled for overwrite",
             Some(&assessment.unattempted()), 0);
+    }
+
+    /// records a file with no local data whose name was removed without writing anything.
+    #[cfg(unix)]
+    pub(crate) fn record_name_only(
+        &self,
+        path: &Path,
+        size: u64,
+        assessment: &crate::assessment::Assessment,
+    ) {
+        self.record_assessed_with_passes(
+            path,
+            Kind::File,
+            size,
+            Outcome::Ok,
+            NAME_ONLY_DETAIL,
+            Some(&assessment.unattempted()),
+            0,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -68,6 +68,13 @@ fn erase_within(
     let (kind, size) = meta_kind(&meta);
     let result =
         super::check_interrupted().and_then(|()| erase_kind(path, &meta, walk, opts, protected));
+    // an overwritten offline or cloud-backed file, for the warning after a `-f` run.
+    if kind == Kind::File
+        && matches!(result, Ok(false))
+        && !crate::storage::placeholder_of(&meta).is_empty()
+    {
+        super::note_placeholder();
+    }
     log_done(
         walk.log,
         path,
@@ -96,10 +103,12 @@ fn erase_kind(
             .map(|()| false);
     }
     if crate::entry::is_unsupported_reparse(meta) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "unsupported reparse point, refusing to erase it",
-        ));
+        let detail = if crate::storage::placeholder_of(meta).is_empty() {
+            "unsupported reparse point, refusing to erase it"
+        } else {
+            crate::platform::windows::PLACEHOLDER_REFUSAL
+        };
+        return Err(io::Error::new(io::ErrorKind::Unsupported, detail));
     }
     if file_type.is_dir() {
         return erase_dir(path, walk, opts, protected);

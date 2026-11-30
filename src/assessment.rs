@@ -76,6 +76,8 @@ pub(crate) struct Assessment {
     encryption: Encryption,
     /// `None` when the object was not looked at for other copies.
     copies: Option<Vec<Found>>,
+    /// cloud or offline placeholder flags from metadata; empty when none is reported.
+    placeholder: storage::PlaceholderFlags,
 }
 
 impl Assessment {
@@ -112,6 +114,7 @@ impl Assessment {
                 compression: Compression::Unknown,
                 encryption: Encryption::NotChecked,
                 copies: None,
+                placeholder: storage::PlaceholderFlags::default(),
             };
         }
         // special objects are refused by the erase; do not open them for advisory facts.
@@ -124,7 +127,8 @@ impl Assessment {
                 false,
                 false,
                 None,
-            );
+            )
+            .with_placeholder(storage::placeholder_of(meta));
         }
         let (filesystem, medium, compression, encryption) = facts;
         let copies = Some(copies::find(path, meta));
@@ -137,6 +141,20 @@ impl Assessment {
             meta.is_file(),
             copies,
         )
+        .with_placeholder(storage::placeholder_of(meta))
+    }
+
+    /// records placeholder flags read from metadata, with one reason when any is set.
+    pub(crate) fn with_placeholder(mut self, flags: storage::PlaceholderFlags) -> Self {
+        if !flags.is_empty() {
+            self.reasons.push("placeholder flag reported: the data may be kept only by a cloud or storage service, outside this erase");
+        }
+        self.placeholder = flags;
+        self
+    }
+
+    pub(crate) fn placeholder(&self) -> storage::PlaceholderFlags {
+        self.placeholder
     }
 
     pub(crate) fn encryption(&self) -> Encryption {
@@ -217,6 +235,7 @@ impl Assessment {
             compression,
             encryption,
             copies,
+            placeholder: storage::PlaceholderFlags::default(),
         }
     }
 
@@ -229,6 +248,7 @@ impl Assessment {
             compression: Compression::Unknown,
             encryption: Encryption::NotChecked,
             copies: None,
+            placeholder: storage::PlaceholderFlags::default(),
         }
     }
 
@@ -285,7 +305,19 @@ impl Assessment {
             json::push_path_fields(out, &copy.path);
             out.push('}');
         }
-        out.push_str("]}");
+        out.push(']');
+        // present only when a flag is reported: absence does not prove the data is local.
+        if !self.placeholder.is_empty() {
+            out.push_str(",\"placeholder\":[");
+            for (i, name) in self.placeholder.names().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json::push_str(out, name);
+            }
+            out.push(']');
+        }
+        out.push('}');
     }
 }
 
@@ -338,8 +370,15 @@ fn storage_facts(path: &Path, meta: &Metadata) -> StorageFacts {
     )
 }
 
+/// the open, fstat and fstatfs run with materialization off, so a dataless file is never downloaded
+/// for its facts: its open either needs no data or fails, which leaves the facts unknown.
 #[cfg(target_os = "macos")]
 fn storage_facts(path: &Path, meta: &Metadata) -> StorageFacts {
+    storage::facts::without_materializing(|| opened_facts(path, meta)).unwrap_or(NO_FACTS)
+}
+
+#[cfg(target_os = "macos")]
+fn opened_facts(path: &Path, meta: &Metadata) -> StorageFacts {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
     let Ok(file) = std::fs::OpenOptions::new()

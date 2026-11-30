@@ -4,13 +4,11 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "macos", windows))]
-mod walk;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(any(target_os = "macos", windows))]
-pub(crate) use walk::{PlaceholderTally, count_placeholders};
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{is_dataless, without_materializing};
 
 use std::path::Path;
 #[cfg(unix)]
@@ -86,11 +84,10 @@ pub(crate) enum Placeholder {
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) struct PlaceholderEntry {
     pub(crate) evidence: Evidence<Placeholder>,
+    #[cfg(windows)]
     pub(crate) directory: bool,
     pub(crate) skip: bool,
     pub(crate) reparse: bool,
-    #[cfg(target_os = "macos")]
-    pub(crate) device: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -151,4 +148,19 @@ pub(crate) fn placeholder_entry_at(path: &Path) -> Option<PlaceholderEntry> {
 #[cfg(windows)]
 pub(crate) fn placeholder_entry_at(path: &Path) -> Option<PlaceholderEntry> {
     windows::entry_at(path)
+}
+
+/// the placeholder flags in metadata the caller already holds, without another lookup.
+#[cfg(target_os = "macos")]
+pub(crate) fn placeholder_in(meta: &std::fs::Metadata) -> Evidence<Placeholder> {
+    use std::os::macos::fs::MetadataExt;
+
+    macos::placeholder_flags(meta.st_flags())
+}
+
+#[cfg(windows)]
+pub(crate) fn placeholder_in(meta: &std::fs::Metadata) -> Evidence<Placeholder> {
+    use std::os::windows::fs::MetadataExt;
+
+    windows::placeholder_flags(meta.file_attributes())
 }

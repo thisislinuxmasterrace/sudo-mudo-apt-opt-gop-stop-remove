@@ -226,6 +226,122 @@ fn erase_stops_after_a_log_line_cannot_be_written() {
     assert_eq!(fs::read_dir(&tree).unwrap().count(), 2);
 }
 
+/// erases `path` with the given fault armed and returns the log text.
+#[cfg(unix)]
+fn erase_logged_with_failure(
+    path: &Path,
+    call: &'static str,
+    nth: usize,
+    code: i32,
+) -> (io::Result<bool>, String) {
+    let memory = Memory::default();
+    let log = Log::new(Path::new("erase.log"), 3, Box::new(memory.clone()));
+    let result = crate::fault::with_failure(call, nth, code, || {
+        super::erase_path(path, &options(3), &[], Some(&log))
+    });
+    (result, memory.text())
+}
+
+/// a file whose open descriptor reports no local data keeps its contents: only the name goes.
+#[cfg(unix)]
+#[test]
+fn a_file_with_no_local_data_loses_only_its_name() {
+    use std::io::Read;
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = b"kept only by the provider";
+    let path = write_file(dir.path(), "data", data);
+    // a descriptor opened before the erase still reads the same bytes when nothing was written.
+    let mut before = fs::File::open(&path).unwrap();
+    super::take_placeholders();
+
+    let (result, text) = erase_logged_with_failure(&path, "dataless", 1, 0);
+
+    assert!(!result.unwrap());
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    let mut read = Vec::new();
+    before.read_to_end(&mut read).unwrap();
+    assert_eq!(read, data);
+    assert_eq!(super::take_placeholders(), 1);
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains("\"kind\":\"file\""), "{text}");
+    assert!(
+        text.contains("\"size\":25,\"passes\":0,\"result\":\"ok\""),
+        "{text}"
+    );
+    assert!(text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
+    assert!(text.contains("object contents are not scheduled for overwrite"));
+
+    // inside a tree the directory is removed as usual and gets its own line.
+    let tree = dir.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    write_file(&tree, "only", data);
+    let (result, text) = erase_logged_with_failure(&tree, "dataless", 1, 0);
+    assert!(!result.unwrap());
+    assert!(!tree.exists());
+    assert_eq!(super::take_placeholders(), 1);
+    assert_eq!(
+        text.matches("\"passes\":0,\"result\":\"ok\"").count(),
+        2,
+        "{text}"
+    );
+    assert_eq!(
+        text.matches(crate::log::NAME_ONLY_DETAIL).count(),
+        1,
+        "{text}"
+    );
+
+    // an ordinary file is overwritten and counts nothing.
+    let plain = write_file(dir.path(), "plain", data);
+    let memory = Memory::default();
+    let log = Log::new(Path::new("erase.log"), 3, Box::new(memory.clone()));
+    assert!(!super::erase_path(&plain, &options(3), &[], Some(&log)).unwrap());
+    assert_eq!(super::take_placeholders(), 0);
+    assert!(
+        memory
+            .text()
+            .contains("\"passes\":3,\"result\":\"ok\",\"detail\":\"\"")
+    );
+}
+
+/// with materialization off, macos fails the open of a dataless file instead of downloading it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_dataless_open_failure_removes_only_the_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_file(dir.path(), "data", b"evicted");
+    super::take_placeholders();
+
+    let (result, text) = erase_logged_with_failure(&path, "openat", 1, libc::EDEADLK);
+
+    assert!(!result.unwrap());
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert_eq!(super::take_placeholders(), 1);
+    assert!(text.contains("\"passes\":0,\"result\":\"ok\""), "{text}");
+    assert!(text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
+}
+
+/// elsewhere the same error is an ordinary failure that keeps the file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_deadlock_error_on_linux_keeps_the_file() {
+    for nth in [1, 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let data = b"local data";
+        let path = write_file(dir.path(), "data", data);
+        super::take_placeholders();
+
+        let (result, text) = erase_logged_with_failure(&path, "openat", nth, libc::EDEADLK);
+
+        assert!(result.is_err(), "{nth}");
+        assert_eq!(fs::read(&path).unwrap(), data, "{nth}");
+        assert_eq!(super::take_placeholders(), 0, "{nth}");
+        assert!(!text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
+    }
+}
+
 #[test]
 fn erase_removes_file_without_leaving_entries() {
     let dir = tempfile::tempdir().unwrap();

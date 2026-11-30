@@ -54,6 +54,96 @@ fn unreadable_object_is_unknown() {
     assert_eq!(assessment.medium, Medium::Unknown);
 }
 
+const PLACEHOLDER_REASON: &str = "placeholder flag reported";
+
+fn local_file() -> Assessment {
+    Assessment::from_facts(
+        Some("apfs".to_owned()),
+        Medium::Unknown,
+        Compression::Unknown,
+        Encryption::NotChecked,
+        false,
+        true,
+        Some(Vec::new()),
+    )
+}
+
+#[test]
+fn no_placeholder_flag_adds_no_field_and_no_reason() {
+    let assessment = local_file().with_placeholder(storage::PlaceholderFlags::default());
+    let mut fields = String::new();
+    assessment.write_fields(&mut fields);
+    assert!(!fields.contains("placeholder"), "{fields}");
+    assert!(fields.ends_with("\"copies\":[]}"), "{fields}");
+    assert_eq!(assessment, local_file());
+}
+
+#[test]
+fn placeholder_flags_are_listed_in_fixed_order_with_one_reason() {
+    let flags = storage::PlaceholderFlags {
+        offline: true,
+        recall_on_data_access: true,
+        ..storage::PlaceholderFlags::default()
+    };
+    let assessment = local_file().with_placeholder(flags);
+    let mut fields = String::new();
+    assessment.write_fields(&mut fields);
+    assert!(
+        fields.ends_with("\"copies\":[],\"placeholder\":[\"recall_on_data_access\",\"offline\"]}"),
+        "{fields}"
+    );
+    assert_eq!(assessment.line().matches(PLACEHOLDER_REASON).count(), 1);
+    assert_eq!(assessment.placeholder(), flags);
+    // an entry that is not scheduled for overwrite keeps its flags.
+    let mut unattempted = String::new();
+    assessment.unattempted().write_fields(&mut unattempted);
+    assert!(unattempted.contains("\"placeholder\":[\"recall_on_data_access\",\"offline\"]"));
+    let dataless = local_file().with_placeholder(storage::PlaceholderFlags {
+        dataless: true,
+        ..storage::PlaceholderFlags::default()
+    });
+    let mut fields = String::new();
+    dataless.write_fields(&mut fields);
+    assert!(
+        fields.contains(",\"placeholder\":[\"dataless\"]}"),
+        "{fields}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn links_never_report_placeholder_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink("missing", &link).unwrap();
+    let assessment = Assessment::for_path(&link, &std::fs::symlink_metadata(&link).unwrap());
+    assert!(assessment.placeholder().is_empty());
+    assert!(!assessment.line().contains(PLACEHOLDER_REASON));
+}
+
+/// the guard leaves an ordinary file's facts as they were, and restores the thread's policy.
+#[cfg(target_os = "macos")]
+#[test]
+fn storage_facts_under_the_materialization_guard_still_report_the_filesystem() {
+    unsafe extern "C" {
+        fn getiopolicy_np(kind: std::ffi::c_int, scope: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    // darwin sys/resource.h: IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD.
+    // safety: the type and scope select the current thread's dataless-file policy.
+    let policy = || unsafe { getiopolicy_np(3, 1) };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, b"data").unwrap();
+    let meta = std::fs::symlink_metadata(&file).unwrap();
+    let before = policy();
+    let facts = storage_facts(&file, &meta);
+    assert_eq!(policy(), before);
+    assert!(facts.0.is_some(), "the filesystem is reported");
+    let assessment = Assessment::for_path(&file, &meta);
+    assert_eq!(assessment.filesystem(), facts.0.as_deref());
+    assert!(assessment.placeholder().is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn special_objects_do_not_supply_storage_facts() {

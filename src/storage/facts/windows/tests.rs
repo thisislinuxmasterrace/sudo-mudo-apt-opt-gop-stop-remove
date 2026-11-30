@@ -97,7 +97,7 @@ fn native_offline_attribute_is_observed_without_reading_file_contents() {
         0
     );
     let evidence = placeholder_at(&file);
-    let tally = super::super::count_placeholders(&[dir.path().to_path_buf()], true, &[]);
+    let in_metadata = super::super::placeholder_in(&std::fs::symlink_metadata(&file).unwrap());
     // safety: reset the same disposable file so the temporary directory can be removed normally.
     assert_ne!(
         unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_NORMAL) },
@@ -114,9 +114,7 @@ fn native_offline_attribute_is_observed_without_reading_file_contents() {
             Source::FindAttributes
         )
     );
-    assert_eq!(tally.entries_inspected, 2);
-    assert_eq!(tally.placeholders, 1);
-    assert!(!tally.incomplete_walk);
+    assert_eq!(in_metadata, evidence);
 }
 
 #[test]

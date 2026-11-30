@@ -107,6 +107,10 @@ fn only_shown(shown: &[Holder], current: &[Holder]) -> bool {
     })
 }
 
+/// the refusal of a reparse point that reports a cloud or offline placeholder flag.
+pub(crate) const PLACEHOLDER_REFUSAL: &str =
+    "cloud or offline placeholder, refusing to erase it; delete it through its service";
+
 /// opens `path` for overwriting, with read, write and delete access.
 pub fn open_for_erase(path: &Path) -> io::Result<File> {
     // open the entry itself, not a link it may have been replaced with since the check
@@ -118,7 +122,11 @@ pub fn open_for_erase(path: &Path) -> io::Result<File> {
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)
     )?;
-    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+    let meta = file.metadata()?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        if !crate::storage::placeholder_of(&meta).is_empty() {
+            return Err(io::Error::other(PLACEHOLDER_REFUSAL));
+        }
         return Err(io::Error::other(
             "entry is a link or reparse point (for example a cloud file), refusing to overwrite it",
         ));

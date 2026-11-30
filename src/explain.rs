@@ -21,8 +21,6 @@ pub(crate) struct Targets<'a> {
 pub(crate) struct StorageObservations {
     /// one observation per explicitly selected path, in argument order.
     pub(crate) entries: Vec<crate::assessment::StorageObservation>,
-    #[cfg(any(target_os = "macos", windows))]
-    pub(crate) placeholders: storage::facts::PlaceholderTally,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -34,12 +32,6 @@ pub(crate) fn observe_storage(targets: &Targets<'_>) -> StorageObservations {
             .iter()
             .map(|path| crate::assessment::observe_storage(path))
             .collect(),
-        #[cfg(any(target_os = "macos", windows))]
-        placeholders: storage::facts::count_placeholders(
-            targets.paths,
-            targets.recursive,
-            targets.excludes,
-        ),
     }
 }
 
@@ -54,6 +46,7 @@ const LISTED_BACKUPS: usize = 5;
 /// limits last.
 pub(crate) fn lines(targets: &Targets<'_>, entries: &[EntryAssessment]) -> Vec<String> {
     let mut lines = storage_advice(entries);
+    lines.extend(placeholder_advice(entries, storage::placeholder_kind()));
     lines.extend(copy_advice(targets, entries));
     for path in targets.paths {
         lines.extend(crate::snapshots::explain(path));
@@ -152,6 +145,17 @@ fn storage_advice(entries: &[EntryAssessment]) -> Vec<String> {
         lines.push("  - fuse or unrecognized filesystem: writes may go to a remote service. find out what is behind it before relying on an overwrite.".to_owned());
     }
     lines
+}
+
+/// one line when any entry reports a cloud or offline placeholder flag, however many do.
+fn placeholder_advice(
+    entries: &[EntryAssessment],
+    kind: storage::PlaceholderKind,
+) -> Option<String> {
+    entries
+        .iter()
+        .any(|entry| !entry.assessment.placeholder().is_empty())
+        .then(|| storage::placeholder_advice(kind).to_owned())
 }
 
 /// other copies found near the entries, named by their paths. a backup that this run erases is left out.
@@ -428,6 +432,60 @@ mod tests {
             [GENERAL.to_owned()]
         );
         assert!(GENERAL.contains("nothing printed here proves"));
+    }
+
+    #[test]
+    fn flagged_entries_get_one_placeholder_line_before_the_general_note() {
+        let flagged = |flags| EntryAssessment {
+            path: PathBuf::from("x"),
+            assessment: entry("ext4", Medium::Rotational)
+                .assessment
+                .with_placeholder(flags),
+        };
+        let offline = storage::PlaceholderFlags {
+            offline: true,
+            ..storage::PlaceholderFlags::default()
+        };
+        let dataless = storage::PlaceholderFlags {
+            dataless: true,
+            ..storage::PlaceholderFlags::default()
+        };
+        let entries = [
+            flagged(offline),
+            entry("ext4", Medium::Rotational),
+            flagged(dataless),
+        ];
+        for (kind, text) in [
+            (
+                storage::PlaceholderKind::NoLocalData,
+                "  - cloud placeholders (macos dataless files):",
+            ),
+            (
+                storage::PlaceholderKind::MayRecall,
+                "  - files marked offline or recall on access:",
+            ),
+        ] {
+            let line = placeholder_advice(&entries, kind).unwrap();
+            assert!(line.starts_with(text), "{line}");
+            assert_eq!(line, storage::placeholder_advice(kind));
+            assert_eq!(
+                placeholder_advice(&[entry("ext4", Medium::Rotational)], kind),
+                None
+            );
+        }
+        let targets = Targets {
+            paths: &[],
+            recursive: false,
+            excludes: &[],
+        };
+        let lines = lines(&targets, &entries);
+        assert_eq!(
+            lines,
+            [
+                storage::placeholder_advice(storage::placeholder_kind()).to_owned(),
+                GENERAL.to_owned()
+            ]
+        );
     }
 
     #[test]

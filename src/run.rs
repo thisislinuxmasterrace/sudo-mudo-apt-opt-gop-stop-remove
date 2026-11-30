@@ -125,6 +125,18 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     } else {
         None
     };
+    // the preview walk counts flagged files; a `-f` run without it counts them during the erase.
+    if let Some(parts) = &counted {
+        let flagged: Vec<_> = paths
+            .iter()
+            .zip(parts)
+            .map(|(path, part)| (path.as_path(), part.placeholders))
+            .collect();
+        warnings.extend(
+            storage::placeholder_warning(storage::placeholder_kind(), &flagged)
+                .map(|warning| format!("warning: {warning}")),
+        );
+    }
     let total = counted.as_deref().map(preview::total);
     let summary = total
         .as_ref()
@@ -213,6 +225,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     let mut failed = false;
     let mut erased = 0;
     let mut kept = 0;
+    let mut flagged: Vec<(&Path, u64)> = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         if log_file.as_ref().is_some_and(|log| log.failed()) {
             crate::ui::failure!(
@@ -224,6 +237,9 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             if index == 0 {
                 crate::ui::message!(warning, "aborted, nothing was erased.");
                 return ExitCode::from(EXIT_DECLINED);
+            }
+            if counted.is_none() {
+                warn_erased_placeholders(&flagged);
             }
             crate::ui::failure!(
                 "interrupted: {}: not erased, the remaining paths were skipped",
@@ -239,6 +255,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
                 crate::ui::count(cli.passes.into(), "pass", "passes")
             );
         }
+        erase::take_placeholders();
         #[cfg(unix)]
         let result = erase::erase_selected(
             path,
@@ -249,6 +266,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         );
         #[cfg(not(unix))]
         let result = erase::erase_path(path, opts, &cli.exclude, log_file.as_ref());
+        flagged.push((path, erase::take_placeholders()));
         match &result {
             Ok(false) => erased += 1,
             Ok(true) => kept += 1,
@@ -256,6 +274,9 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         }
         if let Err(err) = result {
             if err.kind() == std::io::ErrorKind::Interrupted {
+                if counted.is_none() {
+                    warn_erased_placeholders(&flagged);
+                }
                 if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
                     crate::ui::failure!(
                         "interrupted: {}: an entry may be partly overwritten, the rest was kept",
@@ -281,11 +302,22 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
 
     // a line that could not be written leaves its object erased without a line: that is not a success.
     let failed = failed || log_file.as_ref().is_some_and(|log| log.failed());
+    if counted.is_none() {
+        warn_erased_placeholders(&flagged);
+    }
     crate::ui::result(paths, erased, kept, failed, cli.quiet, !cli.force);
     if failed {
         ExitCode::from(EXIT_INCOMPLETE)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+/// without a preview, flagged files are only known after the erase. one line for the whole run, shown
+/// with -q like the other path warnings.
+fn warn_erased_placeholders(flagged: &[(&Path, u64)]) {
+    if let Some(warning) = storage::placeholder_warning(storage::placeholder_kind(), flagged) {
+        crate::ui::message!(warning, "warning: {warning}");
     }
 }
 

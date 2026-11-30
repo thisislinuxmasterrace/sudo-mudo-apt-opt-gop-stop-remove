@@ -107,4 +107,28 @@ mod tests {
         assert!(!overlaps(&partition_target, &sibling, disk));
         assert!(!overlaps(&disk_target, other_disk, other_disk));
     }
+
+    #[test]
+    fn log_on_an_unidentified_filesystem_is_refused() {
+        let nonexistent = nix::sys::stat::makedev(65_535, 65_535);
+        let error = check_log_device("erase.log", nonexistent, &[]).unwrap_err();
+        assert!(error.contains("could not identify a block device for the log"));
+    }
+
+    #[test]
+    fn a_log_without_an_open_file_is_refused() {
+        let path = Path::new("erase.log");
+        let log = log::Log::new(path, 1, Box::new(log::test_support::Memory::default()));
+        let error = check_open_log(path, &log, &[]).unwrap_err();
+        assert!(error.contains("log has no file"));
+    }
+
+    #[test]
+    fn log_location_under_a_selected_directory_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().to_path_buf();
+        let log = target.join("erase.log");
+        let error = check_log(&log, &[target], &[]).unwrap_err();
+        assert!(error.contains("the log would be erased with"));
+    }
 }

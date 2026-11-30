@@ -132,6 +132,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn verification_preserves_an_interruption_error() {
+        const CHILD: &str = "MUDO_TEST_VERIFY_INTERRUPTION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "erase::interrupt::tests::verification_preserves_an_interruption_error",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}{stderr}");
+            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{stderr}");
+            return;
+        }
+
+        assert!(!raise_interrupt());
+        let mut file = tempfile::tempfile().unwrap();
+        let error =
+            crate::verify::check(&mut file, &crate::verify::Expected::new(true), 1).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(error.to_string(), "interrupted by signal");
+    }
+
+    #[test]
     fn second_signal_is_the_call_that_finds_the_flag_set() {
         let flag = AtomicBool::new(false);
 

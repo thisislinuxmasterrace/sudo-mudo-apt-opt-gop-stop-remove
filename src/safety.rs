@@ -370,6 +370,40 @@ mod tests {
         assert!(target.exists());
     }
 
+    #[test]
+    fn symlink_location_canonicalizes_its_parent_and_keeps_its_name() {
+        let name = Path::new("link");
+        let current = fs::canonicalize(".").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let parent = fs::canonicalize(dir.path()).unwrap();
+
+        assert_eq!(location_of(name, true).unwrap(), current.join(name));
+        assert_eq!(
+            location_of(&dir.path().join(name), true).unwrap(),
+            parent.join(name)
+        );
+    }
+
+    #[test]
+    fn subtree_and_exact_roots_cover_different_paths_even_without_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let subtree = [dir.path().join("subtree")];
+        let exact = [dir.path().join("exact")];
+
+        assert!(covered_by(&subtree[0].join("child"), &subtree, &exact));
+        assert!(covered_by(&exact[0], &subtree, &exact));
+        assert!(!covered_by(&exact[0].join("child"), &subtree, &exact));
+    }
+
+    #[test]
+    fn home_protection_applies_to_the_account_directory_itself() {
+        let home = fs::canonicalize(std::env::home_dir().unwrap()).unwrap();
+        let dir = tempfile::tempdir_in(&home).unwrap();
+
+        assert!(is_home(&home));
+        assert!(!is_home(dir.path()));
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_socket_even_when_protected_paths_are_allowed() {

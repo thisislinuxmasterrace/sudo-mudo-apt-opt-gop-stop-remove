@@ -98,5 +98,41 @@ mod tests {
         assert!(read_optional_u64(&path).is_err());
         fs::write(&path, "42\n").unwrap();
         assert_eq!(read_optional_u64(&path).unwrap(), Some(42));
+        assert!(read_optional_u64(dir.path()).is_err());
+    }
+
+    #[test]
+    fn partition_resolves_to_the_disk_and_disk_resolves_to_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("sdb");
+        let partition = disk.join("sdb1");
+        fs::create_dir_all(&partition).unwrap();
+        fs::write(partition.join("partition"), "1\n").unwrap();
+
+        assert_eq!(sys_disk(&disk).unwrap(), disk);
+        assert_eq!(sys_disk(&partition).unwrap(), disk);
+    }
+
+    #[test]
+    fn sector_count_converts_to_bytes_and_rejects_overflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let size = dir.path().join("size");
+        fs::write(&size, "3\n").unwrap();
+        assert_eq!(read_sectors(dir.path()).unwrap(), 1536);
+
+        fs::write(size, u64::MAX.to_string()).unwrap();
+        assert!(read_sectors(dir.path()).is_err());
+    }
+
+    #[test]
+    fn directory_inventory_distinguishes_entries_from_missing_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("dm-0")).unwrap();
+        fs::create_dir(dir.path().join("dm-1")).unwrap();
+        let mut names = read_names(dir.path()).unwrap();
+        names.sort_unstable();
+
+        assert_eq!(names, ["dm-0", "dm-1"]);
+        assert!(read_names(&dir.path().join("missing")).is_err());
     }
 }

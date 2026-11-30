@@ -235,6 +235,42 @@ mod tests {
     }
 
     #[test]
+    fn keyed_words_match_reference_vectors() {
+        let stream = Expected {
+            key: [
+                0x0123_4567_89ab_cdef,
+                0xfedc_ba98_7654_3210,
+                0x4849_5051_5253_5455,
+                0xc3c4_c5c6_c7c8_c9ca,
+            ],
+            zero: false,
+        };
+
+        assert_eq!(stream.word(0), 0x1306_c136_75f0_f3d3);
+        assert_eq!(stream.word(1), 0xa327_60d3_1712_57da);
+        assert_eq!(stream.word(301), 0x8c2a_6846_7965_ac1e);
+    }
+
+    #[test]
+    fn read_failure_retains_its_kind_and_gets_verification_context() {
+        #[cfg(unix)]
+        let failure = libc::EIO;
+        #[cfg(windows)]
+        let failure = windows_sys::Win32::Foundation::ERROR_CRC as i32;
+
+        let mut file = tempfile::tempfile().unwrap();
+        let error =
+            crate::fault::with_failure("read", 1, failure, || check(&mut file, &expected(3), 1))
+                .unwrap_err();
+        assert_eq!(error.kind(), io::Error::from_raw_os_error(failure).kind());
+        assert!(
+            error
+                .to_string()
+                .starts_with("verify could not read the file back:")
+        );
+    }
+
+    #[test]
     fn byte_depends_only_on_its_offset() {
         let stream = expected(3);
         let whole = bytes(&stream, 0, 5000);

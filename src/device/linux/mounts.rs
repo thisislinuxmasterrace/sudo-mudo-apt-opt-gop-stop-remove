@@ -77,6 +77,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn current_mount_table_contains_the_namespace_root() {
+        let mounts = read_mounts().unwrap();
+        assert!(mounts.iter().any(|mount| mount.point == Path::new("/")));
+    }
+
+    #[test]
     fn mountinfo_fields_are_read_by_position() {
         let table = b"36 35 8:17 / /mnt/my\\040disk rw,relatime shared:1 - ext4 /dev/sdb1 rw\n";
 

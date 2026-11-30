@@ -247,6 +247,56 @@ mod tests {
     }
 
     #[test]
+    fn buffered_writes_fit_full_logical_blocks() {
+        for logical in [512, 4096, 8192] {
+            let mut buffer = buffer_for(logical as u64).unwrap();
+            let bytes = buffer.as_mut_slice();
+
+            assert!(bytes.len() >= logical);
+            assert!(bytes.len().is_multiple_of(logical));
+            assert!(bytes.as_ptr().addr().is_multiple_of(ALIGN.max(logical)));
+        }
+    }
+
+    #[test]
+    fn block_dispatch_refuses_a_regular_file_before_writing() {
+        use std::ffi::OsStr;
+        use std::fs;
+        use std::process::ExitCode;
+
+        use clap::Parser;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data");
+        fs::write(&path, b"original").unwrap();
+        let cli = crate::cli::Cli::try_parse_from([OsStr::new("mudo"), path.as_os_str()]).unwrap();
+
+        let exit = super::super::erase(&cli.paths, &cli, &options(1));
+        assert_eq!(exit, ExitCode::from(crate::EXIT_INVALID));
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+    }
+
+    #[test]
+    fn checked_open_rejects_non_block_descriptors_even_with_the_same_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("replaced");
+        std::fs::write(&path, b"original").unwrap();
+        let target = Target {
+            shown: path.clone(),
+            path: path.clone(),
+            typed: path.to_str().unwrap().to_owned(),
+            name: "disk".to_owned(),
+            sys: dir.path().join("disk"),
+            partition: false,
+            rdev: 0,
+        };
+
+        let error = open_for_write(&target, false).unwrap_err();
+        assert!(error.ends_with("the device changed while it was opened"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    }
+
+    #[test]
     fn failed_check_stops_before_second_pass() {
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(&[42; 16]).unwrap();
@@ -280,6 +330,36 @@ mod tests {
         })
         .unwrap();
         assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn final_partial_chunk_stops_at_the_selected_length() {
+        use std::io::Read;
+
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&[42; 24]).unwrap();
+        let opts = Options {
+            zero: true,
+            ..options(1)
+        };
+        overwrite(&mut file, 18, &mut [0; 8], &opts, |_| Ok(())).unwrap();
+
+        let mut contents = Vec::new();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.read_to_end(&mut contents).unwrap();
+        assert_eq!(contents.len(), 24);
+        assert_eq!(contents[..18], [0; 18]);
+        assert_eq!(contents[18..], [42; 6]);
+    }
+
+    #[test]
+    fn size_query_returns_the_end_and_restores_the_start() {
+        let mut file = tempfile::tempfile().unwrap();
+        file.set_len(19).unwrap();
+        file.seek(SeekFrom::Start(8)).unwrap();
+
+        assert_eq!(device_size(&mut file).unwrap(), 19);
+        assert_eq!(file.stream_position().unwrap(), 0);
     }
 
     #[test]

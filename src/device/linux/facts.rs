@@ -249,6 +249,10 @@ pub(super) fn layout_error(facts: &Facts) -> Option<String> {
 }
 
 #[cfg(test)]
+#[path = "facts/inspection_tests.rs"]
+mod inspection_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -379,5 +383,78 @@ mod tests {
 
         assert!(layout_error(&odd).is_some());
         assert!(layout_error(&bad_block).is_some());
+    }
+
+    #[test]
+    fn unsupported_block_sizes_are_refused_even_on_aligned_volumes() {
+        for logical_block in [256, 3072, 1 << 21] {
+            let unsupported = Facts {
+                size: 4 * logical_block,
+                logical_block,
+                ..facts()
+            };
+            let error = layout_error(&unsupported).unwrap();
+            assert!(error.starts_with(&format!("logical block size {logical_block} ")));
+        }
+    }
+
+    #[test]
+    fn disk_summary_attributes_mounts_to_their_own_partitions() {
+        let dir = tempfile::tempdir().unwrap();
+        let sys = dir.path().join("sdb");
+        let identity = sys.join("device");
+        std::fs::create_dir_all(&identity).unwrap();
+        std::fs::write(identity.join("model"), "fixture-model\n").unwrap();
+        std::fs::write(identity.join("serial"), "fixture-serial\n").unwrap();
+        let mut target = Target {
+            shown: "/dev/disk/by-id/fixture".into(),
+            path: "/dev/sdb".into(),
+            typed: "/dev/disk/by-id/fixture".to_owned(),
+            name: "sdb".to_owned(),
+            sys,
+            partition: false,
+            rdev: 0,
+        };
+        let mut evidence = facts();
+        evidence.partitions = ["sdb1", "sdb2"]
+            .into_iter()
+            .map(|name| Partition {
+                name: name.to_owned(),
+                start_sector: 0,
+                size: 1024,
+            })
+            .collect();
+        evidence.mounts = vec![("sdb1".to_owned(), "/mnt/fixture".into())];
+
+        let disk = super::super::summary(&target, &evidence, 1);
+        let size = crate::preview::human_bytes(1024);
+        let mounted = format!("  /dev/sdb1: {size}, mounted at /mnt/fixture");
+        let unmounted = format!("  /dev/sdb2: {size}, not mounted");
+        assert_eq!(
+            disk[0],
+            "path: /dev/disk/by-id/fixture (resolved to /dev/sdb)"
+        );
+        assert!(disk.iter().any(|line| line == "whole disk"));
+        assert!(
+            disk.iter()
+                .any(|line| line == "model: fixture-model, serial: fixture-serial")
+        );
+        assert!(disk.contains(&mounted));
+        assert!(disk.contains(&unmounted));
+
+        target.sys = target.sys.join("sdb1");
+        target.path = "/dev/sdb1".into();
+        target.shown = target.path.clone();
+        target.partition = true;
+        evidence.untrusted = Some("usb transport");
+        let partition = super::super::summary(&target, &evidence, 1);
+        assert_eq!(partition[0], "path: /dev/sdb1");
+        assert!(partition.iter().any(|line| line == "partition of /dev/sdb"));
+        assert!(
+            partition
+                .iter()
+                .any(|line| line.starts_with("media: unknown (usb transport,"))
+        );
+        assert!(partition.iter().all(|line| line != "partitions:"));
     }
 }

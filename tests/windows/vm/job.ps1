@@ -8,6 +8,14 @@ $here = $PSScriptRoot
 $shell = (Get-Process -Id $PID).Path
 $failed = [System.Collections.Generic.List[string]]::new()
 
+$iterationsPath = Join-Path $here 'interrupt-iterations.txt'
+if (Test-Path -LiteralPath $iterationsPath) {
+    $iterations = [int](Get-Content -LiteralPath $iterationsPath -Raw)
+    & $shell -NoProfile -File (Join-Path $here 'interrupt-torture.ps1') -DisposableVm `
+        -Binary (Join-Path $here 'mudo.exe') -Iterations $iterations
+    exit $LASTEXITCODE
+}
+
 function Invoke-Step([string]$Name, [scriptblock]$Body) {
     Write-Output "===== $Name"
     $global:LASTEXITCODE = 0

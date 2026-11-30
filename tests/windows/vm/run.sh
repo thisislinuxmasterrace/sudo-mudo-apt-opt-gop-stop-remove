@@ -8,6 +8,17 @@
 # described in docs/development.md (windows vm).
 set -euo pipefail
 
+if (( $# > 1 )) || { (( $# == 1 )) && [[ $1 != interrupts ]]; }; then
+    echo 'usage: run.sh [interrupts]' >&2
+    exit 2
+fi
+mode=${1:-}
+iterations=${MUDO_WIN_INTERRUPT_ITERATIONS:-4}
+if [[ $mode == interrupts && ! $iterations =~ ^[1-9][0-9]{0,2}$ ]]; then
+    echo 'interrupt iterations must be between 1 and 999' >&2
+    exit 2
+fi
+
 container=${MUDO_WIN_CONTAINER:-mudo-windows}
 shared=${MUDO_WIN_SHARED:-$HOME/win/shared}
 target_dir=${MUDO_WIN_TARGET_DIR:-/var/tmp/mudo-windows-target}
@@ -28,15 +39,17 @@ fi
 cd "$repo"
 export CARGO_TARGET_DIR=$target_dir
 cargo build --release --locked --target "$target"
-artifacts=$(cargo test --no-run --locked --target "$target" --bin mudo --test invocation \
+if [[ $mode != interrupts ]]; then
+    artifacts=$(cargo test --no-run --locked --target "$target" --bin mudo --test invocation \
     --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test
         and .executable != null) | "\(.target.name) \(.executable)"')
-unit=$(awk '$1 == "mudo" { print $2 }' <<<"$artifacts")
-invocation=$(awk '$1 == "invocation" { print $2 }' <<<"$artifacts")
-debug="$target_dir/$target/debug/mudo.exe"
-for file in "$unit" "$invocation" "$debug"; do
-    [ -f "$file" ] || { echo "run.sh: missing build output: $file" >&2; exit 1; }
-done
+    unit=$(awk '$1 == "mudo" { print $2 }' <<<"$artifacts")
+    invocation=$(awk '$1 == "invocation" { print $2 }' <<<"$artifacts")
+    debug="$target_dir/$target/debug/mudo.exe"
+    for file in "$unit" "$invocation" "$debug"; do
+        [ -f "$file" ] || { echo "run.sh: missing build output: $file" >&2; exit 1; }
+    done
+fi
 
 # the runner script is read from the shared folder; a changed one applies after the next logon.
 mkdir -p "$shared/runner" "$shared/jobs" "$shared/results"
@@ -46,11 +59,17 @@ id="$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)"
 job="$shared/jobs/$id"
 mkdir "$job"
 cp "$target_dir/$target/release/mudo.exe" "$job/mudo.exe"
-cp "$debug" "$job/mudo-debug.exe"
-cp "$unit" "$job/unit.exe"
-cp "$invocation" "$job/invocation.exe"
-cp "$here/job.ps1" tests/windows/locks.ps1 tests/windows/fat32.ps1 "$job/"
-printf '%s\n' "$debug" >"$job/debug-path.txt"
+cp "$here/job.ps1" "$job/"
+if [[ $mode == interrupts ]]; then
+    cp "$here/"{interrupt-torture.ps1,interrupt-console.cs,interrupt-console-native.cs} "$job/"
+    printf '%s\n' "$iterations" >"$job/interrupt-iterations.txt"
+else
+    cp "$debug" "$job/mudo-debug.exe"
+    cp "$unit" "$job/unit.exe"
+    cp "$invocation" "$job/invocation.exe"
+    cp tests/windows/locks.ps1 tests/windows/fat32.ps1 "$job/"
+    printf '%s\n' "$debug" >"$job/debug-path.txt"
+fi
 touch "$job/ready"
 echo "job $id queued"
 

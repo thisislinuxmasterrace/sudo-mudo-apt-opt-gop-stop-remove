@@ -11,12 +11,12 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - macos and windows: `--explain` names the volume's local snapshot or shadow copy count, and filevault or bitlocker when it is reported on. `--dry-run --json` and `--log` add `facts.volume` with `snapshots` and `protection`; the per-object `snapshots` fact stays `unknown`.
 - `--explain` trim advice for flash storage: `fstrim -v <mount>` on linux, chosen from the mount's discard option and the device's discard support, and the macos and windows equivalents.
 - cloud placeholders (macos dataless files, windows files marked offline or recall on access) get one warning per run, a line in `--explain` and a `placeholder` fact in json and logs.
-- the release workflow renders winget and aur packages; they are published for stable versions.
+- aur package `sudo-mudo-apt-opt-gop-stop-remove-bin` and a winget manifest (`thisislinuxmasterrace.mudo`), for stable versions.
 
 ### changed
 
 - the program names itself `sudo mudo apt opt gop stop remove` in `--version`, error messages and the man page; the executable is still `mudo`. a wrong command word gets `all five words are required, in this order`.
-- windows: a refused launch names the cause (native sudo not installed, off, in new-window or input-disabled mode, or no native `sudo.exe` parent) and the command that fixes it.
+- windows: a refused launch names the cause (native sudo not installed, off, in new-window or input-disabled mode, or no native `sudo.exe` parent) and, when a sudo setting is the cause, `sudo config --enable normal`.
 - macos: a dataless file loses only its name. nothing is downloaded or overwritten, the log records `passes: 0`, and the cloud copy is not erased. the preview no longer opens such files. windows names a refused reparse point with a placeholder flag as a cloud or offline placeholder.
 - overlay without `redirect_dir=on`: an emptied directory from a lower layer is removed by name after an identity check, so a nested tree no longer fails with exit code 4. the lower layer keeps its data, as before.
 - `--files-from` drops one `\r` at the end of every line, the last one included, as before; the help now says so and points to `-0` for names that end in `\r` or contain a newline.

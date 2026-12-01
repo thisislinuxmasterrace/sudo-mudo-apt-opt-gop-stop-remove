@@ -17,7 +17,8 @@ fn limited(args: &[&str], descriptors: u64) -> std::process::Output {
     unsafe {
         command.pre_exec(move || {
             for (resource, limit) in [
-                (libc::RLIMIT_STACK, 256 * 1024),
+                // a debug build needs more than 256 kib for the 64 levels of the walk.
+                (libc::RLIMIT_STACK, 512 * 1024),
                 (libc::RLIMIT_NOFILE, descriptors),
                 (libc::RLIMIT_CORE, 0),
             ] {
@@ -55,6 +56,33 @@ fn deep_tree_with_small_stack_is_kept_instead_of_aborting() {
     assert!(
         String::from_utf8_lossy(&erased.stderr).contains("directory nesting exceeds 64 levels")
     );
+    assert_eq!(fs::read(sentinel).unwrap(), b"sensitive data");
+}
+
+/// under root the hard-link inventory leaves deep entries out like the walk, so the entries above the
+/// limit are still erased and only the deep part is kept.
+#[test]
+fn deep_tree_under_root_erases_the_entries_above_the_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = root.path().join("tree");
+    let mut deepest = tree.clone();
+    for _ in 0..66 {
+        deepest.push("d");
+    }
+    fs::create_dir_all(&deepest).unwrap();
+    let top = write_file(&tree, "top");
+    let sentinel = write_file(&deepest, "data");
+
+    let erased = run_in(Some(root.path()), &["-rf", "tree"], "");
+
+    assert_exit(&erased, 4);
+    let stderr = String::from_utf8_lossy(&erased.stderr);
+    assert!(
+        stderr.contains("tree/d/d/") && stderr.contains("directory nesting exceeds 64 levels"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(path_str(root.path())), "{stderr}");
+    assert!(!top.exists());
     assert_eq!(fs::read(sentinel).unwrap(), b"sensitive data");
 }
 

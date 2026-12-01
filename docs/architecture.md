@@ -30,7 +30,7 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 
 `src/erase/` separates unix descriptor-based and windows path-based walks, mount and hard-link checks, overwrite patterns, sparse ranges, interrupts and reports. its tests include unix entry substitution through test-only hooks. the windows side is `win/mod.rs` (walk and protected directories), `win/file.rs` (rename, overwrite and delete through one handle) and `win/locked.rs` (lock holders).
 
-`erase/streams.rs` enumerates windows named data streams, opens them before writing and compares their file identities with the main stream. directory streams are refused. recursive walks share a 64-level bound; unix hard-link inventory encounters this bound before content erasure.
+`erase/streams.rs` enumerates windows named data streams, opens them before writing and compares their file identities with the main stream. directory streams are refused. recursive walks share a 64-level bound; the unix hard-link inventory does not count deeper entries, which only makes more hard links refused, and the walk keeps them.
 
 ## data flow
 

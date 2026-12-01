@@ -105,8 +105,11 @@ fn collect(
     counts: &mut HashMap<Identity, u64>,
 ) -> io::Result<()> {
     super::interrupt::check_interrupted()?;
-    super::check_depth(rel)
-        .map_err(|err| io::Error::other(format!("{}: {err}", crate::ui::shown(real))))?;
+    // the walk keeps and reports entries past the depth limit; here they are left out. a name that
+    // is not counted only makes more hard links refused.
+    if super::check_depth(rel).is_err() {
+        return Ok(());
+    }
     if file_kind(st) == SFlag::S_IFREG {
         if st.st_nlink > 1 {
             *counts.entry(identity(st)).or_default() += 1;
@@ -182,5 +185,29 @@ mod tests {
                 .starts_with("shown/tree/file: hard-link inventory: "),
             "{err}"
         );
+    }
+
+    #[test]
+    fn entries_past_the_depth_limit_are_left_out_of_the_counts() {
+        let parent = tempfile::tempdir().unwrap();
+        let tree = parent.path().join("tree");
+        let mut deep = tree.clone();
+        for _ in 0..=crate::erase::MAX_DEPTH {
+            deep.push("d");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        let shallow = tree.join("shallow");
+        let twin = tree.join("twin");
+        let linked_deep = tree.join("linked-deep");
+        std::fs::write(&shallow, b"data").unwrap();
+        std::fs::hard_link(&shallow, &twin).unwrap();
+        std::fs::write(&linked_deep, b"data").unwrap();
+        std::fs::hard_link(&linked_deep, deep.join("f")).unwrap();
+
+        let links = inventory(parent.path(), Path::new("tree")).unwrap();
+
+        let stat = |path: &Path| nix::sys::stat::lstat(path).unwrap();
+        assert!(links.contains_all(&stat(&shallow)));
+        assert!(!links.contains_all(&stat(&linked_deep)));
     }
 }

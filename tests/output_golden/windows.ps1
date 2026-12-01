@@ -65,6 +65,15 @@ function Normalize-VolumeFacts([string]$Value) {
     return $Value -creplace ',"the volume has (local snapshots|shadow copies); whether they keep old versions of this object is unknown"', ''
 }
 
+# the card lists the shadow copies as a copy only while the count is above 0, and the erase then
+# names them as still there. a block that holds nothing else reads like no copies, and the detectors
+# that ran are left out of that line in both cases.
+function Normalize-CardSnapshots([string]$Value) {
+    $Value = $Value -creplace '(?m)^  copies of known kinds:\n    snapshots: drive [A-Z]: has [0-9]+ shadow cop(y|ies); any taken while (the file|these files) existed keep (it|them)\n(?!    )', "  no copies of known kinds found (<detectors>)`n"
+    $Value = $Value -creplace '(?m)^  no copies of known kinds found \([^)\n]*\)$', '  no copies of known kinds found (<detectors>)'
+    return $Value -creplace '(?m)^(warning: [^\n]*: )?still there: [0-9]+ shadow cop(y|ies)\n', ''
+}
+
 function Read-FixtureLog([string]$Path, [string]$Root) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
     $value = Normalize-Text ([IO.File]::ReadAllText($Path)) $Root
@@ -90,7 +99,7 @@ function Get-CaseArguments([string]$Case, [string]$Root, [string]$File, [string]
         missing { @('-f', $File, (Join-Path $Root 'missing')) }
         directory { @('-f', $Tree) }
         'wipe-file' { @('--wipe-free', $File, '--dry-run') }
-        'explain-wipe-file' { @('--explain', '--wipe-free', $File) }
+        'details-wipe-file' { @('-n', '-v', '--wipe-free', $File) }
         'json-without-dry' { @('--json', $File) }
         'json-with-wipe' { @('--dry-run', '--json', '--wipe-free', $Root) }
         'log-with-wipe' { @('--log', $Log, '--wipe-free', $Root) }
@@ -135,12 +144,13 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
             # a block that held only the warning leaves its gap behind.
             if ($result.stderr.StartsWith("`n", [StringComparison]::Ordinal)) { $result.stderr = $result.stderr.Substring(1) }
         }
-        $result.stdout = Normalize-VolumeFacts $result.stdout
+        $result.stdout = Normalize-CardSnapshots (Normalize-VolumeFacts $result.stdout)
+        $result.stderr = Normalize-CardSnapshots $result.stderr
         if ($null -ne $result['log']) { $result['log'] = Normalize-VolumeFacts $result['log'] }
         $recorded = $result.stdout + [string]$result['log']
-        # a json document without a question leaves only errors on stderr, the warning included.
-        $errorsOnly = $result.stdout.StartsWith('{"schema_version":2', [StringComparison]::Ordinal)
-        if (-not $errorsOnly -and $recorded.Contains('"medium":') -and ($recorded.Contains('"medium":"flash"') -ne $flash)) {
+        # only the free-space run still prints the flash warning; the erase card names the medium in
+        # its verdict instead. a printed warning must match the recorded medium.
+        if ($flash -and $recorded.Contains('"medium":') -and -not $recorded.Contains('"medium":"flash"')) {
             throw "${Case}: the flash warning does not match the recorded medium"
         }
         return $result
@@ -151,7 +161,7 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
 
 $cases = @(
     'dry', 'json', 'exclude-json', 'erase-file', 'erase-tree', 'exclude', 'existing-log', 'nested-log',
-    'missing', 'directory', 'wipe-file', 'explain-wipe-file', 'json-without-dry', 'json-with-wipe', 'log-with-wipe',
+    'missing', 'directory', 'wipe-file', 'details-wipe-file', 'json-without-dry', 'json-with-wipe', 'log-with-wipe',
     'stdin-needs-force', 'no-paths', 'unknown-option', 'zero-passes', 'short-help', 'help', 'version'
 )
 $oldColor = $env:NO_COLOR

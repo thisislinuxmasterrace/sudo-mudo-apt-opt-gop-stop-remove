@@ -22,7 +22,8 @@ PREFIX = ["apt", "opt", "gop", "stop", "remove"]
 # exit code 2. each one also runs with both on a terminal, where the answer is typed at the question.
 TERMINAL_CASES = {"decline-terminal": "decline", "wipe-decline-terminal": "wipe-decline"}
 ANSWER = b"n\n"
-QUESTION = b"[y/N] "
+# the card's question and the free-space question end differently.
+QUESTIONS = (b"[y/N/?] ", b"[y/N] ")
 FREE_SPACE = re.compile(
     r"(?m)^(  free space \(including blocks reserved for root\): )"
     r"[0-9]+(?:\.[0-9]+)? (?:bytes|kib|mib|gib|tib|pib)$"
@@ -62,6 +63,25 @@ SNAPSHOT_COPY = re.compile(
 )
 TOOL_VERSION = re.compile(r'"tool_version":"[^"]*"')
 FREE_BYTES = re.compile(r'"free_bytes":[0-9]+')
+
+
+# the card lists the volume's local snapshots as a copy only while the count is above 0, and the
+# erase then names them as still there. a block that holds nothing else reads like no copies, and the
+# detectors that ran are left out of that line in both cases.
+CARD_SNAPSHOTS = re.compile(
+    r"(?m)^  copies of known kinds:\n    snapshots: the volume has [0-9]+ local snapshots?"
+    r" that may keep old versions\n(?!    )"
+)
+NO_COPIES = re.compile(r"(?m)^  no copies of known kinds found \([^)\n]*\)$")
+STILL_THERE = re.compile(
+    r"(?m)^(?:warning: [^\n]*: )?still there: [0-9]+ local snapshots?\n"
+)
+
+
+def card_snapshots(text):
+    text = CARD_SNAPSHOTS.sub("  no copies of known kinds found (<detectors>)\n", text)
+    text = NO_COPIES.sub("  no copies of known kinds found (<detectors>)", text)
+    return STILL_THERE.sub("", text)
 
 
 def volume_facts(text):
@@ -112,7 +132,7 @@ def cases(file, tree, log, root):
         "wipe-dry": ["--wipe-free", root, "--dry-run"],
         "wipe-decline": ["--wipe-free", root],
         "wipe-file": ["--wipe-free", file, "--dry-run"],
-        "explain-wipe-file": ["--explain", "--wipe-free", file],
+        "details-wipe-file": ["-n", "-v", "--wipe-free", file],
         "json-without-dry": ["--json", file],
         "json-with-wipe": ["--dry-run", "--json", "--wipe-free", root],
         "log-with-wipe": ["--log", log, "--wipe-free", root],
@@ -166,7 +186,7 @@ def run_on_terminal(command, env, timeout):
                     streams.unregister(key.fileobj)
                     continue
                 output[key.data] += chunk
-                if not answered and output["terminal"].removesuffix(b"\x1b[0m").endswith(QUESTION):
+                if not answered and output["terminal"].removesuffix(b"\x1b[0m").endswith(QUESTIONS):
                     os.write(master, ANSWER)
                     answered = True
     finally:
@@ -214,16 +234,13 @@ def run_case(binary, sudo, case, quiet, env):
             raise ValueError("the existing log changed")
         record = None if case == "existing-log" else read_log(log, normalize, sudo, env)
         stderr, flash = strip_flash(stderr)
-        stdout = volume_facts(stdout)
+        stdout = card_snapshots(volume_facts(stdout))
+        stderr = card_snapshots(stderr)
         record = None if record is None else volume_facts(record)
         recorded = stdout + (record or "")
-        # a json document without a question leaves only errors on stderr, the warning included.
-        errors_only = stdout.startswith('{"schema_version":2')
-        if (
-            not errors_only
-            and '"medium":' in recorded
-            and flash != ('"medium":"flash"' in recorded)
-        ):
+        # only the free-space run still prints the flash warning; the erase card names the medium in
+        # its verdict instead. a printed warning must match the recorded medium.
+        if flash and '"medium":' in recorded and '"medium":"flash"' not in recorded:
             raise ValueError(f"{case}: the flash warning does not match the recorded medium")
         if returncode < 0:
             raise ValueError(f"{case} terminated by signal {-returncode}")

@@ -116,7 +116,7 @@ fn placeholder_flags_are_listed_in_fixed_order_with_one_reason() {
     let mut fields = String::new();
     dataless.write_fields(&mut fields);
     assert!(
-        fields.contains(",\"placeholder\":[\"dataless\"]}"),
+        fields.ends_with(&format!(",\"placeholder\":[\"dataless\"]{FACTS_END}")),
         "{fields}"
     );
 }

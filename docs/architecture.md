@@ -26,6 +26,7 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 | `src/fault.rs` | test-only: one-shot syscall failures and hooks for the current test thread, reached through `fault_io!` and `fault_errno!` |
 | `src/log.rs`, `json.rs`, `progress.rs` | reports and progress |
 | `src/ui.rs` | human output, stream-specific terminal colors, headings, prompts and result summaries |
+| `src/ui/` | the output core: color, unicode and width decided per stream (`stream`, `terminal`), styles, glyphs with ascii stand-ins, word wrapping that keeps paths and commands whole, and the `error:`/`note:`/`help:` shape |
 | `src/platform/` | windows restart manager, file handle rename, posix delete, file identity and link count, console handler, reboot deletion |
 
 `src/erase/` separates unix descriptor-based and windows path-based walks, mount and hard-link checks, overwrite patterns, sparse ranges, interrupts and reports. its tests include unix entry substitution through test-only hooks. the windows side is `win/mod.rs` (walk and protected directories), `win/file.rs` (rename, overwrite and delete through one handle) and `win/locked.rs` (lock holders).

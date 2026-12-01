@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 // the output core of the next interface: per-stream decisions, glyphs, wrapping and the error shape.
 // the current messages do not use it yet; each of these files expects dead code until they do.
+pub(crate) mod error;
 pub(crate) mod glyph;
 pub(crate) mod paint;
 pub(crate) mod stream;

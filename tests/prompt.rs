@@ -104,7 +104,11 @@ mod on_a_terminal {
         let out = run_on_terminal(command, vec![Step::Eof]);
 
         assert_exit(&out, 3);
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        // the terminal itself may echo the ctrl+d (macos does, as the raw byte or as `^D` and two
+        // backspaces); that echo is not the program's output.
+        let stderr = String::from_utf8_lossy(&out.stderr)
+            .replace("^D\u{8}\u{8}", "")
+            .replace('\u{4}', "");
         assert!(
             stderr.ends_with("[y/N] \nnothing was erased (no answer)\n"),
             "{stderr}"

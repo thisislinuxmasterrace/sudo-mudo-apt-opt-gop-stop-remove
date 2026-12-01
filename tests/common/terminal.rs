@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::pty::openpty;
-use nix::sys::termios::{LocalFlags, OutputFlags, SetArg, tcgetattr, tcsetattr};
+use nix::sys::termios::{OutputFlags, SetArg, tcgetattr, tcsetattr};
 
 /// how a question ends: the yes/no question, the typed name of a large erase, and a device path.
 const QUESTION_ENDS: [&str; 3] = ["[y/N] ", " to continue: ", " to erase it: "];
@@ -43,11 +43,9 @@ impl Terminal {
         for fd in [&pty.master, &pty.slave] {
             fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).unwrap();
         }
-        // no output processing, so lines end in `\n` as they do in a pipe. no echo of control
-        // characters either: macos echoes ctrl+d as `^D`, linux does not.
+        // no output processing, so lines end in `\n` as they do in a pipe.
         let mut settings = tcgetattr(&pty.slave).unwrap();
         settings.output_flags.remove(OutputFlags::OPOST);
-        settings.local_flags.remove(LocalFlags::ECHOCTL);
         tcsetattr(&pty.slave, SetArg::TCSANOW, &settings).unwrap();
         Self {
             master: File::from(pty.master),

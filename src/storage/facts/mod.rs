@@ -6,6 +6,10 @@ mod cache;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod tool_snapshots;
+#[cfg(any(windows, test))]
+mod volume_query;
 #[cfg(windows)]
 mod windows;
 
@@ -16,10 +20,7 @@ pub(crate) use linux::{BtrfsMembers, DiscardFacts, MountDiscard};
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{Unguarded, is_dataless, without_materializing};
 
-use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
-#[cfg(any(target_os = "macos", windows))]
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::Medium;
@@ -180,19 +181,55 @@ impl VolumeFacts {
     }
 }
 
-/// whether assessments read the volume facts (snapshots, protection, medium) on macos and windows.
-/// only json, `--explain` and `--log` show them, so a plain run never starts the slower probes.
-#[cfg(any(target_os = "macos", windows))]
+/// whether the target reports and the assessments read the volume details: snapshots and
+/// protection, and the medium on macos and windows. every file or tree erase turns them on and
+/// starts their probes before its walk (`crate::probes`); unit tests and the other runs leave them
+/// off, so they never start the slower tools.
 static VOLUME_DETAILS: AtomicBool = AtomicBool::new(false);
 
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn set_volume_details(wanted: bool) {
     VOLUME_DETAILS.store(wanted, Ordering::Relaxed);
 }
 
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn volume_details() -> bool {
     VOLUME_DETAILS.load(Ordering::Relaxed)
+}
+
+/// a claimed volume probe, run on the probe pool (`crate::probes`) and joined before the output.
+/// it reads no cache, so it never waits for another probe.
+pub(crate) type Job = Box<dyn FnOnce() + Send>;
+
+/// the detail probes of the volumes under `paths`, each claimed once per volume, so a target report
+/// or an assessment that asks for them waits for the answer instead of probing again. a volume
+/// already known or being probed adds nothing: local snapshots on macos (one job per volume), the
+/// shadow copies and bitlocker on windows (one powershell process for every volume), and the btrfs
+/// or zfs snapshots of each subvolume or dataset on linux.
+pub(crate) fn detail_jobs(paths: &[PathBuf]) -> Vec<Job> {
+    #[cfg(target_os = "macos")]
+    let jobs = macos::detail_jobs(paths);
+    #[cfg(windows)]
+    let jobs = windows::detail_jobs(paths);
+    #[cfg(target_os = "linux")]
+    let jobs = tool_snapshots::jobs(paths);
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    let jobs = {
+        let _ = paths;
+        Vec::new()
+    };
+    jobs
+}
+
+/// the btrfs or zfs snapshot count of the subvolume or dataset that holds `path`, probed once per
+/// filesystem device in a run.
+pub(crate) fn tool_snapshots(
+    path: &Path,
+    tool: crate::snapshots::tools::Tool,
+) -> crate::snapshots::tools::Probe {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let probe = tool_snapshots::at(path, tool);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let probe = crate::snapshots::tools::probe(tool, path);
+    probe
 }
 
 /// the cheap medium answer for the volume under `path`: diskutil info on macos, a disk ioctl on
@@ -205,20 +242,6 @@ pub(crate) fn medium_at(path: &Path) -> Evidence<()> {
 #[cfg(windows)]
 pub(crate) fn medium_at(path: &Path) -> Evidence<()> {
     windows::medium_at(path).unwrap_or_default()
-}
-
-/// reads the volume facts of an erase target before the first write, so the slower probes never run
-/// between writes. a symbolic link is erased as a link and its record shows no volume facts, so the
-/// volume of its target is not read.
-#[cfg(any(target_os = "macos", windows))]
-pub(crate) fn warm_up(path: &Path) {
-    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    macos::volume_at(path);
-    #[cfg(windows)]
-    windows::warm_up(path);
 }
 
 #[cfg(target_os = "macos")]

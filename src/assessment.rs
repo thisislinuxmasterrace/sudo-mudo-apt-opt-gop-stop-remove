@@ -116,6 +116,18 @@ impl Assessment {
         Ok((meta, assessment))
     }
 
+    /// the metadata `capture` returns, without its facts: windows reads it through the same handle,
+    /// so a walk counts the same entries with or without assessments, and never waits for a volume
+    /// probe it does not show.
+    pub(crate) fn counted_metadata(path: &Path) -> std::io::Result<Metadata> {
+        let meta = std::fs::symlink_metadata(path)?;
+        #[cfg(windows)]
+        if let Some(opened) = windows::opened_metadata(path, &meta) {
+            return Ok(opened);
+        }
+        Ok(meta)
+    }
+
     fn with_facts(path: &Path, meta: &Metadata, facts: StorageFacts) -> Self {
         if meta.file_type().is_symlink() {
             return Self {

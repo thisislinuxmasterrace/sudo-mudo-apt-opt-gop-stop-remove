@@ -247,7 +247,8 @@ fn native_temporary_volume_has_a_parseable_disk_identity() {
     assert_eq!(facts.solid_state, solid_state);
     assert_eq!(facts.protection, protection);
     assert_eq!(volume_at(dir.path()), Some(facts));
-    // the second read and the medium came from the cache: each tier ran once for the volume.
-    super::super::warm_up(dir.path());
+    // the second read and the medium came from the cache: each tier ran once for the volume, and a
+    // volume whose details are known starts no job.
+    assert!(detail_jobs(&[dir.path().to_path_buf(), dir.path().join("missing")]).is_empty());
     assert_eq!(CACHE.probes(&key), (1, 1));
 }

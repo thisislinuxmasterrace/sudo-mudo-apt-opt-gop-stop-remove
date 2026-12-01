@@ -336,8 +336,10 @@ fn push_copy(out: &mut String, copy: &KnownCopy) {
             out.push_str(",\"state\":");
             json::push_str(out, state.code());
         }
-        KnownCopy::Snapshots { tool, count } => {
-            out.push_str(",\"scope\":\"volume\",\"tool\":");
+        KnownCopy::Snapshots { tool, scope, count } => {
+            out.push_str(",\"scope\":");
+            json::push_str(out, scope.code());
+            out.push_str(",\"tool\":");
             json::push_str(out, tool);
             out.push(',');
             json::push_u64_field(out, "count", *count as u64);

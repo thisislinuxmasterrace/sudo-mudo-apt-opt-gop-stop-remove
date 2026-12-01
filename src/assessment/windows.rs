@@ -13,6 +13,27 @@ use windows_sys::Win32::Storage::FileSystem::{
 use super::{NO_FACTS, StorageFacts};
 
 pub(super) fn capture(path: &Path, initial: &Metadata) -> Option<(Metadata, StorageFacts)> {
+    let (file, meta) = open(path, initial)?;
+    let mut facts = NO_FACTS;
+    if meta.file_attributes() & FILE_ATTRIBUTE_COMPRESSED != 0 {
+        facts.2 = crate::storage::Compression::Enabled;
+    }
+    facts.0 = crate::platform::windows::filesystem_name_of(&file);
+    // the volume facts come from the run's cache and are only read when they are shown.
+    if crate::storage::facts::volume_details() {
+        let volume = crate::storage::facts::volume_of_open_directory(&file);
+        facts.1 = volume.medium();
+        facts.4 = volume.view();
+    }
+    Some((meta, facts))
+}
+
+/// the metadata `capture` reads, from the same handle, without the facts.
+pub(super) fn opened_metadata(path: &Path, initial: &Metadata) -> Option<Metadata> {
+    open(path, initial).map(|(_, meta)| meta)
+}
+
+fn open(path: &Path, initial: &Metadata) -> Option<(std::fs::File, Metadata)> {
     if (!initial.is_file() && !initial.is_dir())
         || initial.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     {
@@ -33,18 +54,7 @@ pub(super) fn capture(path: &Path, initial: &Metadata) -> Option<(Metadata, Stor
     {
         return None;
     }
-    let mut facts = NO_FACTS;
-    if meta.file_attributes() & FILE_ATTRIBUTE_COMPRESSED != 0 {
-        facts.2 = crate::storage::Compression::Enabled;
-    }
-    facts.0 = crate::platform::windows::filesystem_name_of(&file);
-    // the volume facts come from the run's cache and are only read when they are shown.
-    if crate::storage::facts::volume_details() {
-        let volume = crate::storage::facts::volume_of_open_directory(&file);
-        facts.1 = volume.medium();
-        facts.4 = volume.view();
-    }
-    Some((meta, facts))
+    Some((file, meta))
 }
 
 #[cfg(test)]

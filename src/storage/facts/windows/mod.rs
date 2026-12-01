@@ -38,23 +38,43 @@ pub(super) fn medium_at(path: &Path) -> Option<Evidence<()>> {
     Some(solid_state)
 }
 
-/// reads the volume of an erase target into the cache before the first write. the handle is opened
-/// the way the assessment opens it, so a placeholder or a junction above the target still finds the
-/// volume the erase will use; a target that cannot be opened falls back to its parent directory.
-pub(super) fn warm_up(path: &Path) {
-    let parent = path.parent().map(|parent| {
-        if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
+/// one job that reads the shadow copies and the bitlocker state of every volume under `paths` in one
+/// powershell process. a volume is claimed once however many targets it holds, and a volume already
+/// known or being read is left out. the handle is opened the way the erase opens it, so a placeholder
+/// or a junction above the target still finds the volume the erase will use; a target that cannot be
+/// opened falls back to its parent directory. a link is erased as a link, so its target's volume is
+/// not read.
+pub(super) fn detail_jobs(paths: &[PathBuf]) -> Vec<super::Job> {
+    let mut claims = Vec::new();
+    for path in paths {
+        if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            continue;
         }
-    });
-    let guid = open_handle(path)
-        .and_then(|file| guid_of(&file))
-        .or_else(|| open_handle(parent?).and_then(|file| guid_of(&file)));
-    if let Some(guid) = guid {
-        cached(guid, true);
+        let parent = path.parent().map(|parent| {
+            if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            }
+        });
+        let guid = open_handle(path)
+            .and_then(|file| guid_of(&file))
+            .or_else(|| open_handle(parent?).and_then(|file| guid_of(&file)));
+        if let Some(guid) = guid
+            && let Some(claim) = CACHE.claim_details(guid.clone())
+        {
+            claims.push((guid, claim));
+        }
     }
+    if claims.is_empty() {
+        return Vec::new();
+    }
+    vec![Box::new(move || {
+        let (guids, claims): (Vec<_>, Vec<_>) = claims.into_iter().unzip();
+        for (claim, details) in claims.into_iter().zip(management::details(&guids)) {
+            claim.fill(details);
+        }
+    })]
 }
 
 /// an attribute-only handle that recalls nothing and stops at placeholders and reparse points.
@@ -90,10 +110,9 @@ fn cached(guid: String, details: bool) -> (DiskFacts, Option<Details>) {
         details,
         || disks::facts(&probe).unwrap_or_default(),
         || {
-            (
-                management::snapshots(&probe),
-                management::protection(&probe),
-            )
+            management::details(std::slice::from_ref(&probe))
+                .pop()
+                .unwrap_or_default()
         },
     )
 }
@@ -117,23 +136,8 @@ fn volume_guid(path: &Path) -> Option<String> {
         return None;
     };
     let raw = prefix.as_os_str().to_str()?;
-    let guid = volume_guid_text(raw)?;
+    let guid = super::volume_query::volume_guid_text(raw)?;
     Some(format!(r"\\?\Volume{{{guid}}}"))
-}
-
-fn volume_guid_text(raw: &str) -> Option<&str> {
-    let raw = raw.strip_prefix(r"\\?\")?.strip_suffix('}')?;
-    let (kind, guid) = raw.split_once('{')?;
-    if !kind.eq_ignore_ascii_case("volume")
-        || guid.len() != 36
-        || !guid.bytes().enumerate().all(|(i, byte)| match i {
-            8 | 13 | 18 | 23 => byte == b'-',
-            _ => byte.is_ascii_hexdigit(),
-        })
-    {
-        return None;
-    }
-    Some(guid)
 }
 
 pub(super) fn entry_at(path: &Path) -> Option<PlaceholderEntry> {

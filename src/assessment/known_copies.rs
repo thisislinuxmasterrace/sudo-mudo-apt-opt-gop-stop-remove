@@ -1,6 +1,7 @@
 //! the copies of known kinds found for one command-line target, from what the 0.3 search already
 //! reports: a git work tree, a sync folder or a trash folder above it, editor backups next to a named
-//! file, the cloud placeholders its walk counted, and the volume's local snapshots or shadow copies.
+//! file, the cloud placeholders its walk counted, and the volume's local snapshots or shadow copies,
+//! or the snapshots of its btrfs subvolume or zfs dataset.
 //! a copy that is found is a hint; finding none is not proof that there is none.
 
 use std::path::{Path, PathBuf};
@@ -51,15 +52,47 @@ pub(crate) enum KnownCopy {
         count: u64,
         state: CloudState,
     },
-    /// snapshots of the whole volume; whether they hold this target is not known.
-    #[cfg_attr(
-        not(any(target_os = "macos", windows)),
-        allow(dead_code, reason = "linux snapshots are probed only by --explain")
-    )]
+    /// snapshots of the volume, the btrfs subvolume or the zfs dataset; whether they hold this
+    /// target is not known.
     Snapshots {
         tool: &'static str,
+        scope: SnapshotScope,
         count: usize,
     },
+}
+
+/// what a snapshot count covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SnapshotScope {
+    /// the apfs or ntfs volume.
+    #[cfg_attr(
+        target_os = "linux",
+        allow(dead_code, reason = "linux counts per subvolume or dataset")
+    )]
+    Volume,
+    /// the btrfs subvolume that holds the target.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "counted on linux only")
+    )]
+    Subvolume,
+    /// the zfs dataset that holds the target.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "counted on linux only")
+    )]
+    Dataset,
+}
+
+impl SnapshotScope {
+    /// the json `copies[].scope`.
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Volume => "volume",
+            Self::Subvolume => "subvolume",
+            Self::Dataset => "dataset",
+        }
+    }
 }
 
 impl KnownCopy {
@@ -153,8 +186,9 @@ fn from_search(found: crate::copies::Found, target: &Path, kind: TargetKind) -> 
     }
 }
 
-/// the volume's snapshot count, read only with the volume details that json and logs turn on. an
-/// answer of none adds nothing; no answer is a check that could not run.
+/// the volume's snapshot count, read with the volume details that every erase run turns on. an
+/// answer of none adds nothing; no answer, whether the probe failed, timed out or printed too much,
+/// is a check that could not run.
 #[cfg(any(target_os = "macos", windows))]
 fn add_volume_snapshots(path: &Path, known: &mut KnownCopies) {
     if !crate::storage::facts::volume_details() {
@@ -166,14 +200,65 @@ fn add_volume_snapshots(path: &Path, known: &mut KnownCopies) {
     let (tool, unanswered) = ("vss", CouldNotCheck::ShadowCopies);
     match crate::storage::facts::volume_at(path).view().snapshots {
         Some(0) => {}
-        Some(count) => known.copies.push(KnownCopy::Snapshots { tool, count }),
+        Some(count) => known.copies.push(KnownCopy::Snapshots {
+            tool,
+            scope: SnapshotScope::Volume,
+            count,
+        }),
         None => known.could_not_check.push(unanswered),
     }
 }
 
-/// linux snapshot probes (btrfs, zfs) run only for `--explain` so far.
-#[cfg(not(any(target_os = "macos", windows)))]
+/// the btrfs or zfs snapshot count of the target's subvolume or dataset, from the run's probe.
+#[cfg(target_os = "linux")]
+fn add_volume_snapshots(path: &Path, known: &mut KnownCopies) {
+    use crate::snapshots::tools::Tool;
+
+    if !crate::storage::facts::volume_details() {
+        return;
+    }
+    let Some(tool) = crate::storage::filesystem_name(path)
+        .as_deref()
+        .and_then(Tool::of)
+    else {
+        return;
+    };
+    add_tool_snapshots(
+        tool,
+        &crate::storage::facts::tool_snapshots(path, tool),
+        known,
+    );
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn add_volume_snapshots(_path: &Path, _known: &mut KnownCopies) {}
+
+/// a count of none adds nothing. a probe without a count, because the tool is missing, failed,
+/// timed out or printed more than its cap, is a check that could not run.
+#[cfg(any(target_os = "linux", test))]
+fn add_tool_snapshots(
+    tool: crate::snapshots::tools::Tool,
+    probe: &crate::snapshots::tools::Probe,
+    known: &mut KnownCopies,
+) {
+    use crate::snapshots::tools::{Count, Tool};
+
+    match probe {
+        Ok(count) if count.count() == 0 => {}
+        Ok(count) => known.copies.push(KnownCopy::Snapshots {
+            tool: count.tool(),
+            scope: match count {
+                Count::Btrfs(_) => SnapshotScope::Subvolume,
+                Count::Zfs { .. } => SnapshotScope::Dataset,
+            },
+            count: count.count(),
+        }),
+        Err(_) => known.could_not_check.push(match tool {
+            Tool::Btrfs => CouldNotCheck::BtrfsSnapshots,
+            Tool::Zfs => CouldNotCheck::ZfsSnapshots,
+        }),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -223,6 +308,56 @@ mod tests {
             }
         ));
         assert!(!git.fails());
+    }
+
+    #[test]
+    fn a_snapshot_probe_that_times_out_or_overflows_could_not_check() {
+        use crate::advisory::Failure;
+        use crate::snapshots::tools::{Count, Tool};
+
+        for failure in [Failure::Timeout, Failure::TooLarge, Failure::Unavailable] {
+            for (tool, unanswered) in [
+                (Tool::Btrfs, CouldNotCheck::BtrfsSnapshots),
+                (Tool::Zfs, CouldNotCheck::ZfsSnapshots),
+            ] {
+                let mut known = KnownCopies::default();
+                add_tool_snapshots(tool, &Err(failure), &mut known);
+                assert_eq!(
+                    known,
+                    KnownCopies {
+                        copies: Vec::new(),
+                        could_not_check: vec![unanswered],
+                    }
+                );
+            }
+        }
+        let mut known = KnownCopies::default();
+        add_tool_snapshots(Tool::Btrfs, &Ok(Count::Btrfs(0)), &mut known);
+        assert_eq!(known, KnownCopies::default());
+        let zfs = Count::Zfs {
+            dataset: "tank/home".to_owned(),
+            count: 3,
+        };
+        add_tool_snapshots(Tool::Btrfs, &Ok(Count::Btrfs(2)), &mut known);
+        add_tool_snapshots(Tool::Zfs, &Ok(zfs), &mut known);
+        assert_eq!(
+            known.copies,
+            [
+                KnownCopy::Snapshots {
+                    tool: "btrfs",
+                    scope: SnapshotScope::Subvolume,
+                    count: 2,
+                },
+                KnownCopy::Snapshots {
+                    tool: "zfs",
+                    scope: SnapshotScope::Dataset,
+                    count: 3,
+                },
+            ]
+        );
+        // snapshots are not tied to the target: they never fail a check by default.
+        assert!(known.copies.iter().all(|copy| !copy.fails()));
+        assert!(known.could_not_check.is_empty());
     }
 
     #[test]

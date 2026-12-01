@@ -217,14 +217,35 @@ fn cached(volume: &Volume, details: bool) -> (DiskInfo, Option<Evidence<usize>>)
         volume_key(volume),
         details,
         || disk_info(volume),
-        || {
-            if volume.apfs {
-                volume_snapshots(volume).unwrap_or_default()
-            } else {
-                Evidence::Unknown
-            }
-        },
+        || local_snapshots(volume),
     )
+}
+
+fn local_snapshots(volume: &Volume) -> Evidence<usize> {
+    if volume.apfs {
+        volume_snapshots(volume).unwrap_or_default()
+    } else {
+        Evidence::Unknown
+    }
+}
+
+/// one job per volume under `paths` that counts its local snapshots: a volume is claimed once
+/// however many targets it holds, and a volume already known or being counted is left out. a link
+/// is erased as a link, so its target's volume is not read.
+pub(super) fn detail_jobs(paths: &[PathBuf]) -> Vec<super::Job> {
+    let mut jobs: Vec<super::Job> = Vec::new();
+    for path in paths {
+        if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            continue;
+        }
+        let Some(volume) = self::volume(path) else {
+            continue;
+        };
+        if let Some(claim) = CACHE.claim_details(volume_key(&volume)) {
+            jobs.push(Box::new(move || claim.fill(local_snapshots(&volume))));
+        }
+    }
+    jobs
 }
 
 /// one diskutil info call gives the solid-state report and the filevault state.

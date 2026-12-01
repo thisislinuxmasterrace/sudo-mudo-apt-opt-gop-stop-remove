@@ -44,6 +44,7 @@ mod log;
 mod paths;
 mod platform;
 mod preview;
+mod probes;
 mod progress;
 mod prompt;
 mod run;

@@ -217,10 +217,10 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
 
 /// the metadata the entry is counted by, and its assessment when `assess` is set. unix counts by
 /// `symlink_metadata` either way. windows counts by the metadata of the handle that its facts
-/// come from, so it always captures.
+/// come from, also when it reads no facts.
 fn inspect(path: &Path, assess: bool) -> io::Result<(fs::Metadata, Option<Assessment>)> {
-    if cfg!(unix) && !assess {
-        return Ok((fs::symlink_metadata(path)?, None));
+    if !assess {
+        return Ok((Assessment::counted_metadata(path)?, None));
     }
     let (meta, assessment) = Assessment::capture(path)?;
     Ok((meta, assess.then_some(assessment)))

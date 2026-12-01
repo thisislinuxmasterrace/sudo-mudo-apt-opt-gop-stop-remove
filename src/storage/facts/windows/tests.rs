@@ -131,10 +131,34 @@ fn native_queries_use_the_temporary_files_volume() {
     assert_eq!(medium_at(&file), Some(solid_state.clone()));
     assert_eq!(facts.solid_state, solid_state);
     assert_eq!(volume_at(&file), Some(facts.clone()));
-    // the warm-up of a missing target falls back to its directory; every read after the first came
-    // from the cache, so each tier ran once for the volume.
-    warm_up(&dir.path().join("missing"));
-    warm_up(&file);
+    // a volume whose details are known starts no job, also for a missing target that falls back to
+    // its directory; every read after the first came from the cache, so each tier ran once.
+    assert!(detail_jobs(&[dir.path().join("missing"), file]).is_empty());
     assert_eq!(CACHE.probes(&guid), (1, 1));
+    println!("{facts:?}");
+}
+
+#[test]
+fn targets_on_one_volume_share_one_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a");
+    std::fs::write(&file, b"test").unwrap();
+    let handle = windows::open_for_query(dir.path(), false).unwrap();
+    let guid = volume_guid(&windows::volume_path_of(&handle).unwrap()).unwrap();
+    let paths = [
+        file.clone(),
+        dir.path().to_path_buf(),
+        dir.path().join("missing"),
+    ];
+    // one query at most: none when another test of this process already read the volume.
+    let jobs = detail_jobs(&paths);
+    assert!(jobs.len() <= 1);
+    // claimed but not yet run: a second start for the same volume adds nothing.
+    assert!(detail_jobs(&paths).is_empty());
+    for job in jobs {
+        job();
+    }
+    let facts = volume_at(&file).unwrap();
+    assert_eq!(CACHE.probes(&guid).1, 1);
     println!("{facts:?}");
 }

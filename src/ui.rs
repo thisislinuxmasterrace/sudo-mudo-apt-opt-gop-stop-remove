@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 // the current messages do not use it yet; each of these files expects dead code until they do.
 pub(crate) mod glyph;
 pub(crate) mod paint;
+pub(crate) mod stream;
+mod terminal;
 
 // a heading is separated from earlier output by a blank line, but the first line of a stream is not blank.
 static STDOUT_USED: AtomicBool = AtomicBool::new(false);
@@ -88,21 +90,11 @@ fn enable_colors(_stderr: bool) -> bool {
 
 #[cfg(windows)]
 fn enable_colors(stderr: bool) -> bool {
-    use windows_sys::Win32::System::Console::{
-        ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE,
-        STD_OUTPUT_HANDLE, SetConsoleMode,
-    };
-    let mut mode = 0;
-    // safety: standard handles are borrowed; `mode` is a valid output pointer.
-    unsafe {
-        let handle = GetStdHandle(if stderr {
-            STD_ERROR_HANDLE
-        } else {
-            STD_OUTPUT_HANDLE
-        });
-        GetConsoleMode(handle, &mut mode) != 0
-            && SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0
-    }
+    terminal::enable_vt(if stderr {
+        stream::Stream::Stderr
+    } else {
+        stream::Stream::Stdout
+    })
 }
 
 fn styled(text: &str, tone: Tone, color: bool) -> String {

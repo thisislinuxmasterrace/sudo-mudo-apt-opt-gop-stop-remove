@@ -59,14 +59,38 @@ pub(crate) fn lines(targets: &Targets<'_>, entries: &[EntryAssessment]) -> Vec<S
     let mut lines = storage_advice(entries, &volumes.records, Platform::CURRENT);
     lines.extend(placeholder_advice(entries, storage::placeholder_kind()));
     lines.extend(copy_advice(targets, entries));
-    lines.extend(snapshot_lines(targets.paths, &volumes, Platform::CURRENT));
+    let filesystems: Vec<Option<String>> = targets
+        .paths
+        .iter()
+        .map(|path| target_filesystem(path, entries))
+        .collect();
+    lines.extend(snapshot_lines(
+        targets.paths,
+        &filesystems,
+        &volumes,
+        Platform::CURRENT,
+    ));
     lines.push(GENERAL.to_owned());
     lines
 }
 
+/// the filesystem the assessment observed for a command-line target. a target without an entry is
+/// read once here.
+fn target_filesystem(path: &Path, entries: &[EntryAssessment]) -> Option<String> {
+    match entries.iter().find(|entry| entry.path == *path) {
+        Some(entry) => entry.assessment.filesystem().map(str::to_owned),
+        None => storage::filesystem_name(path),
+    }
+}
+
 /// btrfs and zfs lines per target; macos and windows count snapshots per volume, so their line names
-/// the first target on each volume.
-fn snapshot_lines(paths: &[PathBuf], volumes: &Volumes, platform: Platform) -> Vec<String> {
+/// the first target on each volume. `filesystems` holds the observed name of each target.
+fn snapshot_lines(
+    paths: &[PathBuf],
+    filesystems: &[Option<String>],
+    volumes: &Volumes,
+    platform: Platform,
+) -> Vec<String> {
     let mut lines = Vec::new();
     let mut shown = vec![false; volumes.records.len()];
     for (index, path) in paths.iter().enumerate() {
@@ -75,7 +99,8 @@ fn snapshot_lines(paths: &[PathBuf], volumes: &Volumes, platform: Platform) -> V
             .get(index)
             .map(|&record| (record, &volumes.records[record]));
         let count = record.and_then(|(_, record)| volume_count(record, platform));
-        match crate::snapshots::explain(path, count) {
+        let filesystem = filesystems.get(index).and_then(Option::as_deref);
+        match crate::snapshots::explain(path, filesystem, count) {
             Some(crate::snapshots::Line::Volume(line)) => {
                 if let Some((record, _)) = record {
                     if shown[record] {
@@ -555,14 +580,29 @@ mod tests {
             records: vec![record(true, Some(2)), record(false, None)],
             of_target: vec![0, 0, 1],
         };
-        let lines = snapshot_lines(&paths, &volumes, Platform::Windows);
+        // the observed filesystem decides, never the filesystem of the temporary directory.
+        let named = |name: &str| vec![Some(name.to_owned()); paths.len()];
+        let lines = snapshot_lines(&paths, &named("ntfs"), &volumes, Platform::Windows);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains(&format!(
             "{}: the volume has 2 shadow copies",
             paths[0].display()
         )));
+        // apfs counts per volume too; a target whose volume is unknown has a line of its own.
+        let apfs = snapshot_lines(&paths, &named("apfs"), &volumes, Platform::Macos);
+        assert_eq!(apfs.len(), 2, "{apfs:?}");
+        assert!(
+            apfs[0].contains("the volume has 2 local snapshots"),
+            "{apfs:?}"
+        );
+        assert!(apfs[1].contains(&format!(
+            "{}: local snapshots could not be counted",
+            paths[2].display()
+        )));
+        assert!(snapshot_lines(&paths, &named("hfs"), &volumes, Platform::Macos).is_empty());
         // linux has no volume counts.
-        assert!(snapshot_lines(&paths, &volumes, Platform::Linux).is_empty());
+        assert!(snapshot_lines(&paths, &named("ext4"), &volumes, Platform::Linux).is_empty());
+        assert!(snapshot_lines(&paths, &[None, None, None], &volumes, Platform::Linux).is_empty());
     }
 
     #[test]

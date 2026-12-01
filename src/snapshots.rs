@@ -32,8 +32,13 @@ pub(crate) enum Line {
 }
 
 /// the snapshot line for a target. windows uses the shadow-copy count of a known volume; apfs uses
-/// the local snapshot count, or says that it could not be counted.
-pub(crate) fn explain(path: &Path, volume: Option<VolumeCount<'_>>) -> Option<Line> {
+/// the local snapshot count, or says that it could not be counted. `filesystem` is the name the
+/// caller already observed for the target; the filesystem is not read again here.
+pub(crate) fn explain(
+    path: &Path,
+    filesystem: Option<&str>,
+    volume: Option<VolumeCount<'_>>,
+) -> Option<Line> {
     // a symbolic link is neither a file nor a directory here, so it is left out too.
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() && !meta.is_dir() {
@@ -46,8 +51,7 @@ pub(crate) fn explain(path: &Path, volume: Option<VolumeCount<'_>>) -> Option<Li
         let result = volume_result(volume.kind, volume.count, None);
         return Some(Line::Volume(line(path, &result)));
     }
-    let filesystem = crate::storage::filesystem_name(path)?;
-    let result = match filesystem.as_str() {
+    let result = match filesystem? {
         "btrfs" => btrfs(path),
         "zfs" => zfs(path),
         "apfs" => {
@@ -433,19 +437,43 @@ mod tests {
             mount: None,
         };
         assert_eq!(
-            explain(&file, Some(count())),
+            explain(&file, Some("ntfs"), Some(count())),
             Some(Line::Volume(format!(
                 "  - snapshots: {}: the volume has 2 shadow copies, they may keep old versions; `vssadmin list shadows` lists them. other backups are not checked.",
                 file.display()
             )))
         );
-        assert_eq!(explain(&dir.path().join("missing"), Some(count())), None);
+        assert_eq!(
+            explain(&dir.path().join("missing"), Some("ntfs"), Some(count())),
+            None
+        );
         #[cfg(unix)]
         {
             let link = dir.path().join("link");
             std::os::unix::fs::symlink(&file, &link).unwrap();
-            assert_eq!(explain(&link, Some(count())), None);
+            assert_eq!(explain(&link, Some("ntfs"), Some(count())), None);
         }
+    }
+
+    #[test]
+    fn the_observed_filesystem_decides_the_line_whatever_the_host_filesystem() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = |count| VolumeCount {
+            kind: SnapshotKind::Local,
+            count,
+            mount: Some(Path::new("/m")),
+        };
+        for filesystem in [None, Some("ext4"), Some("ntfs"), Some("hfs")] {
+            assert_eq!(explain(dir.path(), filesystem, Some(local(None))), None);
+        }
+        assert!(matches!(
+            explain(dir.path(), Some("apfs"), Some(local(Some(2)))),
+            Some(Line::Volume(line)) if line.contains("the volume has 2 local snapshots")
+        ));
+        assert!(matches!(
+            explain(dir.path(), Some("apfs"), None),
+            Some(Line::Volume(line)) if line.contains("local snapshots could not be counted")
+        ));
     }
 
     #[test]

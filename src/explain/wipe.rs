@@ -260,7 +260,7 @@ fn snapshot_lines(dir: &Path, volume: &Volume, platform: Platform) -> Option<Str
                 count: None,
                 mount: volume.mount.as_deref(),
             });
-            match crate::snapshots::explain(dir, count)? {
+            match crate::snapshots::explain(dir, volume.filesystem(), count)? {
                 crate::snapshots::Line::Path(line) | crate::snapshots::Line::Volume(line) => {
                     Some(line)
                 }
@@ -566,10 +566,28 @@ mod tests {
         ));
         assert!(!local(Some(0)).contains("  - snapshots:"));
         assert!(local(Some(0)).contains(", 0 local snapshots."));
-        // the directory is not on apfs here, so the unknown count adds no line and no count.
-        let unknown = local(None);
-        assert!(!unknown.contains("  - snapshots:"), "{unknown}");
-        assert!(!unknown.contains("local snapshot"), "{unknown}");
+        // the observed apfs volume decides, never the filesystem of the temporary directory: an
+        // unknown count gets the line that says so and no count in the volume line.
+        let unknown = lines(
+            &apple(view(None, SnapshotKind::Local, None)),
+            Platform::Macos,
+        );
+        assert!(!unknown[0].contains("local snapshot"), "{unknown:?}");
+        assert_eq!(
+            unknown
+                .iter()
+                .filter(|line| line.starts_with("  - snapshots: ")
+                    && line.contains("local snapshots could not be counted"))
+                .count(),
+            1,
+            "{unknown:?}"
+        );
+        let hfs = Volume {
+            filesystem: Some("hfs".to_owned()),
+            layout: None,
+            ..apple(view(None, SnapshotKind::Local, None))
+        };
+        assert!(!text(&hfs, Platform::Macos).contains("  - snapshots:"));
         let shadow = |count| {
             let volume = Volume {
                 filesystem: Some("ntfs".to_owned()),

@@ -4,7 +4,7 @@ when you really want to nuke the shit out of some files
 
 `sudo mudo apt opt gop stop remove` hides file names, overwrites the contents, then deletes the files. it handles directory trees and free space too. linux block-device erasure is experimental.
 
-**overwriting is best effort.** ssds, snapshots, copy-on-write filesystems and backups can keep old data. `--verify` checks the new contents, not whether every old copy is gone. [limits](docs/guarantees-and-limits.md).
+**overwriting is best effort.** ssds, snapshots, copy-on-write filesystems and backups can keep old data. `--read-back` checks the new contents, not whether every old copy is gone. [limits](docs/guarantees-and-limits.md).
 
 ## install
 
@@ -42,7 +42,7 @@ once the `mudo` binary is on sudo's path:
 
 ```sh
 # inspect first
-sudo mudo apt opt gop stop remove --dry-run -r build/
+sudo mudo apt opt gop stop remove -n -r build/
 
 # erase a file, after confirmation
 sudo mudo apt opt gop stop remove venom.exe
@@ -55,7 +55,7 @@ yes, `sudo` and all five words are required, even for `--help` and `--version`.
 
 on windows, use native system `sudo.exe` from an elevated console, with windows 11 24h2 or later, uac and inline sudo enabled. an admin console alone is insufficient. [setup](docs/usage.md#invocation).
 
-`-f` skips questions, not protections. symlinks are removed without following their targets. protected paths and unix hard links still have safeguards. [safety](docs/safety.md).
+`-y` (or `-f`) skips questions, not protections. symlinks are removed without following their targets. protected paths and unix hard links still have safeguards. [safety](docs/safety.md).
 
 ## more
 

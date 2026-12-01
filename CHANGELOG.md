@@ -22,6 +22,14 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - a `sync` copy has a `provider` (`dropbox`, `onedrive`, `google_drive`, `icloud_drive`, `nextcloud`, `owncloud`, `syncthing`, `box`, `unknown`). the macos `~/Library/CloudStorage` folders (onedrive, google drive and its `My Drive`, dropbox, box and others), the folders of `~/Library/Mobile Documents`, `iCloudDrive` and a google drive letter's `My Drive` are now sync folders, also for `--explain`; syncthing folders inside a tree are listed too.
 - a snapshot query that times out or prints more than 64 kib is a check that could not run (`could_not_check`). a tool that keeps printing is stopped at the limit instead of at its timeout, and `--explain` says `the tool timed out` apart from an unavailable tool.
 - windows: a declined lock-holder or reboot-deletion question stops the run like an interrupt. the file is kept, nothing after it is touched, and the exit code is 3 when nothing was changed yet, otherwise 4. an interrupt before anything is changed ends with 3 also after the erase has started.
+- every file, tree, device and free-space erase writes one pass of random data. `-v` prints `pass 1/1: random`, summaries say `1 pass`, and the `--log` field `passes` is 1 for a written file or device and 0 for everything else.
+- `-n` is now `--dry-run`, and `-n` with `-y` is a dry run without an error. in `-n 3 file`, `3` is a path now: when it does not exist, the error adds `note: -n now means --dry-run; --passes was removed in 0.4`. the note also follows the errors for `-n 3 /dev/sdb` (devices mixed with files) and `--wipe-free <dir> -n 3` (paths with `--wipe-free`).
+- `-f`/`--force` is now `-y`/`--yes`; `-f` and `--force` still work, and `--help` shows them as `same as -y`. it skips the question, never a refusal. messages that named `-f` and `--dry-run` name `-y` and `-n`.
+- `--verify` is now `--read-back`: it reads the bytes back, it does not prove that old copies are gone. a mismatch reads `read-back found different bytes`. `--verify` stops with exit code 2, `error: --verify was renamed in 0.4` and `help: --read-back`.
+
+### removed
+
+- `--passes` and `--zero`: one pass of random data is written, and more passes reach nothing it misses. both stay hidden and stop with exit code 2 (json error code `removed_option`) before any path is checked, so a removed option with a missing path is 2, not 1.
 
 ## [0.3.0] - 2026-12-01
 

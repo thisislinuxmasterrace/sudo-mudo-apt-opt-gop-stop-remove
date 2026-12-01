@@ -17,9 +17,9 @@ the tool warns about copy-on-write, network, fuse and unknown filesystems. overl
 
 cloud placeholders are read from metadata without reading the file's data, with one warning per run. on macos a dataless file has no local data: only its name is removed. downloads are turned off while it is opened, so nothing is downloaded; when they cannot be turned off, the file is kept with an error. on windows a file marked offline or recall on access is overwritten, and opening it may download it first; cloud-provider files are reparse points and stay refused. the provider keeps its copy either way. a missing flag does not prove the data is local.
 
-each pass is synced before the next one. syncing does not make the drive overwrite its old physical blocks. on linux, sparse-file holes are skipped; unsupported range queries fall back to a whole-file overwrite. the byte estimate uses logical file sizes.
+every erase writes one pass of random data and syncs it. syncing does not make the drive overwrite its old physical blocks. on linux, sparse-file holes are skipped; unsupported range queries fall back to a whole-file overwrite. the byte estimate uses logical file sizes.
 
-extra passes do not solve these limits.
+more passes would not solve these limits: they reach nothing that one pass misses, so there is no pass count.
 
 linux can report fscrypt from metadata without reading contents, alongside an underlying dm-crypt layer. these facts do not prove that keys or backups are gone. macos `UF_COMPRESSED` and windows `FILE_ATTRIBUTE_COMPRESSED` are positive compression clues; an unset flag does not prove that an overwrite reaches old blocks. on windows directories the flag describes the default for newly created files.
 
@@ -48,15 +48,13 @@ facts are advisory, collected before rename or deletion. they never authorize an
 
 see [reference](reference.md#json-document) for fields. device and free-space runs have simpler targets.
 
-## what `--verify` proves
+## what `--read-back` proves
 
-`--verify` reads the file after its final synced pass and compares it with the new bytes. a match proves only that the filesystem returned those bytes at that moment. it does not inspect earlier passes, remapped blocks, snapshots or backups. a log is not an erasure certificate either.
+`--read-back` reads the file after its synced pass and compares it with the new bytes. a match proves only that the filesystem returned those bytes at that moment, possibly from a cache. it does not inspect remapped blocks, snapshots or backups, and it is not the verification step of a sanitization standard. a log is not an erasure certificate either.
 
-the final pattern comes from a per-file random seed held in memory; the generator is not cryptographic. sparse-file verification reads the whole logical length, including holes. linux requests a cache drop with `posix_fadvise(DONTNEED)`; macos does not drop the cache.
+the bytes come from a per-file random seed held in memory; the generator is not cryptographic. a sparse-file read-back reads the whole logical length, including holes. linux requests a cache drop with `posix_fadvise(DONTNEED)`; macos does not drop the cache.
 
-with `--zero`, one additional pass ends with zeros instead; `--verify` then checks zeros. this chooses the final visible bytes, not stronger erasure. compression may store zeros without replacing earlier physical blocks.
-
-a mismatch keeps the file under its name and returns exit 4; other paths continue. verification adds the owner's read permission, which a kept file retains. it is refused for devices (exit 1), conflicts with `--wipe-free` (exit 2), and is ignored in a dry run.
+a mismatch (`read-back found different bytes`) keeps the file under its name and returns exit 4; other paths continue. the read-back adds the owner's read permission, which a kept file retains. it is refused for devices (exit 1), conflicts with `--wipe-free` (exit 2), and is ignored in a dry run. it was called `--verify` before 0.4; that name now stops with exit code 2 and `help: --read-back`.
 
 ## other limits
 

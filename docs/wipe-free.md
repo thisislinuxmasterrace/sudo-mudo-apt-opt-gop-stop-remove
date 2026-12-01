@@ -5,21 +5,21 @@
 ```sh
 sudo mudo apt opt gop stop remove --dry-run --wipe-free /home    # shows the space it would fill
 sudo mudo apt opt gop stop remove --explain --wipe-free /home    # advice about the volume, writes nothing
-sudo mudo apt opt gop stop remove --wipe-free /home -n 3
+sudo mudo apt opt gop stop remove --wipe-free /home             # asks, then fills it once with random data
 ```
 
 ## how it works
 
-each pass fills temporary files until the volume is full, then removes them. after each pass the run waits, up to 60 seconds, until the filesystem has freed that space: zfs frees deleted blocks seconds later, and the next pass would find the volume still full. if the space is not freed in time, a warning is printed; the next pass then fills what is free, and after the last pass the filesystem frees the space later by itself. every ordinary pass writes random data; `--zero` adds a final zero pass. a pass that writes more than the volume size stops with exit code 4: the filesystem probably compresses or deduplicates, so free space may not be wiped. files stay open to retain their blocks. reaching the open-file limit fails the run and releases them. unix rolls over at filesystem file-size limits; windows fat32 rolls over one mib below 4 gib. other windows file-size limits are not handled separately.
+one pass of random data fills temporary files until the volume is full, then removes them. random, because zeros may not allocate blocks at all on a compressing filesystem. after the pass the run waits, up to 60 seconds, until the filesystem has freed that space (zfs frees deleted blocks seconds later), so the volume does not look full when the run ends. if the space is not freed in time, a warning is printed and the filesystem frees it later by itself. a fill that writes more than the volume size stops with exit code 4: the filesystem probably compresses or deduplicates, so free space may not be wiped. files stay open to retain their blocks. reaching the open-file limit fails the run and releases them. unix rolls over at filesystem file-size limits; windows fat32 rolls over one mib below 4 gib. other windows file-size limits are not handled separately.
 
 - nothing in `<dir>` is changed. on linux the fill files are created without a name (`O_TMPFILE`) where the filesystem supports it, and on windows they are deleted on close, so a killed process leaves nothing behind. with the named fallback (macos, linux without `O_TMPFILE`), each file is made inside a private `.fill-*` directory that is removed at once; a kill in between can leave that directory with at most one empty file in it (on fat, an empty `.fill-*` file). a failed cleanup is reported.
 - free-space wiping does not reach names and metadata: directory entries and journal records of deleted files may keep their names.
 - the selected directory is kept open before confirmation, on unix and windows, and fill files are created relative to it; windows also measures the free space through it. changing the path or its symlinks cannot redirect the fill. on unix, protection and filesystem checks use the open directory again before creating each file.
-- a disk quota, a failed flush or a later pass that cannot write anything ends the run with exit code 4; only a full volume ends a pass normally.
+- a disk quota or a failed flush ends the run with exit code 4; only a full volume ends the fill normally.
 - displayed space estimates and warnings are path-based observations, not an atomic snapshot of the retained directory.
 - the dry run and the prompt show the free space. the run is root, so blocks reserved for root (ext4 reserves 5% by default) are filled too and the shown figure includes them. if nothing could be written, the run fails with a message (exit code 4).
-- other programs writing to the volume may fail while it is full. on large disks this takes a long time. `-v` prints a line for every gigabyte written and a total for each pass; a progress line is drawn on a terminal unless `-q` is given.
-- the prompt is skipped with `-f`. ctrl+c, sigterm or sighup stops the fill, removes the temporary files and ends with exit code 4.
+- other programs writing to the volume may fail while it is full. on large disks this takes a long time. `-v` prints a line for every gigabyte written and the total; a progress line is drawn on a terminal unless `-q` is given.
+- the prompt is skipped with `-y`. ctrl+c, sigterm or sighup stops the fill, removes the temporary files and ends with exit code 4.
 
 ## advice
 
@@ -49,4 +49,4 @@ the general picture is in [guarantees and limits](guarantees-and-limits.md#by-ki
 
 ## flags
 
-used with `--wipe-free`: `-n`, `-f`, `-v`, `-q`, `--zero`, `--dry-run`, `--explain`, `--json`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--log` and `--verify` together with `--wipe-free` are argument errors (exit code 2). with `--json` the [document](reference.md#json-document) names the directory, its free bytes and, after the fill, the bytes written.
+used with `--wipe-free`: `-n` (`--dry-run`), `-y`, `-v`, `-q`, `--explain`, `--json`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--log` and `--read-back` together with `--wipe-free` are argument errors (exit code 2), and so are the [removed options](reference.md#removed-options). with `--json` the [document](reference.md#json-document) names the directory, its free bytes and, after the fill, the bytes written.

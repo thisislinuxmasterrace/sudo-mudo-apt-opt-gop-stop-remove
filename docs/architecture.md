@@ -12,7 +12,7 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 
 | path | role |
 | --- | --- |
-| `src/main.rs`, `cli.rs`, `paths.rs`, `run.rs`, `run/free_space.rs` | invocation, arguments, path lists and dispatch; `cli.rs` is shared with the documentation generator, so it reports a stop (`cli::Stop`) and `main` prints it |
+| `src/main.rs`, `cli.rs`, `paths.rs`, `run.rs`, `run/free_space.rs` | invocation, arguments, path lists and dispatch; `cli.rs` is shared with the documentation generator, so it reports a stop (`cli::Stop`) and `main` prints it. `cli.rs` also looks for the removed options (`cli::Removed`) before clap parses, and remembers a number after `-n` for the note on a missing path, a device mixed with it, or a conflict of the paths with `--wipe-free` |
 | `src/document.rs`, `document/` | the `--json` document, schema version 2: the run records its mode, targets, results and errors as it goes, and `main` prints one line at the end of every run (`document::finish`). `code.rs` holds the stable error codes and `Refusal`, which carries a code through `String` and `io::Error` results; `target.rs` writes `targets[]` from a `TargetReport` |
 | `src/invocation/` | the sudo check before parsing; `windows_sudo.rs` reads the native sudo mode and windows build after a failed check, `windows_advice.rs` picks the refusal's cause and fix (no windows calls, tested everywhere) |
 | `src/confirm.rs`, `prompt.rs` | confirmations and prompts |
@@ -23,8 +23,8 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 | `src/probes.rs` | the volume probes of a file or tree erase: started once per target volume before the walk, on a pool of at most four threads, and joined before the output. `storage/facts/cache.rs` holds each volume's answers for the run; a reader that asks for an answer still being probed waits for it instead of probing again |
 | `src/safety.rs`, `safety/unix.rs`, `safety/windows.rs`, `storage/`, `entry.rs` | path and opened-ancestor protection, windows protected directory identities, storage facts (medium and verdict are enums; `storage/mountinfo.rs` is the shared byte-based mountinfo parser) and windows reparse classification |
 | `src/storage/facts/` | read-only per-platform observations with their source (`linux.rs` discard, `tool_snapshots.rs` btrfs and zfs snapshot counts per subvolume or dataset, `macos/` diskutil and tmutil, `windows/` disk descriptors, vss and bitlocker in one powershell process whose output `volume_query.rs` parses on every platform; cloud placeholder flags on macos and windows); unknown stays unknown |
-| `src/erase/`, `verify.rs` | file and tree erasure, read-back verification |
-| `src/wipe/`, `device/` | free-space and linux device erasure; wipe is `mod.rs` (passes), `fill.rs` (fill loop and size bound), `release.rs` (wait until a pass's space is freed), `temp.rs` (unnamed fill files, or named ones in a private `.fill-*` directory), `facts.rs` (observations of the volume a wipe would fill), `windows.rs` (fill files and free space through the opened directory) |
+| `src/erase/`, `verify.rs` | file and tree erasure, `--read-back`; `erase/pattern.rs` fills the one pass with random data |
+| `src/wipe/`, `device/` | free-space and linux device erasure; wipe is `mod.rs` (the pass), `fill.rs` (fill loop and size bound), `release.rs` (wait until the fill's space is freed), `temp.rs` (unnamed fill files, or named ones in a private `.fill-*` directory), `facts.rs` (observations of the volume a wipe would fill), `windows.rs` (fill files and free space through the opened directory) |
 | `src/device/linux/topology/` | internal model of block devices, holders and mounted filesystems; no caller yet |
 | `src/fault.rs` | test-only: one-shot syscall failures and hooks for the current test thread, reached through `fault_io!` and `fault_errno!` |
 | `src/log.rs`, `json.rs`, `progress.rs` | reports and progress |
@@ -45,7 +45,7 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 1. a block device among the paths hands the whole run to `device::run`.
 2. validate every path (`safety`, hard link rule, mount-point target) and retain unix parents and entry identities (`erase/selected.rs`); any failure ends with exit code 1 before anything is touched.
 3. check the `--log` location, start the volume probes (`probes::start`), print storage warnings.
-4. count the tree (`preview`), unless `-f`, no dry run and no `--json`, then join the probes. with `--json`, build the document's targets from the counts and the probe answers.
+4. count the tree (`preview`), unless `-y`, no dry run and no `--json`, then join the probes. with `--json`, build the document's targets from the counts and the probe answers.
 5. dry run: print the summary, or with `--json` leave it to the document, and return.
 6. install the interrupt handlers, print the notes, ask the confirmation (strict where needed), create the log.
 7. erase each selection (`erase::erase_selected` on unix, `erase::erase_path` on windows), collecting each entry's advisory facts before rename or deletion for the json log and counting what happened to each entry for the document's `result` (`erase/report.rs`); map the outcome to an exit code. text prints risks once and keeps per-entry errors. unix root runs inventory internal hard links (`erase/tree_links.rs`) through checked directory descriptors, unlink redundant selected names, then overwrite the last name only after a fresh handle link-count check.
@@ -65,7 +65,8 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 - the volume probes are read-only and bounded, get paths as arguments or through the environment and never through a shell, and are joined before the output, so no probe starts between writes.
 - a protected-path comparison on unix is by `(dev, ino)`, not by spelling. `is_system_protected` reads no environment variable on unix.
 - `--log` is created with `create_new`, flushed per line, and a failed write stops the erase.
-- the requested pass sequence ends with random data; `--zero` adds one final zero pass. `--verify` reproduces the final bytes from a seed held in memory or checks zeros.
+- every overwrite is one pass of random data; no option changes what is written. `--read-back` reproduces the written bytes from a seed held in memory.
+- `main` checks in a fixed order within the usage errors too: the removed options first, before clap, so they win over a missing or unknown argument.
 - no `unwrap()` or `expect()` outside tests; every `unsafe` block carries a `// safety:` comment.
 
 ## where each concern lives

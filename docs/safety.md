@@ -34,7 +34,7 @@ on unix a directory is compared by device and inode with the protected ones and 
 
 the home directory (`$HOME` or the passwd entry on unix, `%USERPROFILE%` on windows) is refused for erase as a directory; files inside it can be erased. both platforms also protect the invoking sudo account's home. unix resolves it before argument parsing, even when sudo resets `$HOME` to root's home. windows reads the profile of the process that started `sudo.exe` from its token when the invocation check runs; if that fails, only `%USERPROFILE%` is protected. `--wipe-free` does not refuse home, because it changes no existing files.
 
-recursive erasure also refuses protected directories found below a target, including home. that directory and its contents stay intact; other selected entries may already be erased, and the run returns code 4. `-f` does not bypass this check; the protected-path override still applies. on windows each directory the walk enters is compared by volume and file index with the system folders and the home directories, so a recursive erase that reaches a home keeps it. a directory that is a reparse point is refused instead of listed. other accounts' profiles are protected only through `%SystemDrive%\Users` itself.
+recursive erasure also refuses protected directories found below a target, including home. that directory and its contents stay intact; other selected entries may already be erased, and the run returns code 4. `-y` does not bypass this check; the protected-path override still applies. on windows each directory the walk enters is compared by volume and file index with the system folders and the home directories, so a recursive erase that reaches a home keeps it. a directory that is a reparse point is refused instead of listed. other accounts' profiles are protected only through `%SystemDrive%\Users` itself.
 
 ## mount points
 
@@ -61,5 +61,5 @@ fifos, sockets and character devices are refused when named, and listed as `othe
 ## what lifts a refusal
 
 - `--i-know-what-i-am-doing` lifts the protected-path refusal (a warning is printed every time), the hard-link rule under root and, for devices, the refusals listed in [devices](devices.md#refusals). it never lifts the filesystem root (`/` on unix), mount-point targets, or the confirmation of a device erase.
-- `-f` skips questions only. it does not lift any refusal.
+- `-y` (and its synonyms `-f`, `--force`) skips questions only. it does not lift any refusal.
 - a question is asked only when stdin and stderr are both terminals, so an answer never comes from a pipe and a question never goes where nobody sees it. without them, a run that would ask stops before it looks at the paths (exit code 2). a signal at the question, or later but before anything is changed, ends the run with nothing erased (exit code 3).

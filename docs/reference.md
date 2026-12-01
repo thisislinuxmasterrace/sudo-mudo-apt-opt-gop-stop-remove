@@ -14,22 +14,33 @@ usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
 | `--files-from <FILE>` | | read more paths from `FILE`, one per line. `-` is stdin |
 | `-0`, `--null` | off | with `--files-from`: entries are separated by nul bytes |
 | `--wipe-free <DIR>` | | erase the free space of the filesystem holding `DIR` instead of files. see [wipe-free](wipe-free.md) |
-| `--dry-run` | off | show what would be erased and change nothing |
+| `-n`, `--dry-run` | off | show what would be erased and change nothing. wins over `-y` without an error. before 0.4 `-n` counted passes: in `-n 3 file`, `3` is now a path, and when it is missing the error adds `note: -n now means --dry-run; --passes was removed in 0.4`. the same note follows `devices cannot be mixed with files` for `-n 3 /dev/sdb` and clap's conflict for `--wipe-free <dir> -n 3` |
 | `--explain` | off | a dry run with advice for the paths, or with `--wipe-free` for the volume; commands are printed, never run. see [usage](usage.md#before-anything-is-erased) and [wipe-free](wipe-free.md#advice) |
 | `--json` | off | print one json document on stdout for every outcome, errors included. see [json document](#json-document) |
-| `-n`, `--passes <N>` | 1 | number of overwrite passes, at least 1. zeros, ones, random, repeating; the last is random |
-| `--zero` | off | end with one extra pass of zeros. summaries and logs count it; it does not make erasure more reliable |
-| `--verify` | off | read each file back after the last pass; a file that differs is kept. see [guarantees and limits](guarantees-and-limits.md#what---verify-proves) |
+| `--read-back` | off | read each file back after writing; a file whose bytes differ is kept. see [guarantees and limits](guarantees-and-limits.md#what---read-back-proves) |
 | `--log <FILE>` | | record every erased object as json lines. the file must not exist. see [log format](#log-format) |
-| `-f`, `--force` | off | ask no questions (confirmation, lock holders, reboot). refusals still apply |
-| `--i-know-what-i-am-doing` | off | allow protected system paths, hard-linked files under root and some [device refusals](devices.md#refusals). a warning is printed every time. `-f` does not imply it |
+| `-y`, `--yes` | off | erase without the question; also answers the windows lock-holder and reboot-deletion questions. refusals still apply |
+| `-f`, `--force` | off | same as `-y` |
+| `--i-know-what-i-am-doing` | off | allow protected system paths, hard-linked files under root and some [device refusals](devices.md#refusals). a warning is printed every time. `-y` does not imply it |
 | `--kill-holders` | off | close the programs that hold a locked file. windows only; elsewhere exit code 2 |
-| `-v`, `--verbose` | off | print each pass |
+| `-v`, `--verbose` | off | print each target and the pass line (`pass 1/1: random`) |
 | `-q`, `--quiet` | off | print only warnings about the paths, errors and questions: no progress line, general notes or success line |
 | `-h`, `--help` | | print help (`-h` short, `--help` long) |
 | `-V`, `--version` | | print the version |
 
-combinations that are argument errors (exit code 2): `--explain` together with `--json`, `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-f` (unless `--dry-run`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--log` or `--verify`. a run that would ask its question (no `-f`, no `--dry-run`) when stdin or stderr is not a terminal is a usage error too.
+every erase writes one pass of random data. more passes reach nothing that one pass misses, so 0.4 has no pass count.
+
+combinations that are argument errors (exit code 2): `--explain` together with `--json`, `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-y` (unless `-n`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--log` or `--read-back`. a run that would ask its question (no `-y`, no `-n`) when stdin or stderr is not a terminal is a usage error too.
+
+### removed options
+
+these options of earlier versions are gone. they stay hidden through 0.4.x and end the run with exit code 2 and json error code `removed_option`, before the paths are looked at, so a removed option with a missing path is exit code 2, not 1. after `--` the same words are paths.
+
+| option | message |
+| --- | --- |
+| `--passes <N>` | `error: --passes was removed in 0.4` / `note: one pass of random data is written; more passes reach nothing it misses` |
+| `--zero` | `error: --zero was removed in 0.4` / `note: the final bytes are random` |
+| `--verify` | `error: --verify was renamed in 0.4` / `help: --read-back` |
 
 ## exit codes
 
@@ -38,17 +49,17 @@ each code has one meaning in every mode. the checks run in this order: sudo (1),
 | code | meaning |
 | --- | --- |
 | 0 | done: everything was erased; a dry run (also with `--json` or `--explain`); `--wipe-free` finished; `--help` or `--version`; directories kept because of `--exclude` |
-| 1 | stopped, nothing changed: no sudo; a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--verify` or `-r` on a device, `--wipe-free` on a file or on a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given, a log that could not be created after the answer |
-| 2 | bad usage, found before any change: an unknown flag, a wrong command word, no paths, `-n 0`, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows, a question that cannot be asked because stdin or stderr is not a terminal (for a device, also with `-f`) |
-| 3 | not confirmed, nothing changed: an answer other than `y` or `yes`, end of input (`nothing was erased (no answer)`), a wrong name for a large erase or a wrong device path, the same for `--wipe-free`; a signal at the question or before anything is changed, `-f` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
-| 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-f` leaving a locked file), a declined windows question after something was changed, a log line could not be written, a `--verify` mismatch, a file that changed size during the overwrite (kept under its name), `--wipe-free` wrote nothing, failed or stopped because a pass wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
+| 1 | stopped, nothing changed: no sudo; a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--read-back` or `-r` on a device, `--wipe-free` on a file or on a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given, a log that could not be created after the answer |
+| 2 | bad usage, found before any change: an unknown flag, a [removed option](#removed-options), a wrong command word, no paths, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows, a question that cannot be asked because stdin or stderr is not a terminal (for a device, also with `-f`) |
+| 3 | not confirmed, nothing changed: an answer other than `y` or `yes`, end of input (`nothing was erased (no answer)`), a wrong name for a large erase or a wrong device path, the same for `--wipe-free`; a signal at the question or before anything is changed, `-y` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
+| 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-y` leaving a locked file), a declined windows question after something was changed, a log line could not be written, a `--read-back` mismatch, a file that changed size during the overwrite (kept under its name), `--wipe-free` wrote nothing, failed or stopped because the fill wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
 | 130 | a second ctrl+c, sigterm or sighup: the tool exits at once without restoring the name of the file being erased |
 
 other codes are not used now; treat an unknown code as a failure.
 
 in human output, names with control characters or bidi overrides are shown escaped; json and the log keep the real name.
 
-with `-f` there is no question, so code 3 comes only from a signal before the first change. the walk that counts the preview keeps the default signal handling; the handlers are installed just before the question. windows questions during an erase are interruptible; a native sudo wrapper can return its own console-termination status. see [interrupts](usage.md#interrupts).
+with `-y` there is no question, so code 3 comes only from a signal before the first change. the walk that counts the preview keeps the default signal handling; the handlers are installed just before the question. windows questions during an erase are interruptible; a native sudo wrapper can return its own console-termination status. see [interrupts](usage.md#interrupts).
 
 ## exclude globs
 
@@ -68,7 +79,7 @@ with `-f` there is no question, so code 3 comes only from a signal before the fi
 
 - a line is taken as it is: spaces belong to the path. one `\r` at the end of every line is dropped, the last line included, so crlf lists work. names that end in `\r` or contain a newline need `-0`, where nothing is dropped.
 - empty entries are skipped. `note: N paths read from FILE` is printed on stderr.
-- `-` without `-f` is exit code 2, refused before stdin is read, because the question could not be answered from stdin. with `--dry-run` it is allowed.
+- `-` without `-y` is exit code 2, refused before stdin is read, because the question could not be answered from stdin. with `-n` it is allowed.
 - an unreadable list is exit code 1, and so is an empty list when no other path is given. on windows a path that is not utf-8 is refused (exit code 1); on unix paths are bytes.
 
 ## log format
@@ -86,7 +97,7 @@ with `-f` there is no question, so code 3 comes only from a signal before the fi
 | `path_bytes` | only when the path is not utf-8, on unix: its raw bytes in lowercase hex (`61ff62` for `a`, `0xff`, `b`). windows paths stay lossy |
 | `kind` | `file`, `dir`, `link`, `other` (fifos, sockets, unsupported windows reparse points, entries that could not be inspected); `device` or `partition` for a device run |
 | `size` | bytes |
-| `passes` | the number of passes for files; 0 for everything else |
+| `passes` | 1 for a file or device that was written (one pass of random data); 0 for everything else |
 | `result` | `ok`, `error`, `skipped`, `kept` or `refused` |
 | `detail` | the warning or error text, empty when there is none |
 | `verdict` | ordinary file runs: `weak` or `cosmetic`; `effective` is reserved and never issued automatically |
@@ -98,8 +109,8 @@ with `-f` there is no question, so code 3 comes only from a signal before the fi
 assessment fields are collected before rename or deletion, even though the line is written afterwards. directory assessments describe metadata only; children have their own records. redundant internal hard-link names record `passes: 0` and an unlink-only detail; these records do not claim that the remaining name was successfully overwritten. a macos dataless file (a cloud placeholder with no local data) also records `passes: 0` and a name-only detail: its name was removed, nothing was overwritten and the cloud copy is not erased. uninspected or skipped entries do not establish overwrite effectiveness. see [assessments](guarantees-and-limits.md#assessments). device records keep their existing format.
 
 - the file is created with `create_new`, so an existing file is never overwritten. on unix it gets mode 0600, because the names can be sensitive.
-- contents are never logged. a `--log` line is a record of what the tool did; it does not show that the data is unrecoverable (see [guarantees and limits](guarantees-and-limits.md#what---verify-proves)).
-- `--dry-run` does not write it. a log path inside the erased tree is refused by device and inode of its directory chain. exit code 1.
+- contents are never logged. a `--log` line is a record of what the tool did; it does not show that the data is unrecoverable (see [guarantees and limits](guarantees-and-limits.md#what---read-back-proves)).
+- `-n` does not write it. a log path inside the erased tree is refused by device and inode of its directory chain. exit code 1.
 - a line that cannot be written stops the erase: the remaining paths are not erased and the run ends with exit code 4.
 - a line is written after its object is handled. a sigkill in the middle of an object leaves no line for it, although it may be partly erased.
 
@@ -109,7 +120,7 @@ every log record includes `schema_version: 1`. records from older versions have 
 
 with `--json`, stdout gets exactly one json object on one line for every outcome: a dry run, a finished or incomplete erase, a declined question, a refused path, a usage error, a missing sudo. `--json` is found among the arguments before anything else is checked, so even the sudo refusal and a wrong command word give a document. the exceptions are `--help`, which prints its text, and exit code 130, after which there is no document (the process was stopped at once). `--version --json` prints the document instead of the version line.
 
-the human errors on stderr are the same with and without `--json`. when the run asks its question (no `-f`, no `--dry-run`), the screen and the question stay on stderr and the document follows the work. with `-f` or `--dry-run`, stderr gets errors only: no notes, warnings, progress or result line. the one exception is the warning that `--i-know-what-i-am-doing` let a protected path or device through, which is always printed. a device is always asked for by its path, so its screen is shown also with `-f`.
+the human errors on stderr are the same with and without `--json`. when the run asks its question (no `-y`, no `-n`), the screen and the question stay on stderr and the document follows the work. with `-y` or `-n`, stderr gets errors only: no notes, warnings, progress or result line. the one exception is the warning that `--i-know-what-i-am-doing` let a protected path or device through, which is always printed. a device is always asked for by its path, so its screen is shown also with `-y`.
 
 ```json
 {"schema_version":2,"tool_version":"0.4.0","mode":"erase","dry_run":true,"outcome":"previewed","exit_code":0,"targets":[{"path":"/srv/keys","kind":"dir","counts":{"files":12,"dirs":1,"links":0,"other":0,"bytes":41000},"coverage":{"complete":true,"excluded":0,"kept_dirs":0,"skipped_mounts":0,"refused":0,"unreadable":0,"special":0,"depth_limited":false},"hard_linked":0,"verdict":{"level":"in_place","causes":["rotational"]},"facts":{"filesystem":"ext4","mount":"/srv","medium":"rotational","compression":"not_supported","encryption":"none_detected","protection":null,"trim":"refused","journal":"ordered","lvm":false},"copies":[],"not_checked":["earlier_versions_in_free_space","backup_tools","swap"],"could_not_check":[],"result":null}],"totals":{"targets":1,"files":12,"dirs":1,"links":0,"bytes":41000},"errors":[]}
@@ -142,7 +153,7 @@ a target of an erase:
 | `copies` | copies of known kinds of the target, see below. each has `fails`: true for a copy tied to the target itself, false for a repository erased with its history, snapshots and the trash. a copy found is a hint; none found is not proof |
 | `not_checked` | places this target was not checked for, in priority order: `excluded_entries`, `unreadable_entries`, `other_filesystems`, `git_clones_and_forks`, `sync_other_devices`, `earlier_versions_in_free_space`, `backup_tools`, `swap`, `trash`, `recycle_bin` |
 | `could_not_check` | checks that ran and gave no answer: `local_snapshots`, `shadow_copies`, `btrfs_snapshots`, `zfs_snapshots` (the tool was missing, failed, timed out or printed more than its limit), `git` (git ran out of its time or printed more than its limits), `git_unavailable` (a work tree is there, but git is missing or failed, or the invoking user may not read its repository) and `git_history_shallow` (a shallow clone, whose older history is not there to look in) |
-| `result` | `null` in a dry run and for a target the run did not reach; after the erase `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place), `failed`, `names_at_reboot` (windows) and `read_back` (`{"match", "mismatch"}` with `--verify`, otherwise `null`) |
+| `result` | `null` in a dry run and for a target the run did not reach; after the erase `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place), `failed`, `names_at_reboot` (windows) and `read_back` (`{"match", "mismatch"}` with `--read-back`, otherwise `null`) |
 
 the `copies` of a target, by `kind`:
 
@@ -159,7 +170,7 @@ with `--json`, git is asked about each target inside a work tree: `git ls-files`
 
 a free-space target has `path`, `kind: "free_space"`, `free_bytes` (or `null`) and a `result` of `{"written"}`. a device target has `path`, `kind` (`device` or `partition`), `counts.bytes` and a `result` like an erase target's.
 
-error codes: `not_sudo`, `wrong_words`, `usage`, `needs_yes`, `needs_terminal`, `windows_sudo_off`, `windows_sudo_new_window`, `windows_sudo_input_disabled`, `windows_sudo_missing`, `windows_sudo_not_parent`; `not_found`, `is_directory`, `protected_path`, `filesystem_root`, `mount_point`, `hard_link`, `special_file`, `device`, `devices_mixed`, `not_a_directory`; `memory_filesystem`, `network_filesystem`, `fuse_filesystem`, `unknown_filesystem`, `remote_drive`, `nothing_written`; `log_exists`, `log_inside_target`, `log_create_failed`, `log_write_failed`, `list_unreadable`, `no_paths`; `io`, `locked`, `read_back_mismatch`, `read_back_failed`, `interrupted`. codes may be added; treat an unknown one like `io`.
+error codes: `not_sudo`, `wrong_words`, `usage`, `removed_option`, `needs_yes`, `needs_terminal`, `windows_sudo_off`, `windows_sudo_new_window`, `windows_sudo_input_disabled`, `windows_sudo_missing`, `windows_sudo_not_parent`; `not_found`, `is_directory`, `protected_path`, `filesystem_root`, `mount_point`, `hard_link`, `special_file`, `device`, `devices_mixed`, `not_a_directory`; `memory_filesystem`, `network_filesystem`, `fuse_filesystem`, `unknown_filesystem`, `remote_drive`, `nothing_written`; `log_exists`, `log_inside_target`, `log_create_failed`, `log_write_failed`, `list_unreadable`, `no_paths`; `io`, `locked`, `read_back_mismatch`, `read_back_failed`, `interrupted`. codes may be added; treat an unknown one like `io`.
 
 ```json
 {"schema_version":2,"tool_version":"0.4.0","mode":"erase","dry_run":false,"outcome":"refused","exit_code":1,"targets":[],"totals":null,"errors":[{"code":"protected_path","path":"/etc","message":"/etc: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)","help":null}]}
@@ -171,7 +182,7 @@ a progress line is drawn on stderr during long writes (the overwrite of a file, 
 
 ## depth limit
 
-recursive walks stop beyond 64 relative path levels: the preview reports deeper entries as not checked, the erase reports an error and keeps them. running out of file descriptors also stops the affected walk. `-f` does not lift these limits.
+recursive walks stop beyond 64 relative path levels: the preview reports deeper entries as not checked, the erase reports an error and keeps them. running out of file descriptors also stops the affected walk. `-y` does not lift these limits.
 
 ## man page and completions
 

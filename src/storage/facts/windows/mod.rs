@@ -38,6 +38,25 @@ pub(super) fn medium_at(path: &Path) -> Option<Evidence<()>> {
     Some(solid_state)
 }
 
+/// reads the volume of an erase target into the cache before the first write. the handle is opened
+/// the way the assessment opens it, so a placeholder or a junction above the target still finds the
+/// volume the erase will use; a target that cannot be opened falls back to its parent directory.
+pub(super) fn warm_up(path: &Path) {
+    let parent = path.parent().map(|parent| {
+        if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        }
+    });
+    let guid = open_handle(path)
+        .and_then(|file| guid_of(&file))
+        .or_else(|| open_handle(parent?).and_then(|file| guid_of(&file)));
+    if let Some(guid) = guid {
+        cached(guid, true);
+    }
+}
+
 /// an attribute-only handle that recalls nothing and stops at placeholders and reparse points.
 fn open_attributes(path: &Path) -> Option<File> {
     let path = find_path(path)?;
@@ -45,6 +64,11 @@ fn open_attributes(path: &Path) -> Option<File> {
     if entry.skip || entry.reparse || entry.evidence != Evidence::Unknown {
         return None;
     }
+    open_handle(&path)
+}
+
+/// attributes only, the reparse point itself and no recall: nothing is downloaded or followed.
+fn open_handle(path: &Path) -> Option<File> {
     OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)

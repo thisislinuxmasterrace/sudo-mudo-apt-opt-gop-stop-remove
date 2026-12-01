@@ -230,7 +230,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     #[cfg(any(target_os = "macos", windows))]
     if log_file.is_some() {
         for path in paths {
-            storage::facts::volume_at(path);
+            storage::facts::warm_up(path);
         }
     }
 

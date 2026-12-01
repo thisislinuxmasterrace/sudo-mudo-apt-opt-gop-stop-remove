@@ -198,6 +198,20 @@ pub(crate) fn medium_at(path: &Path) -> Evidence<()> {
     windows::medium_at(path).unwrap_or_default()
 }
 
+/// reads the volume facts of an erase target before the first write, so the slower probes never run
+/// between writes. a symbolic link is erased as a link and its record shows no volume facts, so the
+/// volume of its target is not read.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn warm_up(path: &Path) {
+    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    macos::volume_at(path);
+    #[cfg(windows)]
+    windows::warm_up(path);
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn volume_at(path: &Path) -> VolumeFacts {
     macos::volume_at(path).unwrap_or_default()

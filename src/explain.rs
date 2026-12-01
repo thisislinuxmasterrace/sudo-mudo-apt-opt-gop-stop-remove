@@ -127,6 +127,7 @@ fn volume_count(record: &Record, platform: Platform) -> Option<crate::snapshots:
         kind,
         count: record.view.snapshots,
         mount: record.mount.as_deref(),
+        letter: volume::drive_letter(&record.path.to_string_lossy()),
     })
 }
 

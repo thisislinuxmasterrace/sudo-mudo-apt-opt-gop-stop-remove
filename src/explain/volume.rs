@@ -175,16 +175,29 @@ pub(super) fn dm_crypt(reach: &str) -> String {
     )
 }
 
-/// the line for a volume whose filevault or bitlocker protection is reported on.
-pub(super) fn volume_encryption(encryption: VolumeEncryption, reach: &str) -> String {
+/// the first sentence of every line about a volume whose filevault or bitlocker protection is
+/// reported on.
+pub(super) fn volume_encryption_lead(encryption: VolumeEncryption) -> &'static str {
     match encryption {
-        VolumeEncryption::FileVault => format!(
-            "  - filevault: the volume is encrypted. what is unreadable without the key is the whole volume, not one file. erasing the volume replaces its key; until then a saved recovery key still opens it. {reach}"
-        ),
-        VolumeEncryption::BitLocker => format!(
-            "  - bitlocker: the volume is encrypted. what is unreadable without the key is the whole volume, not one file. recovery keys saved elsewhere (a microsoft account, a file, a printout) still open it. {reach}"
-        ),
+        VolumeEncryption::FileVault => "  - filevault: the volume is encrypted.",
+        VolumeEncryption::BitLocker => "  - bitlocker: the volume is encrypted.",
     }
+}
+
+/// the line for an erase of paths on a volume whose filevault or bitlocker protection is reported on.
+pub(super) fn volume_encryption(encryption: VolumeEncryption, reach: &str) -> String {
+    let keys = match encryption {
+        VolumeEncryption::FileVault => {
+            "erasing the volume replaces its key; until then a saved recovery key still opens it."
+        }
+        VolumeEncryption::BitLocker => {
+            "recovery keys saved elsewhere (a microsoft account, a file, a printout) still open it."
+        }
+    };
+    format!(
+        "{} what is unreadable without the key is the whole volume, not one file. {keys} {reach}",
+        volume_encryption_lead(encryption)
+    )
 }
 
 /// one line per volume encryption that is reported on for some volume. off and unknown say nothing
@@ -228,7 +241,7 @@ pub(super) fn unknown_medium(
                 None => "",
             };
             format!(
-                "  - storage medium unknown: `Get-PhysicalDisk | Format-Table FriendlyName,BusType,MediaType` shows what windows reports. only an nvme bus counts as flash here; usb, raid and virtual disks often report nothing reliable.{hint}"
+                "  - storage medium unknown: `Get-PhysicalDisk | Format-Table FriendlyName,BusType,MediaType` shows what windows reports. if it says SSD, the flash advice applies. only an nvme bus counts as flash here; usb, raid and virtual disks often report nothing reliable.{hint}"
             )
         }
     }
@@ -254,9 +267,9 @@ pub(super) fn unknown_medium_for(records: &[Record], platform: Platform) -> Stri
     unknown_medium(platform, mount, seek_penalty)
 }
 
-const FIRMWARE: &str =
-    "what the drive does with them is up to its firmware, so this proves nothing either.";
-const FIRMWARE_DISCARDED: &str = "what the drive does with discarded blocks is up to its firmware, so this proves nothing either.";
+/// the end of every trim line that asks the drive to discard blocks.
+const NOT_AN_ERASE: &str =
+    "trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks.";
 
 /// the linux trim line for one mount. an unknown mount is printed as `<mount>`.
 pub(super) fn linux_trim(trim: Trim, mount: Option<&Path>, op: Op) -> String {
@@ -270,33 +283,38 @@ pub(super) fn linux_trim(trim: Trim, mount: Option<&Path>, op: Op) -> String {
     let op = op.noun();
     match trim {
         Trim::Refused => format!(
-            "  - trim: the device stack under {prose} does not accept discard, so trim cannot pass the freed blocks to the drive."
+            "  - trim: the device stack under {prose} does not accept discard, so freed blocks cannot be passed to the drive."
         ),
         Trim::Online => format!(
-            "  - trim: {prose} is mounted with online discard, so the blocks this {op} frees are passed to the drive as they are released. {FIRMWARE}"
+            "  - trim: {prose} is mounted with online discard, so the blocks this {op} frees are passed to the drive as they are released. {NOT_AN_ERASE}"
         ),
         Trim::MayFail => format!(
-            "  - trim: after the {op}, `fstrim -v {word}` asks the drive to discard the unused blocks of {prose}; it may fail if a layer below does not pass discard. {FIRMWARE}"
+            "  - trim: after the {op}, `fstrim -v {word}` asks the drive to discard the unused blocks of {prose}; it may fail if a layer below does not pass discard. {NOT_AN_ERASE}"
         ),
         Trim::Plain => format!(
-            "  - trim: after the {op}, `fstrim -v {word}` asks the drive to discard the unused blocks of {prose}. {FIRMWARE}"
+            "  - trim: after the {op}, `fstrim -v {word}` asks the drive to discard the unused blocks of {prose}. {NOT_AN_ERASE}"
         ),
     }
 }
 
 pub(super) fn macos_trim() -> String {
     format!(
-        "  - trim: macos usually trims ssds by itself; `system_profiler SPNVMeDataType SPSerialATADataType | grep TRIM` shows whether it is on. {FIRMWARE_DISCARDED}"
+        "  - trim: macos usually trims ssds by itself; `system_profiler SPNVMeDataType SPSerialATADataType | grep TRIM` shows whether it is on. {NOT_AN_ERASE}"
     )
 }
 
 /// an unknown drive letter is printed as `<letter>`.
 pub(super) fn windows_trim(letter: Option<char>, op: Op) -> String {
-    let letter = letter.map_or_else(|| "<letter>".to_owned(), String::from);
     format!(
-        "  - trim: windows usually trims ssds on a schedule; `Optimize-Volume -DriveLetter {letter} -ReTrim` runs it now, after the {}. {FIRMWARE_DISCARDED}",
+        "  - trim: windows trims ssds when files are deleted and again on a schedule; `Optimize-Volume -DriveLetter {} -ReTrim` trims all free space now, after the {}. {NOT_AN_ERASE}",
+        letter_word(letter),
         op.noun()
     )
+}
+
+/// a drive letter for a printed command, `<letter>` when unknown.
+pub(super) fn letter_word(letter: Option<char>) -> String {
+    letter.map_or_else(|| "<letter>".to_owned(), String::from)
 }
 
 /// trim lines for the flash volumes, once per mount or drive letter. the text never says that trim
@@ -413,6 +431,10 @@ mod tests {
         assert!(unknown_medium(Platform::Macos, None, None).contains("`diskutil info /`"));
         let windows = unknown_medium(Platform::Windows, None, None);
         assert!(windows.contains("Get-PhysicalDisk"), "{windows}");
+        assert!(
+            windows.contains("if it says SSD, the flash advice applies."),
+            "{windows}"
+        );
         assert!(!windows.contains("seek penalty"), "{windows}");
         for text in [&macos, &windows] {
             assert!(!text.contains("lsblk"), "{text}");
@@ -567,19 +589,19 @@ mod tests {
         let home = Some(Path::new("/home"));
         assert_eq!(
             linux_trim(Trim::Refused, home, Op::Erase),
-            "  - trim: the device stack under /home does not accept discard, so trim cannot pass the freed blocks to the drive."
+            "  - trim: the device stack under /home does not accept discard, so freed blocks cannot be passed to the drive."
         );
         assert_eq!(
             linux_trim(Trim::Online, home, Op::Erase),
-            "  - trim: /home is mounted with online discard, so the blocks this erase frees are passed to the drive as they are released. what the drive does with them is up to its firmware, so this proves nothing either."
+            "  - trim: /home is mounted with online discard, so the blocks this erase frees are passed to the drive as they are released. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
         );
         assert_eq!(
             linux_trim(Trim::MayFail, home, Op::Erase),
-            "  - trim: after the erase, `fstrim -v /home` asks the drive to discard the unused blocks of /home; it may fail if a layer below does not pass discard. what the drive does with them is up to its firmware, so this proves nothing either."
+            "  - trim: after the erase, `fstrim -v /home` asks the drive to discard the unused blocks of /home; it may fail if a layer below does not pass discard. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
         );
         assert_eq!(
             linux_trim(Trim::Plain, home, Op::Erase),
-            "  - trim: after the erase, `fstrim -v /home` asks the drive to discard the unused blocks of /home. what the drive does with them is up to its firmware, so this proves nothing either."
+            "  - trim: after the erase, `fstrim -v /home` asks the drive to discard the unused blocks of /home. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
         );
         assert!(linux_trim(Trim::MayFail, None, Op::Erase).contains("`fstrim -v <mount>`"));
         assert!(linux_trim(Trim::Plain, home, Op::Fill).contains("after the fill,"));
@@ -628,7 +650,7 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert_eq!(
             lines[0],
-            "  - trim: windows usually trims ssds on a schedule; `Optimize-Volume -DriveLetter C -ReTrim` runs it now, after the erase. what the drive does with discarded blocks is up to its firmware, so this proves nothing either."
+            "  - trim: windows trims ssds when files are deleted and again on a schedule; `Optimize-Volume -DriveLetter C -ReTrim` trims all free space now, after the erase. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
         );
         assert!(lines[1].contains("-DriveLetter D "));
         assert!(
@@ -637,13 +659,13 @@ mod tests {
                 Platform::Windows,
                 Op::Fill
             )[0]
-            .contains("-DriveLetter <letter> -ReTrim` runs it now, after the fill.")
+            .contains("-DriveLetter <letter> -ReTrim` trims all free space now, after the fill.")
         );
         let macos = trim_lines(&[record(Medium::Flash)], Platform::Macos, Op::Erase);
         assert_eq!(
             macos,
             [
-                "  - trim: macos usually trims ssds by itself; `system_profiler SPNVMeDataType SPSerialATADataType | grep TRIM` shows whether it is on. what the drive does with discarded blocks is up to its firmware, so this proves nothing either."
+                "  - trim: macos usually trims ssds by itself; `system_profiler SPNVMeDataType SPSerialATADataType | grep TRIM` shows whether it is on. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
             ]
         );
         for line in lines.iter().chain(&macos) {

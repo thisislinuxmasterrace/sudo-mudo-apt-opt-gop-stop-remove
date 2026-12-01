@@ -22,12 +22,14 @@ struct Volume {
     /// the volume identity was read.
     known: bool,
     mount: Option<PathBuf>,
+    /// the windows drive letter of the filled directory, for printed commands.
+    letter: Option<char>,
     trim: Option<Trim>,
     reserved_bytes: Option<u64>,
 }
 
 impl Volume {
-    fn of(facts: &WipeVolumeFacts) -> Self {
+    fn of(dir: &Path, facts: &WipeVolumeFacts) -> Self {
         #[cfg(target_os = "linux")]
         let trim = facts
             .volume
@@ -44,6 +46,7 @@ impl Volume {
             view: facts.volume.view(),
             known: facts.volume.volume.is_some(),
             mount: facts.volume.mount().map(Path::to_path_buf),
+            letter: volume::drive_letter(&dir.to_string_lossy()),
             trim,
             reserved_bytes: facts.reserved_bytes,
         }
@@ -57,7 +60,7 @@ impl Volume {
 /// the advice block for a fill of the volume behind `dir`, the resolved directory: the volume line
 /// first, then medium, trim, encryption, layout and snapshots, and the general limits last.
 pub(crate) fn wipe_lines(dir: &Path, facts: &WipeVolumeFacts) -> Vec<String> {
-    lines_for(dir, &Volume::of(facts), Platform::CURRENT)
+    lines_for(dir, &Volume::of(dir, facts), Platform::CURRENT)
 }
 
 fn lines_for(dir: &Path, volume: &Volume, platform: Platform) -> Vec<String> {
@@ -168,14 +171,16 @@ fn encryption_lines(volume: &Volume) -> Vec<String> {
     }
     if let Some((encryption, Protection::Enabled)) = volume.view.protection {
         let reach = match encryption {
-            VolumeEncryption::FileVault => {
-                "free blocks written before it was turned on may hold plain data; the fill reaches those."
-            }
-            VolumeEncryption::BitLocker => {
-                "with used-space-only encryption, free space written before it was turned on may hold plain data; the fill reaches it. `manage-bde -status` shows the mode."
-            }
+            VolumeEncryption::FileVault => "the internal disk of a mac with apple silicon or a t2 chip was encrypted before filevault too; on other disks and older macs, free blocks written before filevault was turned on may hold plain data, and the fill reaches those.".to_owned(),
+            VolumeEncryption::BitLocker => format!(
+                "with used-space-only encryption, free space written before bitlocker was turned on may hold plain data, and the fill reaches it. `manage-bde -status {}:` shows the mode.",
+                volume::letter_word(volume.letter)
+            ),
         };
-        lines.push(volume::volume_encryption(encryption, reach));
+        lines.push(format!(
+            "{} {reach}",
+            volume::volume_encryption_lead(encryption)
+        ));
     }
     lines
 }
@@ -190,7 +195,7 @@ fn layout_line(volume: &Volume) -> Option<String> {
     }
     match volume.layout? {
         WriteLayout::CopyOnWrite => {
-            let mut line = "  - copy-on-write filesystem: old versions of files are in free space once nothing refers to them, and the fill reaches them there. blocks held by snapshots or clones are not free; remove snapshots first, including those of other subvolumes or datasets on the same disks.".to_owned();
+            let mut line = "  - copy-on-write filesystem: old versions of files are in free space once nothing refers to them, and the fill reaches them there. blocks held by snapshots or clones are not free; remove snapshots first, including those of other subvolumes, datasets or apfs volumes that share the same space.".to_owned();
             match volume.filesystem() {
                 Some("btrfs") => line.push_str(&format!(
                     " `btrfs subvolume list -s {mount}` lists every snapshot on the filesystem."
@@ -216,51 +221,48 @@ fn layout_line(volume: &Volume) -> Option<String> {
     }
 }
 
-/// a reported count above 0 gets its own line, a count of 0 only the volume line. an unknown count
-/// and btrfs or zfs reuse the snapshot lines of the file advice.
+/// a reported count above 0 gets its own line, a count of 0 only the volume line. an unknown apfs or
+/// windows count says so in the same format; btrfs and zfs reuse the snapshot lines of the file
+/// advice.
 fn snapshot_lines(dir: &Path, volume: &Volume, platform: Platform) -> Option<String> {
     match volume.view.snapshots {
         Some(0) => None,
-        Some(count) => Some(match volume.view.snapshot_kind {
-            SnapshotKind::Local => {
-                let mount = volume::shell_word(
-                    &volume
-                        .mount
-                        .as_deref()
-                        .map_or_else(|| "/".to_owned(), crate::ui::shown),
-                );
-                let (what, keep) = if count == 1 {
-                    ("1 local snapshot".to_owned(), "it keeps")
-                } else {
-                    (format!("{count} local snapshots"), "they keep")
-                };
-                format!(
-                    "  - snapshots: the volume has {what}. blocks {keep} are not free space, so the fill cannot reach them. `diskutil apfs listSnapshots {mount}` lists them."
-                )
-            }
-            SnapshotKind::Shadow => {
-                let (what, keep) = if count == 1 {
-                    ("1 shadow copy".to_owned(), "it keeps")
-                } else {
-                    (format!("{count} shadow copies"), "they keep")
-                };
-                format!(
-                    "  - snapshots: the volume has {what}. blocks {keep} are not free space, so the fill cannot reach them. `vssadmin list shadows` lists them."
-                )
-            }
-        }),
+        Some(count) => {
+            let kind = volume.view.snapshot_kind;
+            let what = match kind {
+                SnapshotKind::Local => {
+                    crate::ui::count(count as u64, "local snapshot", "local snapshots")
+                }
+                SnapshotKind::Shadow => {
+                    crate::ui::count(count as u64, "shadow copy", "shadow copies")
+                }
+            };
+            let (keep, them) = if count == 1 {
+                ("it keeps", "it")
+            } else {
+                ("they keep", "them")
+            };
+            Some(format!(
+                "  - snapshots: the volume has {what}. blocks {keep} are not free space, so the fill cannot reach them. {} lists {them}.",
+                crate::snapshots::listing(kind, volume.mount.as_deref(), volume.letter)
+            ))
+        }
         None => {
             let kind = match platform {
-                Platform::Macos => Some(SnapshotKind::Local),
+                Platform::Macos if volume.filesystem() == Some("apfs") => Some(SnapshotKind::Local),
                 Platform::Windows if volume.known => Some(SnapshotKind::Shadow),
-                Platform::Windows | Platform::Linux => None,
+                Platform::Macos | Platform::Windows | Platform::Linux => None,
             };
-            let count = kind.map(|kind| crate::snapshots::VolumeCount {
-                kind,
-                count: None,
-                mount: volume.mount.as_deref(),
-            });
-            match crate::snapshots::explain(dir, volume.filesystem(), count)? {
+            if let Some(kind) = kind {
+                let result = crate::snapshots::volume_result(
+                    kind,
+                    None,
+                    volume.mount.as_deref(),
+                    volume.letter,
+                );
+                return Some(format!("  - snapshots: {result}."));
+            }
+            match crate::snapshots::explain(dir, volume.filesystem(), None)? {
                 crate::snapshots::Line::Path(line) | crate::snapshots::Line::Volume(line) => {
                     Some(line)
                 }
@@ -282,6 +284,7 @@ mod tests {
             view: VolumeView::UNKNOWN,
             known: true,
             mount: Some(PathBuf::from("/m")),
+            letter: None,
             trim: None,
             reserved_bytes: Some(0),
         }
@@ -349,6 +352,10 @@ mod tests {
         let btrfs = text(&laid("btrfs", WriteLayout::CopyOnWrite), Platform::Linux);
         assert!(btrfs.contains("  - copy-on-write filesystem:"), "{btrfs}");
         assert!(
+            btrfs.contains("other subvolumes, datasets or apfs volumes that share the same space."),
+            "{btrfs}"
+        );
+        assert!(
             btrfs.contains("`btrfs subvolume list -s /m` lists every snapshot"),
             "{btrfs}"
         );
@@ -386,7 +393,7 @@ mod tests {
         assert_eq!(flash[1], volume::FLASH);
         assert_eq!(
             flash[2],
-            "  - trim: after the fill, `fstrim -v /m` asks the drive to discard the unused blocks of /m. what the drive does with them is up to its firmware, so this proves nothing either."
+            "  - trim: after the fill, `fstrim -v /m` asks the drive to discard the unused blocks of /m. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
         );
         let unknown = Volume {
             medium: Medium::Unknown,
@@ -465,6 +472,7 @@ mod tests {
             view,
             known: true,
             mount: Some(PathBuf::from("/System/Volumes/Data")),
+            letter: None,
             trim: None,
             reserved_bytes: Some(0),
         }
@@ -496,10 +504,14 @@ mod tests {
             on[0],
             "  - volume: apfs (copy-on-write) mounted at /System/Volumes/Data, flash, filevault on, 2 local snapshots."
         );
-        assert!(on.iter().any(|line| line == &volume::volume_encryption(
-            VolumeEncryption::FileVault,
-            "free blocks written before it was turned on may hold plain data; the fill reaches those."
-        )));
+        assert!(on.iter().any(|line| line
+            == "  - filevault: the volume is encrypted. the internal disk of a mac with apple silicon or a t2 chip was encrypted before filevault too; on other disks and older macs, free blocks written before filevault was turned on may hold plain data, and the fill reaches those."));
+        // the file advice about one file and recovery keys is left out of a fill.
+        assert!(
+            !on.iter()
+                .any(|line| line.contains("not one file") || line.contains("recovery key")),
+            "{on:?}"
+        );
         for hidden in [
             filevault(Protection::Disabled),
             apple(view(Some(2), SnapshotKind::Local, None)),
@@ -518,6 +530,7 @@ mod tests {
             filesystem: Some("ntfs".to_owned()),
             layout: None,
             mount: None,
+            letter: Some('C'),
             reserved_bytes: None,
             ..apple(view(snapshots, SnapshotKind::Shadow, protection))
         };
@@ -539,10 +552,24 @@ mod tests {
             Platform::Windows,
         );
         assert_eq!(bitlocker[0], "  - volume: ntfs, flash, bitlocker on.");
-        assert!(bitlocker.iter().any(|line| {
-            line.starts_with("  - bitlocker: the volume is encrypted.")
-                && line.ends_with("`manage-bde -status` shows the mode.")
-        }));
+        assert!(bitlocker.iter().any(|line| line
+            == "  - bitlocker: the volume is encrypted. with used-space-only encryption, free space written before bitlocker was turned on may hold plain data, and the fill reaches it. `manage-bde -status C:` shows the mode."));
+        let unlettered = lines(
+            &Volume {
+                letter: None,
+                ..ntfs(
+                    Some((VolumeEncryption::BitLocker, Protection::Enabled)),
+                    None,
+                )
+            },
+            Platform::Windows,
+        );
+        assert!(
+            unlettered
+                .iter()
+                .any(|line| line.ends_with("`manage-bde -status <letter>:` shows the mode.")),
+            "{unlettered:?}"
+        );
         // the linux words never appear on macos and windows.
         for line in [&on[0], &bitlocker[0]] {
             assert!(
@@ -561,9 +588,7 @@ mod tests {
             )
         };
         assert!(local(Some(3)).contains("  - snapshots: the volume has 3 local snapshots. blocks they keep are not free space, so the fill cannot reach them. `diskutil apfs listSnapshots /System/Volumes/Data` lists them."));
-        assert!(local(Some(1)).contains(
-            "  - snapshots: the volume has 1 local snapshot. blocks it keeps are not free space"
-        ));
+        assert!(local(Some(1)).contains("  - snapshots: the volume has 1 local snapshot. blocks it keeps are not free space, so the fill cannot reach them. `diskutil apfs listSnapshots /System/Volumes/Data` lists it."));
         assert!(!local(Some(0)).contains("  - snapshots:"));
         assert!(local(Some(0)).contains(", 0 local snapshots."));
         // the observed apfs volume decides, never the filesystem of the temporary directory: an
@@ -576,10 +601,11 @@ mod tests {
         assert_eq!(
             unknown
                 .iter()
-                .filter(|line| line.starts_with("  - snapshots: ")
-                    && line.contains("local snapshots could not be counted"))
-                .count(),
-            1,
+                .filter(|line| line.starts_with("  - snapshots: "))
+                .collect::<Vec<_>>(),
+            [
+                "  - snapshots: local snapshots could not be counted; `diskutil apfs listSnapshots /System/Volumes/Data` lists them."
+            ],
             "{unknown:?}"
         );
         let hfs = Volume {
@@ -593,16 +619,16 @@ mod tests {
                 filesystem: Some("ntfs".to_owned()),
                 layout: None,
                 mount: None,
+                letter: Some('D'),
                 ..apple(view(count, SnapshotKind::Shadow, None))
             };
             text(&volume, Platform::Windows)
         };
-        assert!(shadow(Some(3)).contains("  - snapshots: the volume has 3 shadow copies. blocks they keep are not free space, so the fill cannot reach them. `vssadmin list shadows` lists them."));
+        assert!(shadow(Some(3)).contains("  - snapshots: the volume has 3 shadow copies. blocks they keep are not free space, so the fill cannot reach them. `vssadmin list shadows /for=D:` lists them."));
         assert!(shadow(Some(1)).contains("the volume has 1 shadow copy. blocks it keeps"));
-        assert!(
-            shadow(None)
-                .contains("shadow copies could not be counted; `vssadmin list shadows` lists them")
-        );
+        assert!(shadow(None).contains(
+            "\n  - snapshots: shadow copies could not be counted; `vssadmin list shadows /for=D:` lists them.\n"
+        ));
         assert!(!shadow(Some(0)).contains("  - snapshots:"));
     }
 

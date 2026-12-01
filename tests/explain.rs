@@ -40,10 +40,10 @@ fn explain_uses_the_platform_volume_tools() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(!text.contains("lsblk"), "{text}");
     let (listed, none) = if cfg!(windows) {
-        ("`vssadmin list shadows`", "no shadow copies were reported")
+        ("`vssadmin list shadows", "no shadow copies were reported")
     } else {
         (
-            "`tmutil listlocalsnapshots ",
+            "`diskutil apfs listSnapshots ",
             "no local snapshots were reported",
         )
     };

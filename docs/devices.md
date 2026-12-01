@@ -50,7 +50,7 @@ type the exact device path as named. `-y` cannot skip this question. stdin or st
 | `-n`, `--dry-run` | prints the facts and refusals |
 | `--json` | one [document](reference.md#json-document) with `mode: "device"`: each device's path, kind (`device` or `partition`) and size, and after the write its result. refusals have the codes `device` and `devices_mixed`. the typed confirmation is still asked on the terminal, also with `-y` |
 | `--read-back` | refused, exit code 1, also with `-n` |
-| `--log <file>` | one line per device, `kind` `device` or `partition`. the log must not be on the device being erased, and its filesystem must be on plain disks or partitions. the device number names that device; btrfs reports an anonymous one, so every member that sysfs lists for the btrfs filesystem of the log's mount source is checked, and one member on the device being erased refuses the log. tmpfs, overlay, nfs, zfs, loop and other virtual devices, device-mapper and md are refused. it is checked again through the open file once created |
+| `--log <file>` | a `target` record and one `entry` per device, `kind` `device` or `partition`, between `start` and `end` (see [log format](reference.md#log-format)). the log must not be on the device being erased, and its filesystem must be on plain disks or partitions. the device number names that device; btrfs reports an anonymous one, so every member that sysfs lists for the btrfs filesystem of the log's mount source is checked, and one member on the device being erased refuses the log. tmpfs, overlay, nfs, zfs, loop and other virtual devices, device-mapper and md are refused. it is checked again through the open file once created |
 | `-r` | refused, exit code 1 |
 
 ## not covered

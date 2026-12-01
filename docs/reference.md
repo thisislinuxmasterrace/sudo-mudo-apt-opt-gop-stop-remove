@@ -49,10 +49,10 @@ each code has one meaning in every mode. the checks run in this order: sudo (1),
 | code | meaning |
 | --- | --- |
 | 0 | done: everything was erased; a dry run (also with `--json` or `-v`); `--wipe-free` finished; `--help` or `--version`; directories kept because of `--exclude`, also `nothing to erase` when `--exclude` keeps every entry |
-| 1 | stopped, nothing changed: no sudo; a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--read-back` or `-r` on a device, `--wipe-free` on a file or on a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given, a log that could not be created after the answer |
+| 1 | stopped, nothing changed: no sudo; a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--read-back` or `-r` on a device, `--wipe-free` on a file or on a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given, a log that could not be created or take its `start` record or the first target's record after the answer |
 | 2 | bad usage, found before any change: an unknown flag, a [removed option](#removed-options), a wrong command word, no paths, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows, a question that cannot be asked because stdin or stderr is not a terminal (for a device, also with `-f`) |
 | 3 | not confirmed, nothing changed: an answer other than `y`, `yes` or `?`, end of input (`nothing was erased (no answer)`), a wrong name or entry count for a large run or a wrong device path, the same for `--wipe-free`; a signal at the question or before anything is changed, `-y` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
-| 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-y` leaving a locked file), a declined windows question after something was changed, a log line could not be written, a `--read-back` mismatch, a file that changed size during the overwrite (kept under its name), `--wipe-free` wrote nothing, failed or stopped because the fill wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
+| 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-y` leaving a locked file), a declined windows question after something was changed, a log record could not be written once the log was started, a `--read-back` mismatch, a file that changed size during the overwrite (kept under its name), `--wipe-free` wrote nothing, failed or stopped because the fill wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
 | 130 | a second ctrl+c, sigterm or sighup: the tool exits at once without restoring the name of the file being erased |
 
 other codes are not used now; treat an unknown code as a failure.
@@ -84,37 +84,61 @@ with `-y` there is no question, so code 3 comes only from a signal before the fi
 
 ## log format
 
-`--log <FILE>` writes one json object per line for every object the erase handles, after it is handled:
+`--log <FILE>` writes json lines, one object per line, each with `schema_version: 2` and a `type`: one `start` record, then for each target a `target` record followed by one `entry` per object the erase handles, written after it is handled, and one `end` record once the run has its exit code. a log without `end` belongs to a process that was killed (exit code 130 included) or crashed, or whose log could not be written to the end.
 
 ```json
-{"schema_version":1,"time":"2026-10-22T10:00:00Z","path":"build/a.o","kind":"file","size":4096,"passes":1,"result":"ok","detail":""}
+{"schema_version":2,"type":"start","time":"2026-12-01T10:00:00Z","run_id":"5f0c9a2e4b7d41c8a3e6f0b1d2c3e4f5","tool_version":"0.4.0","mode":"erase","read_back":true,"paths":["/home/ann/keys"]}
+{"schema_version":2,"type":"target","path":"/home/ann/keys","kind":"dir","counts":{…},"coverage":{…},"hard_linked":0,"verdict":{"level":"in_place","causes":["rotational"]},"facts":{…},"copies":[],"not_checked":["earlier_versions_in_free_space","backup_tools","swap"],"could_not_check":[]}
+{"schema_version":2,"type":"entry","time":"2026-12-01T10:00:00Z","path":"/home/ann/keys/id_old","kind":"file","size":411,"result":"erased","overwritten":true,"read_back":"match","detail":null}
+{"schema_version":2,"type":"entry","time":"2026-12-01T10:00:01Z","path":"/home/ann/keys","kind":"dir","size":0,"result":"removed","overwritten":false,"read_back":null,"detail":null}
+{"schema_version":2,"type":"end","time":"2026-12-01T10:00:01Z","outcome":"done","exit_code":0,"erased":1,"removed":1,"kept":0,"failed":0}
 ```
+
+`start`:
 
 | field | values |
 | --- | --- |
-| `time` | utc, rfc 3339, whole seconds |
+| `time` | utc, rfc 3339, whole seconds, as in every record but `target` |
+| `run_id` | 128 random bits in lowercase hex, new for every run |
+| `tool_version` | the program version |
+| `mode` | `erase` or `device`, as in the json document |
+| `read_back` | whether `--read-back` was given |
+| `paths` | the targets in the order they are erased, as given; names that are not utf-8 are written with replacement characters (their `target` and `entry` records carry `path_bytes`) |
+
+`target` repeats the target of the [json document](#json-document) without its `result`: `path`, `kind`, `counts`, `coverage`, `hard_linked`, `verdict`, `facts`, `copies`, `not_checked` and `could_not_check` for a file or tree, `path`, `kind` (`device` or `partition`) and `counts.bytes` for a device. the target is assessed once, before the question, from the same pass as the document, so `--log` alone also runs the git and snapshot queries that `--json` runs. it is written right before the target's entries, so a target that the run never reached has no record; `start` still names it.
+
+`entry`:
+
+| field | values |
+| --- | --- |
 | `path` | the path as handled. names that are not utf-8 are written with replacement characters |
 | `path_bytes` | only when the path is not utf-8, on unix: its raw bytes in lowercase hex (`61ff62` for `a`, `0xff`, `b`). windows paths stay lossy |
-| `kind` | `file`, `dir`, `link`, `other` (fifos, sockets, unsupported windows reparse points, entries that could not be inspected); `device` or `partition` for a device run |
+| `kind` | `file`, `dir`, `link`, `other` (fifos, sockets, unsupported windows reparse points, entries that could not be inspected); `device` or `partition` in a device run |
 | `size` | bytes |
-| `passes` | 1 for a file or device that was written (one pass of random data); 0 for everything else |
-| `result` | `ok`, `error`, `skipped`, `kept` or `refused` |
-| `detail` | the warning or error text, empty when there is none |
-| `verdict` | ordinary file runs: `weak` or `cosmetic`; `effective` is reserved and never issued automatically |
-| `reasons` | array of assessment reasons, separate from the operation result |
-| `facts` | `filesystem` (name or `null`), `medium` (`flash`, `rotational`, `unknown`), `compression` (`enabled`, `not_supported` or `unknown`), `snapshots` (`unknown`), `encryption` (`dm_crypt`, `ecryptfs`, `fscrypt`, `fscrypt_dm_crypt`, `none_detected` or `not_checked`), `other_copies` (`found`, `none_found` or `not_checked`), `copies` (array of `{"kind", "path"}` with `kind` one of `git_work_tree`, `sync_folder`, `trash`, `editor_backup`; empty unless `other_copies` is `found`), `placeholder` (array of `dataless`, `recall_on_open`, `recall_on_data_access`, `offline`; present only when the entry reports one; absence does not prove the data is local), and on macos and windows `volume` (see below) |
+| `result` | `erased` (the data was overwritten and the name removed), `removed` (the name was removed without an overwrite: directories, links, other names of a file inside the tree, files with no local data), `kept` (a directory that holds an excluded entry, or an entry that failed or was refused), `skipped` (excluded, or a mount point inside a tree), `refused` (refused before it was touched) or `failed` |
+| `overwritten` | `true` when every byte was written, `false` when nothing was, `null` when the write may have stopped part way (a file that failed or was interrupted) |
+| `read_back` | `match` for an erased file with `--read-back`, `mismatch` for a file kept because the bytes read back differed, otherwise `null` |
+| `name_removal` | windows only, and only for a file whose name goes at the next reboot: `at_reboot` |
+| `detail` | a code or `null`: `excluded`, `holds_excluded`, `holds_failed` (a directory kept because an entry inside it failed or was refused; that entry has its own code), `mount_boundary`, `special_file`, `internal_hard_link`, `cloud_placeholder` (a macos file with no local data whose name was removed, or a refused windows placeholder), `hard_link_allowed` (a hard-linked file erased under root because `--i-know-what-i-am-doing` allowed it), or the error code of a failure as in the document's `errors[]` (`interrupted`, `io`, `locked`, `read_back_mismatch`, `hard_link`, …). treat an unknown code like `io` |
 
-`medium`: `flash` comes from linux `queue/rotational` 0, macos diskutil `SolidState`, or an nvme bus on every windows disk extent. `volume` (macos and windows only, the last key of `facts`): `snapshots` is the volume's local snapshot or shadow copy count, or `null` when unknown, and is not linked to the object. `protection` is `filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off` or `unknown`; `_off` means key protection is reported off, not that the data is plaintext. snapshot and protection facts are read once per volume in every file or tree erase, before the first write; the medium is also read for the flash warning.
+`end`:
 
-assessment fields are collected before rename or deletion, even though the line is written afterwards. directory assessments describe metadata only; children have their own records. redundant internal hard-link names record `passes: 0` and an unlink-only detail; these records do not claim that the remaining name was successfully overwritten. a macos dataless file (a cloud placeholder with no local data) also records `passes: 0` and a name-only detail: its name was removed, nothing was overwritten and the cloud copy is not erased. uninspected or skipped entries do not establish overwrite effectiveness. see [assessments](guarantees-and-limits.md#assessments). device records keep their existing format.
+| field | values |
+| --- | --- |
+| `outcome`, `exit_code` | as in the json document |
+| `erased`, `removed`, `kept`, `failed` | the entries above by `result`: `kept` counts kept and skipped entries, `failed` failed and refused ones |
 
-- the file is created with `create_new`, so an existing file is never overwritten. on unix it gets mode 0600, because the names can be sensitive.
-- contents are never logged. a `--log` line is a record of what the tool did; it does not show that the data is unrecoverable (see [guarantees and limits](guarantees-and-limits.md#what---read-back-proves)).
+an entry records what was done, not what an overwrite reached: the target's `verdict`, `copies` and `not_checked` say that. an internal hard-link name records `removed` and does not claim that the remaining name was overwritten. a macos dataless file records `removed` with `cloud_placeholder`: nothing was overwritten and the cloud copy is not erased. see [assessments](guarantees-and-limits.md#assessments).
+
+- the log's existence and its place inside a target are checked before the question. the file is created with `create_new` right after the answer, so an existing file is never overwritten; on unix it gets mode 0600, because the names can be sensitive. if it cannot be created, or cannot take its `start` record, the run stops with exit code 1 and nothing changed, and a file that was created is removed.
+- contents are never logged. a log is a record of what the tool did; it does not show that the data is unrecoverable (see [guarantees and limits](guarantees-and-limits.md#what---read-back-proves)).
 - `-n` does not write it. a log path inside the erased tree is refused by device and inode of its directory chain. exit code 1.
-- a line that cannot be written stops the erase: the remaining paths are not erased and the run ends with exit code 4.
-- a line is written after its object is handled. a sigkill in the middle of an object leaves no line for it, although it may be partly erased.
+- a record that cannot be written stops the erase: the remaining paths are not erased, the line is cut back to the last complete record, no `end` follows, and the run ends with exit code 4. when it is the record of the first target, nothing was changed yet and the code is 1. when only `end` cannot be written, a run that would have ended with 0 ends with 4 (`outcome` `incomplete`), and a run that stopped with nothing changed keeps its code.
+- an entry is written after its object is handled. a sigkill in the middle of an object leaves no entry for it, although it may be partly erased.
 
-every log record includes `schema_version: 1`. records from older versions have no version field. readers should ignore unknown fields within a supported version (such as `facts.volume`, added in 0.3.0); incompatible field changes will increment the schema version, independently of the program version.
+`schema_version` is the major version of the log, separate from the program's and the json document's. fields and values may be added within a version, so a reader ignores what it does not know; a rename or a removal raises it. 0.4.0 writes version 2 only.
+
+a reader of the version 1 log of 0.2 (one record per object, no header) moves to version 2 this way: read the `type` and take the `entry` records for what was done; `passes` is `overwritten`; `result` `ok` is `erased` for a written file and `removed` for anything else, `error` is `failed`, and `skipped`, `kept` and `refused` stay; `detail` is a code or `null` instead of a text; the per-entry `verdict`, `reasons` and `facts` are gone, and the target's assessment is in its `target` record (`verdict` with `level` and `causes`, `facts`, `copies`, `not_checked`). a missing `end` is how a killed run shows.
 
 ## json document
 
@@ -149,11 +173,11 @@ a target of an erase:
 | `coverage` | `complete` (false when anything was left out), `excluded`, `kept_dirs`, `skipped_mounts`, `refused`, `unreadable`, `special`, `depth_limited` |
 | `hard_linked` | files that also have other names |
 | `verdict` | `level`: `in_place`, `may_miss`, `will_not_reach`, `unknown`, `link_only` or `name_only`; `causes`: the reasons of the worst row, such as `rotational`, `flash`, `medium_unknown`, `memory`, `data_journal`, `journal_unknown`, `copy_on_write`, `overlay`, `compression`, `network`, `remote_drive`, `fuse_or_unknown`, `fs_unreadable`, `lvm`, `device_layer`, `link`, `placeholder`. no level says that old data is gone: `in_place` only says the filesystem writes the current blocks in place on a disk that reports itself rotational |
-| `facts` | `filesystem` (or `null`), `mount` (or `null`), `medium`, `compression`, `encryption` (the log values and `luks_container`), `protection` (`filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off`, `unknown`; `null` on linux), `trim` (whether freed blocks can be discarded, on linux block filesystems: `plain`, `may_fail`, `online`, `refused`; otherwise `null`), `journal` (`ordered`, `writeback`, `journal`, `unknown`, or `null` for a filesystem without a data journal mode), `lvm`, `key` (see below) |
+| `facts` | `filesystem` (or `null`), `mount` (or `null`), `medium`, `compression`, `encryption` (`dm_crypt`, `ecryptfs`, `fscrypt`, `fscrypt_dm_crypt`, `luks_container`, `none_detected` or `not_checked`), `protection` (`filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off`, `unknown`; `null` on linux), `trim` (whether freed blocks can be discarded, on linux block filesystems: `plain`, `may_fail`, `online`, `refused`; otherwise `null`), `journal` (`ordered`, `writeback`, `journal`, `unknown`, or `null` for a filesystem without a data journal mode), `lvm`, `key` (see below) |
 | `copies` | copies of known kinds of the target, see below. each has `fails`: true for a copy tied to the target itself, false for a repository erased with its history, snapshots and the trash. a copy found is a hint; none found is not proof |
 | `not_checked` | places this target was not checked for, in priority order: `excluded_entries`, `unreadable_entries`, `other_filesystems`, `git_clones_and_forks`, `sync_other_devices`, `earlier_versions_in_free_space`, `backup_tools`, `swap`, `trash`, `recycle_bin` |
 | `could_not_check` | checks that ran and gave no answer: `local_snapshots`, `shadow_copies`, `btrfs_snapshots`, `zfs_snapshots` (the tool was missing, failed, timed out or printed more than its limit), `git` (git ran out of its time or printed more than its limits), `git_unavailable` (a work tree is there, but git is missing or failed, or the invoking user may not read its repository) and `git_history_shallow` (a shallow clone, whose older history is not there to look in) |
-| `result` | `null` in a dry run and for a target the run did not reach; after the erase `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place), `failed`, `names_at_reboot` (windows) and `read_back` (`{"match", "mismatch"}` with `--read-back`, otherwise `null`) |
+| `result` | `null` in a dry run and for a target the run did not reach; after the erase `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place, also a directory kept because an entry inside it failed), `failed`, `names_at_reboot` (windows) and `read_back` (`{"match", "mismatch"}` with `--read-back`, otherwise `null`) |
 
 the `copies` of a target, by `kind`:
 
@@ -166,7 +190,7 @@ the `copies` of a target, by `kind`:
 | `cloud` | `count` of placeholder files and `state` `no_local_data` or `may_recall` |
 | `snapshots` | only with a count above 0: `scope` `volume` with `tool` `tmutil` (macos) or `vss` (windows), `subvolume` with `btrfs` (the direct snapshots of the target's subvolume) or `dataset` with `zfs` (linux), and `count` |
 
-with `--json`, git is asked about each target inside a work tree: `git ls-files` and `git log` with literal pathspecs, read as they stream. all the queries of one repository share five seconds in a run, and a tree's distinct paths are held in bounded memory; past either limit the answer is `could_not_check: git`, never a guessed count. the history is searched in full, side branches that were merged included; renames, reflogs, unreachable objects and changes made in merge commits are not looked at. git never fetches: a partial clone's missing objects make the answer `git_unavailable`. on unix git runs as the invoking user, so a repository owned by someone else gives no answer, and neither does a missing git: both are `could_not_check: git_unavailable`. the ancestors are read at their real place on unix, so a target reached through a linked directory or `..` is found in its work tree.
+with `--json` or `--log`, git is asked about each target inside a work tree: `git ls-files` and `git log` with literal pathspecs, read as they stream. all the queries of one repository share five seconds in a run, and a tree's distinct paths are held in bounded memory; past either limit the answer is `could_not_check: git`, never a guessed count. the history is searched in full, side branches that were merged included; renames, reflogs, unreachable objects and changes made in merge commits are not looked at. git never fetches: a partial clone's missing objects make the answer `git_unavailable`. on unix git runs as the invoking user, so a repository owned by someone else gives no answer, and neither does a missing git: both are `could_not_check: git_unavailable`. the ancestors are read at their real place on unix, so a target reached through a linked directory or `..` is found in its work tree.
 
 `facts.key` names a key whose destruction would make the target unreadable to anyone without a copy of it, or is `null` when none was found; none found is not proof that no key protects the target. finding it only reads: two read-only ioctls, sysfs, and for a container file on btrfs or zfs the same bounded snapshot probe as `copies[]`. nothing is written or destroyed. when not `null` it has two members, either of which can be `null`:
 

@@ -60,7 +60,7 @@ the card names up to three targets with their counts and size, then `and N more`
 
 with `-y` the card is printed, then the erase runs, then the result. unix root runs still inspect a tree for internal hard links. the result names a single target and counts several; targets kept only because of `--exclude` are counted separately. on windows it says `processed`, because deletion may be queued for reboot. after the result, `still there:` names the copies the erase left: a git history, editor backups, sync copies, snapshots.
 
-`-q` hides the progress line and the success line. with a question the card and the question stay; with `-n` the whole card stays. with `-q -y` the card is not printed: what stays is errors, a `warning:` per target whose copies are still there, and one `not checked:` line for the whole run. `-v` also prints each target and its pass line (`pass 1/1: random`). `--log` keeps per-entry facts.
+`-q` hides the progress line and the success line. with a question the card and the question stay; with `-n` the whole card stays. with `-q -y` the card is not printed: what stays is errors, a `warning:` per target whose copies are still there, and one `not checked:` line for the whole run. `-v` also prints each target and its pass line (`pass 1/1: random`). `--log` keeps an entry for every object and the assessment of each target.
 
 on a terminal the question is bold, `!` and `?` and the labels that ask for attention are yellow, `error:` is red, `help:` and commands to copy are cyan, and the facts of the details are dim. `NO_COLOR` (even empty) or `TERM=dumb` turns color off. redirected output, json and logs are always plain, with ascii stand-ins for the glyphs (`-` for `·`, `->` for `→`).
 

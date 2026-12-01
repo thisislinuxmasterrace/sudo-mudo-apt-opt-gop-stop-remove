@@ -25,15 +25,9 @@ linux can report fscrypt from metadata without reading contents, alongside an un
 
 ## assessments
 
-file runs report an operation result and a separate assessment. each `--log` record has one per entry:
+file runs report an operation result and a separate assessment. a `--log` entry says what was done to one object: `result: erased` and `overwritten: true` mean that every byte was written through the filesystem and the name removed, not that every old copy disappeared or that the old blocks were reached.
 
-- `weak`: best effort, including unknown storage conditions.
-- `cosmetic`: a link was removed; its target was not overwritten.
-- `effective`: reserved. this version never issues it automatically.
-
-`result: ok` means the operation succeeded, not that every old copy disappeared. directories are assessed as metadata; visited children get their own records.
-
-the `--json` document has one verdict per command-line target instead, from the storage the target lives on: `in_place`, `may_miss`, `will_not_reach`, `unknown`, `link_only` or `name_only`. none of them is positive. `in_place` only means that the filesystem writes the current blocks in place on a disk that reports itself rotational; such a target always lists `earlier_versions_in_free_space` under `not_checked`, and smr disks, raid, san and iscsi report rotational too. skipped, excluded, refused or unreadable entries make `coverage.complete` false.
+the assessment is per command-line target, the same in the `--json` document and in the log's `target` record, from the storage the target lives on: `in_place`, `may_miss`, `will_not_reach`, `unknown`, `link_only` or `name_only`. none of them is positive. `in_place` only means that the filesystem writes the current blocks in place on a disk that reports itself rotational; such a target always lists `earlier_versions_in_free_space` under `not_checked`, and smr disks, raid, san and iscsi report rotational too. skipped, excluded, refused or unreadable entries make `coverage.complete` false.
 
 facts are advisory, collected before rename or deletion. they never authorize an erase or replace identity checks:
 

@@ -116,6 +116,6 @@ every action is pinned to a full commit sha with a version comment, and dependab
 
 ## conventions
 
-tracked prose and messages are public, english and lowercase; identifiers and external names keep their case. comments explain intent or constraints; each `unsafe` block needs a `// safety:` invariant and a test that reaches it. no `unwrap()` or `expect()` outside tests, `todo!`, `dbg!` or `TODO`. use rustfmt defaults and clippy `-D warnings`.
+tracked prose and messages are public, english and lowercase; identifiers and external names keep their case. comments explain intent or constraints; each `unsafe` block needs a `// safety:` invariant and a test that reaches it (known gaps: the windows reboot-deletion call and the success path of the disk sequence ioctl, which need a real system change or a real disk). no `unwrap()` or `expect()` outside tests, `todo!`, `dbg!` or `TODO`. use rustfmt defaults and clippy `-D warnings`.
 
 update the relevant docs when flags, refusals or `-f` behaviour change. errors should name the path and reason; clean temporary files on error and kill. keep tests grouped by topic and split large files by responsibility.

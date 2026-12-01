@@ -285,8 +285,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn colors_stay_off_for_a_redirected_console_stream() {
-        // a redirected handle has no console mode to read, so nothing is switched on. on a console the
-        // call turns on escape sequences, which is what a colored run does anyway.
+        // a redirected handle has no console mode to read, so nothing is switched on. the test skips a
+        // real console, where the call would turn on escape sequences as a colored run does.
         for stderr in [false, true] {
             let terminal = if stderr {
                 io::stderr().is_terminal()

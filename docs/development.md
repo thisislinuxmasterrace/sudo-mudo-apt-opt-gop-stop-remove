@@ -45,7 +45,7 @@ cargo nextest run --all-targets --locked --profile vm \
   --config "target.$host.runner=['sudo','-n','TMPDIR=/var/tmp','CI=1']"
 ```
 
-the runner sets the temp directory after sudo and makes mount setup failures fail the tests. the vm profile skips test names containing `device` and starts the large directory fixtures first.
+the runner sets the temp directory after sudo and makes mount setup failures fail the tests. the vm profile skips test names containing `device` and starts the slowest tests first. each erased file costs an fsync, so large test trees that only need an object count use empty directories.
 
 ### golden output
 

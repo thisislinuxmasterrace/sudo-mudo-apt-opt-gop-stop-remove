@@ -74,6 +74,24 @@ fn recheck_detects_each_mismatch_in_facts_number_or_size() {
 }
 
 #[test]
+fn recheck_reads_the_disk_sequence_from_the_descriptor_and_fails_without_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = disk_fixture(dir.path());
+    fs::write(target.sys.join("diskseq"), "19\n").unwrap();
+    let mut file = tempfile::tempfile().unwrap();
+    file.set_len(1024).unwrap();
+    let evidence = inspect(&target).unwrap();
+    assert_eq!(evidence.disk_sequence, Some(19));
+
+    // a regular file has no disk sequence: the ioctl fails, and the recheck reports it instead of passing.
+    let error = super::super::unchanged(&target, &evidence, &mut file).unwrap_err();
+    assert!(
+        error.contains("could not read the disk sequence"),
+        "{error}"
+    );
+}
+
+#[test]
 fn inspection_matches_mount_numbers_without_a_block_source_path() {
     use std::os::unix::fs::MetadataExt;
 

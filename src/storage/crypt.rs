@@ -225,6 +225,30 @@ mod tests {
         }
     }
 
+    /// the encryption of a path on this system is the walk of its device's sysfs entry, for every
+    /// path on that device and every time it is asked. ecryptfs is told by the filesystem name.
+    #[test]
+    fn a_path_takes_the_encryption_of_its_disk_every_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("first"), dir.path().join("second"));
+        fs::write(&first, b"data").unwrap();
+        fs::create_dir(&second).unwrap();
+        let walked = detect_block(super::super::flash::block_dir(&first));
+        for _ in 0..3 {
+            assert_eq!(detect(&first, Some("ext4")), walked);
+            assert_eq!(detect(&second, None), walked);
+            assert_eq!(detect(&first, Some("ecryptfs")), Encryption::Ecryptfs);
+        }
+        assert_eq!(
+            detect(&dir.path().join("missing"), None),
+            Encryption::NotChecked
+        );
+        assert_eq!(
+            detect(Path::new("/proc/self"), None),
+            Encryption::NotChecked
+        );
+    }
+
     fn dm(root: &Path, name: &str, uuid: &str) -> std::path::PathBuf {
         let dir = root.join(name);
         fs::create_dir_all(dir.join("dm")).unwrap();

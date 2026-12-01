@@ -267,6 +267,25 @@ mod tests {
         assert_eq!(agreed([1, 2].into_iter()), None);
     }
 
+    /// the medium of a path on this system is the walk of its device's sysfs entry, for every
+    /// path on that device and every time it is asked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_path_takes_the_medium_of_its_disk_every_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("first"), dir.path().join("second"));
+        fs::write(&first, b"data").unwrap();
+        fs::create_dir(&second).unwrap();
+        let walked = block_dir(&first).map_or(Medium::Unknown, |dir| medium_of(&dir, 0));
+        assert_eq!(block_dir(&first), block_dir(&second));
+        for _ in 0..3 {
+            assert_eq!(medium(&first), walked);
+            assert_eq!(medium(&second), walked);
+        }
+        assert_eq!(medium(&dir.path().join("missing")), Medium::Unknown);
+        assert_eq!(medium(Path::new("/proc/self")), Medium::Unknown);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn sysfs_unknown_device_is_unknown() {

@@ -223,6 +223,116 @@ fn hard_links_are_reported() {
     assert_eq!(summary.hard_linked, 1);
 }
 
+/// a tree with every kind of entry the walk treats differently: links (one dangling), hard links
+/// inside and outside the tree, a fifo and an excluded directory. the prompt and the strict
+/// confirmation use these counts.
+#[cfg(unix)]
+fn mixed_tree(root: &Path) -> PathBuf {
+    use std::os::unix::fs::symlink;
+
+    let tree = root.join("tree");
+    fs::create_dir_all(tree.join("sub/deep")).unwrap();
+    fs::create_dir(tree.join("skip")).unwrap();
+    fs::write(tree.join("a.txt"), [0u8; 10]).unwrap();
+    fs::write(tree.join("sub/b.txt"), [0u8; 20]).unwrap();
+    fs::write(tree.join("skip/c.txt"), [0u8; 40]).unwrap();
+    fs::hard_link(tree.join("a.txt"), tree.join("sub/deep/a-again.txt")).unwrap();
+    fs::write(root.join("outside.txt"), [0u8; 80]).unwrap();
+    fs::hard_link(root.join("outside.txt"), tree.join("outside-link.txt")).unwrap();
+    symlink("/etc", tree.join("to-etc")).unwrap();
+    symlink("missing", tree.join("dangling")).unwrap();
+    nix::unistd::mkfifo(&tree.join("fifo"), nix::sys::stat::Mode::S_IRUSR).unwrap();
+    tree
+}
+
+#[cfg(unix)]
+#[test]
+fn mixed_tree_counts_links_hard_links_specials_and_exclusions() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = mixed_tree(dir.path());
+    let excludes = ["skip".to_owned()];
+
+    for allow_protected in [false, true] {
+        let summary = total(&summarize(
+            std::slice::from_ref(&tree),
+            true,
+            &excludes,
+            allow_protected,
+        ));
+
+        assert_eq!(
+            (summary.files, summary.dirs, summary.links, summary.other),
+            (4, 3, 2, 1)
+        );
+        // the hard-linked file inside the tree adds its size once.
+        assert_eq!((summary.bytes, summary.hard_linked), (110, 3));
+        assert_eq!((summary.excluded, summary.kept_dirs), (1, 1));
+        assert_eq!(
+            (summary.skipped, summary.refused, summary.unreadable),
+            (0, 0, 0)
+        );
+        assert!(!summary.depth_limited);
+        // under root the hard-link rule may refuse files, unless protected paths are allowed.
+        assert_eq!(
+            summary.coverage_limited,
+            erase::running_as_root() && !allow_protected
+        );
+        assert_eq!(summary.objects(), 9);
+    }
+}
+
+/// a bind mount has the device id of its parent: only the mount table tells it apart. it is skipped
+/// and its content is not counted. needs root to mount; without it the test is skipped locally.
+#[cfg(target_os = "linux")]
+#[test]
+fn bind_mount_inside_a_tree_is_skipped_by_the_mount_table() {
+    use std::process::{Command, Stdio};
+
+    struct Mounted(PathBuf);
+    impl Drop for Mounted {
+        fn drop(&mut self) {
+            let _ = Command::new("umount")
+                .args(["-l", "--"])
+                .arg(&self.0)
+                .status();
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path().join("tree");
+    let mount = tree.join("mnt");
+    fs::create_dir_all(&mount).unwrap();
+    fs::write(tree.join("a.txt"), [0u8; 10]).unwrap();
+    fs::write(mount.join("inner.txt"), [0u8; 20]).unwrap();
+    let mounted = Command::new("mount")
+        .args(["--bind", "--"])
+        .args([&mount, &mount])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !mounted {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "could not set up the bind mount"
+        );
+        return;
+    }
+    let _mounted = Mounted(mount.clone());
+    let meta = fs::symlink_metadata(&mount).unwrap();
+    assert_eq!(
+        erase::device(&meta),
+        erase::device(&fs::symlink_metadata(&tree).unwrap())
+    );
+
+    let summary = count(std::slice::from_ref(&tree), true, &[]);
+
+    assert_eq!((summary.files, summary.dirs, summary.bytes), (1, 1, 10));
+    assert_eq!((summary.skipped, summary.unreadable), (1, 0));
+    // the mount point itself is refused when it is given as a target.
+    let target = count(std::slice::from_ref(&mount), true, &[]);
+    assert_eq!((target.refused, target.files), (1, 0));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn mount_point_given_as_target_is_refused() {

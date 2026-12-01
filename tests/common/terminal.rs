@@ -162,13 +162,33 @@ pub fn run_on_terminal(mut command: Command, steps: Vec<Step<'_>>) -> Output {
         stdout.read_to_end(&mut bytes).unwrap();
         bytes
     });
-    let stderr = terminal.converse(steps);
+    let stderr = without_eof_echo(&terminal.converse(steps));
     let status = child.wait().unwrap();
     Output {
         status,
         stdout: stdout.join().unwrap(),
         stderr,
     }
+}
+
+/// drops the terminal's own echo of ctrl+d, which is not the program's output: linux echoes
+/// nothing, macos `^D`, maybe followed by two backspaces.
+fn without_eof_echo(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix(b"^D\x08\x08") {
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix(b"^D") {
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix(b"\x04") {
+            rest = after;
+        } else {
+            out.push(rest[0]);
+            rest = &rest[1..];
+        }
+    }
+    out
 }
 
 /// like `run`, with stdin and stderr on a terminal and `answers` typed at the questions in turn.

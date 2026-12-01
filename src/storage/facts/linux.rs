@@ -7,6 +7,7 @@ use nix::sys::stat::Mode;
 use crate::device::linux::topology::{DeviceNumber, Topology};
 use crate::storage::mountinfo;
 
+use super::cache::Cache;
 use super::{Evidence, Source, VolumeFacts, VolumeId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,24 +37,20 @@ pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
     volume_of_open_directory(&file)
 }
 
+/// the discard stack of each mount, built once per run. `--explain` reads the volume of every
+/// command-line target, and the topology behind the stack rereads sysfs and may start
+/// `zpool status`.
+static STACKS: Cache<mountinfo::Entry, Option<DiscardStack>, ()> = Cache::new();
+
 pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
     let table = mountinfo::read_table().ok()?;
     let mount = mountinfo::entry_for_file(&table, file)?;
-    let stack = Topology::from_mount(&mount, &table)
-        .ok()
-        .map(|(topology, source)| {
-            let queues: Vec<_> = topology
-                .backing_devices(&source)
-                .into_iter()
-                .map(|id| (id, read_queue(Path::new("/sys"), id)))
-                .collect();
-            let complete = topology.gaps.is_empty()
-                && !queues.is_empty()
-                && queues
-                    .iter()
-                    .all(|(_, evidence)| *evidence != Evidence::Unknown);
-            DiscardStack { queues, complete }
-        });
+    let (stack, _) = STACKS.get_or_probe(
+        mount.clone(),
+        false,
+        || discard_stack(&mount, &table),
+        || (),
+    );
     Some(VolumeFacts {
         volume: Some(VolumeId::LinuxMount(mount.point)),
         discard: DiscardFacts {
@@ -62,6 +59,21 @@ pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
         },
         ..VolumeFacts::default()
     })
+}
+
+fn discard_stack(mount: &mountinfo::Entry, table: &[u8]) -> Option<DiscardStack> {
+    let (topology, source) = Topology::from_mount(mount, table).ok()?;
+    let queues: Vec<_> = topology
+        .backing_devices(&source)
+        .into_iter()
+        .map(|id| (id, read_queue(Path::new("/sys"), id)))
+        .collect();
+    let complete = topology.gaps.is_empty()
+        && !queues.is_empty()
+        && queues
+            .iter()
+            .all(|(_, evidence)| *evidence != Evidence::Unknown);
+    Some(DiscardStack { queues, complete })
 }
 
 fn discard_option(options: &str) -> Evidence<MountDiscard> {
@@ -172,5 +184,20 @@ mod tests {
             }
         }
         println!("{facts:?}");
+    }
+
+    #[test]
+    fn two_targets_on_one_mount_build_the_discard_stack_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("first"), dir.path().join("second"));
+        fs::write(&first, b"a").unwrap();
+        fs::create_dir(&second).unwrap();
+        let table = mountinfo::read_table().unwrap();
+        let mount = mountinfo::entry_for_file(&table, &File::open(dir.path()).unwrap()).unwrap();
+        let facts = volume_at(&first).unwrap();
+        assert_eq!(volume_at(&second), Some(facts.clone()));
+        assert_eq!(volume_at(dir.path()), Some(facts));
+        // other tests may read the same mount, but each mount is probed at most once per run.
+        assert_eq!(STACKS.probes(&mount), (1, 0));
     }
 }

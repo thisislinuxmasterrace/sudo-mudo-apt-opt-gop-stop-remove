@@ -1,6 +1,6 @@
 //! observations kept separate from the current rendered storage assessment.
 
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 mod cache;
 #[cfg(target_os = "linux")]
 mod linux;

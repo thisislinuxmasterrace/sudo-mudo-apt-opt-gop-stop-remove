@@ -287,6 +287,13 @@ def check_log(fixture, run, kept):
     successes = set()
     errors = 0
     tree_untouched = False
+    between_targets = any(
+        line.startswith("interrupted: ") and line.endswith(": not erased, the remaining paths were skipped")
+        for line in run.output.splitlines()
+    )
+    # an interrupt before anything in a path was changed ends with exit code 3 on the first path and
+    # with `not erased` on a later one. its record, if any, names an entry that was left as it was.
+    untouched_stop = run.code == 3 or between_targets
     for line in data.splitlines():
         record = json.loads(line, parse_constant=invalid_json_constant)
         require(isinstance(record, dict) and type(record.get("schema_version")) is int
@@ -302,8 +309,8 @@ def check_log(fixture, run, kept):
         seen.add(original)
         size = fixture.objects[original]
         # an interrupt in the hard-link inventory, or at the top directory before the walk, is
-        # logged on the target directory and leaves the whole tree untouched.
-        if (original in fixture.targets and size is None and run.code == 4
+        # logged on the target directory, leaves the whole tree untouched and aborts the run.
+        if (original in fixture.targets and size is None and run.code == 3
                 and record.get("kind") == "dir" and record.get("size") == 0
                 and record.get("passes") == 0 and record.get("result") == "error"
                 and record.get("detail") == "interrupted"
@@ -320,15 +327,14 @@ def check_log(fixture, run, kept):
             require(original not in kept, f"log reports removing a retained entry: {original}")
             successes.add(original)
         else:
-            require(run.code == 4 and record.get("result") == "error"
+            require(run.code in {3, 4} and record.get("result") == "error"
                     and record.get("detail") == "interrupted" and original in kept,
                     f"unexpected log outcome: {original}")
+            if untouched_stop and size is not None:
+                require_unmodified_file(original)
             errors += 1
-    between_targets = any(
-        line.startswith("interrupted: ") and line.endswith(": not erased, the remaining paths were skipped")
-        for line in run.output.splitlines()
-    )
-    require(errors == int(run.code == 4 and not between_targets),
+    require(errors == int(run.code == 4 and not between_targets)
+            or (untouched_stop and errors == 1),
             "log interruption record does not match the reported stage")
     require(successes == fixture.objects.keys() - kept, "removed entries missing from log")
     return tree_untouched
@@ -337,9 +343,13 @@ def check_log(fixture, run, kept):
 def require_unmodified_files(fixture):
     for path, size in fixture.objects.items():
         if size is not None:
-            with path.open("rb") as source:
-                while block := source.read(MIB):
-                    require(block == PAYLOAD[:len(block)], f"aborted erase changed {path}")
+            require_unmodified_file(path)
+
+
+def require_unmodified_file(path):
+    with path.open("rb") as source:
+        while block := source.read(MIB):
+            require(block == PAYLOAD[:len(block)], f"aborted erase changed {path}")
 
 
 def validate(fixture, run, sig, scenario):

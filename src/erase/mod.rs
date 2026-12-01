@@ -70,6 +70,24 @@ pub(crate) fn take_placeholders() -> u64 {
     PLACEHOLDERS.replace(0)
 }
 
+thread_local! {
+    static CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// notes that the erase may have changed an entry: a rename, a removal, or a permission change it
+/// could not undo. an entry is always renamed before it is opened for writing.
+#[cfg(unix)]
+pub(crate) fn note_changed() {
+    CHANGED.set(true);
+}
+
+/// false only when the erase on this thread is known to have changed nothing since the last call, so
+/// an interrupt there left everything as it was. only the unix erase tracks this; elsewhere the
+/// answer is always true.
+pub(crate) fn take_changed() -> bool {
+    CHANGED.replace(false) || cfg!(not(unix))
+}
+
 /// settings for one erase run.
 pub struct Options {
     pub passes: u32,

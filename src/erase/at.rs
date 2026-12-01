@@ -244,6 +244,9 @@ pub(super) fn with_owner_access<T>(
             (Err(err), restored)
         }
     };
+    if restored.is_err() {
+        super::note_changed();
+    }
     match (result, restored) {
         (result, Ok(())) => result,
         (Ok(_), Err(err)) => Err(io::Error::new(
@@ -355,6 +358,7 @@ fn remove_lower_dir(parent: &File, name: &CStr, st: &FileStat) -> io::Result<()>
         return Err(io::Error::other("entry changed while it was being erased"));
     }
     super::check_interrupted().and_then(|()| {
+        super::note_changed();
         fault_errno!("unlinkat", unlinkat(parent, name, UnlinkatFlags::RemoveDir))
             .map_err(io::Error::from)
     })
@@ -438,6 +442,7 @@ fn rename_to_hidden(parent: &File, name: &CStr) -> io::Result<CString> {
         let hidden = hidden_name(parent)?;
         #[cfg(test)]
         seam::fire(seam::Stage::HiddenName, &hidden);
+        super::note_changed();
         match rename_noreplace(parent, name, &hidden) {
             Ok(true) => return Ok(hidden),
             // no RENAME_NOREPLACE: the hidden name was free just before.

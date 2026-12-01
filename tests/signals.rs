@@ -3,7 +3,7 @@
 mod common;
 
 /// signal tests: the handlers are installed once the erase has started, so the tests wait for the
-/// `erasing` line before they send anything.
+/// first pass line before they send anything.
 #[cfg(unix)]
 mod interrupt {
     use std::fs::{self, File};
@@ -16,9 +16,10 @@ mod interrupt {
 
     use crate::common::*;
 
-    // the erase is still running when the signal arrives: the signal is sent right after the `erasing`
-    // line, which is printed before the first pass starts, and a pass over 128 MiB with a sync takes far longer
+    // the erase is still running when the signal arrives: the signal is sent right after the first pass
+    // line, which is printed once the file is hidden, and a pass over 128 MiB with a sync takes far longer
     // than delivering a signal. the interrupt is checked before each object and in every 1 MiB write chunk.
+    // a signal before the file is hidden would end the run with `aborted` instead.
     const BIG_FILE: u64 = 128 * 1024 * 1024;
 
     fn signal_command() -> Command {
@@ -80,7 +81,7 @@ mod interrupt {
             if let Some(pid) = line.strip_prefix("signal-target:") {
                 target = Some(pid.trim().parse::<i32>().unwrap());
             }
-            if line.starts_with("erasing ") {
+            if line.starts_with("  pass 1/3:") {
                 break;
             }
         }

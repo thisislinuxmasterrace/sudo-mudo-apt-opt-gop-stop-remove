@@ -49,14 +49,17 @@ for row in ext4-ordered vfat; do
             fi
         done
     done
-    if result=$(TMPDIR=$matrix_mount "$unit" --ignored --exact \
-        erase::interrupt_seam_tests::interrupt_during_tree_inventory --nocapture 2>&1) &&
-        [[ $result == *'test result: ok. 1 passed; 0 failed;'* ]]; then
-        printf 'interrupts: inventory %s passed\n' "$row"
-    else
-        printf 'interrupts: inventory %s failed\n%s\n' "$row" "$result" >&2
-        failed=1
-    fi
+    for test in interrupt_during_tree_inventory interrupt_after_tree_inventory \
+        interrupt_during_a_later_tree_inventory; do
+        if result=$(TMPDIR=$matrix_mount "$unit" --ignored --exact \
+            "erase::interrupt_seam_tests::$test" --nocapture 2>&1) &&
+            [[ $result == *'test result: ok. 1 passed; 0 failed;'* ]]; then
+            printf 'interrupts: inventory %s %s passed\n' "$row" "$test"
+        else
+            printf 'interrupts: inventory %s %s failed\n%s\n' "$row" "$test" "$result" >&2
+            failed=1
+        fi
+    done
     if ! python3 "$payload/linux.py" "$binary" "$matrix_mount" "$matrix_fstype" "$iterations" "$seed"; then
         failed=1
     fi

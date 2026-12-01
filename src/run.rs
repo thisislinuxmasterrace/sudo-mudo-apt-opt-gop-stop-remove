@@ -246,18 +246,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             break;
         }
         if erase::interrupted() {
-            if index == 0 {
-                crate::ui::message!(warning, "aborted, nothing was erased.");
-                return ExitCode::from(EXIT_DECLINED);
-            }
-            if counted.is_none() {
-                warn_erased_placeholders(&flagged);
-            }
-            crate::ui::failure!(
-                "interrupted: {}: not erased, the remaining paths were skipped",
-                crate::ui::shown(path)
-            );
-            return ExitCode::from(EXIT_INCOMPLETE);
+            return interrupted_before(index, path, counted.is_none(), &flagged);
         }
         if cli.verbose {
             crate::ui::message!(
@@ -268,6 +257,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             );
         }
         erase::take_placeholders();
+        erase::take_changed();
         #[cfg(unix)]
         let result = erase::erase_selected(
             path,
@@ -278,6 +268,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         );
         #[cfg(not(unix))]
         let result = erase::erase_path(path, opts, &cli.exclude, log_file.as_ref());
+        let changed = erase::take_changed();
         flagged.push((path, erase::take_placeholders()));
         match &result {
             Ok(false) => erased += 1,
@@ -286,6 +277,11 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         }
         if let Err(err) = result {
             if err.kind() == std::io::ErrorKind::Interrupted {
+                // an interrupt in the hard-link inventory or before the first entry left this path
+                // as it was.
+                if !changed {
+                    return interrupted_before(index, path, counted.is_none(), &flagged);
+                }
                 if counted.is_none() {
                     warn_erased_placeholders(&flagged);
                 }
@@ -323,6 +319,28 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// ends the run after an interrupt that came before anything in `paths[index]` was changed: with
+/// nothing erased yet it is an abort, otherwise this and the later paths are not erased.
+fn interrupted_before(
+    index: usize,
+    path: &Path,
+    unpreviewed: bool,
+    flagged: &[(&Path, u64)],
+) -> ExitCode {
+    if index == 0 {
+        crate::ui::message!(warning, "aborted, nothing was erased.");
+        return ExitCode::from(EXIT_DECLINED);
+    }
+    if unpreviewed {
+        warn_erased_placeholders(flagged);
+    }
+    crate::ui::failure!(
+        "interrupted: {}: not erased, the remaining paths were skipped",
+        crate::ui::shown(path)
+    );
+    ExitCode::from(EXIT_INCOMPLETE)
 }
 
 /// without a preview, flagged files are only known after the erase. one line for the whole run, shown

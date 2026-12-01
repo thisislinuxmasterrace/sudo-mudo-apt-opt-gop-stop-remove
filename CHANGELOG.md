@@ -44,6 +44,7 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - windows checks the entry before and after the fallback rename, and reports a read-only flag that cannot be restored.
 - windows keeps a file whose link count cannot be read or whose named streams change size during the overwrite.
 - windows `--wipe-free` creates its fill files and measures free space through the opened directory.
+- unix under root: an interrupt during the hard-link inventory of a tree ends with `aborted` (exit code 3), or `not erased` on a later path, instead of saying an entry may be partly overwritten.
 - unix under root: a tree nested deeper than 64 levels erases the entries above the limit, as the preview says, instead of nothing.
 
 ## [0.2.1] - 2026-11-17

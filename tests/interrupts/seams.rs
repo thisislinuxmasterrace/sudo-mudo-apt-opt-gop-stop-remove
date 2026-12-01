@@ -105,9 +105,10 @@ fn interrupt_during_tree_inventory() {
         raise(Signal::SIGTERM).unwrap();
     });
 
+    // nothing was changed, so the run ends like an interrupt before the first path.
     assert_eq!(
         erase_with_log(&tree, &log, true),
-        ExitCode::from(crate::EXIT_INCOMPLETE)
+        ExitCode::from(crate::EXIT_DECLINED)
     );
     assert!(super::interrupted());
     assert_eq!(fs::read(file).unwrap(), b"original tree payload");
@@ -134,7 +135,106 @@ fn interrupt_during_tree_inventory() {
     );
 }
 
+#[test]
+#[ignore = "requires a fresh root process for the hard-link inventory"]
+fn interrupt_after_tree_inventory() {
+    assert!(nix::unistd::geteuid().is_root());
+    let fixture = tempfile::tempdir().unwrap();
+    let tree = fixture.path().join("tree");
+    let log = fixture.path().join("erase.jsonl");
+    fs::create_dir_all(tree.join("sub")).unwrap();
+    // the inventory opens the empty `sub` last; the signal is seen before the first entry.
+    seam::set(Stage::Open, Some("sub"), |_| {
+        raise(Signal::SIGINT).unwrap();
+    });
+
+    assert_eq!(
+        erase_with_log(&tree, &log, true),
+        ExitCode::from(crate::EXIT_DECLINED)
+    );
+    assert!(super::interrupted());
+    assert!(tree.join("sub").is_dir());
+    assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 2);
+    let record = only_record(&log);
+    assert_eq!(record["path"], tree.to_str().unwrap());
+    assert_eq!(record["kind"], "dir");
+    assert_eq!(record["result"], "error");
+    assert_eq!(record["detail"], "interrupted");
+}
+
+#[test]
+#[ignore = "requires a fresh root process for the hard-link inventory"]
+fn interrupt_during_a_later_tree_inventory() {
+    assert!(nix::unistd::geteuid().is_root());
+    let fixture = tempfile::tempdir().unwrap();
+    let first = fixture.path().join("first");
+    let tree = fixture.path().join("tree");
+    let file = tree.join("payload");
+    let log = fixture.path().join("erase.jsonl");
+    fs::write(&first, b"first payload").unwrap();
+    fs::create_dir(&tree).unwrap();
+    fs::write(&file, b"original tree payload").unwrap();
+    seam::set(Stage::Open, Some("tree"), |_| {
+        raise(Signal::SIGHUP).unwrap();
+    });
+
+    assert_eq!(
+        erase_paths_with_log(&[&first, &tree], &log, true),
+        ExitCode::from(crate::EXIT_INCOMPLETE)
+    );
+    assert!(super::interrupted());
+    assert!(!first.exists());
+    assert_eq!(fs::read(file).unwrap(), b"original tree payload");
+    assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 2);
+    let text = fs::read_to_string(&log).unwrap();
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(records.len(), 2, "{text}");
+    assert_eq!(records[0]["path"], first.to_str().unwrap());
+    assert_eq!(records[0]["result"], "ok");
+    assert_eq!(records[1]["path"], tree.to_str().unwrap());
+    assert_eq!(records[1]["kind"], "dir");
+    assert_eq!(records[1]["result"], "error");
+    assert_eq!(records[1]["detail"], "interrupted");
+}
+
+/// runs the inventory seam tests, each in a fresh process, when this one runs as root.
+#[test]
+fn inventory_interrupts_in_fresh_processes() {
+    if !nix::unistd::geteuid().is_root() {
+        eprintln!("skipped: the hard-link inventory runs under root only");
+        return;
+    }
+    for name in [
+        "interrupt_during_tree_inventory",
+        "interrupt_after_tree_inventory",
+        "interrupt_during_a_later_tree_inventory",
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                &format!("erase::interrupt_seam_tests::{name}"),
+            ])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{name}: {stdout}{stderr}");
+        assert!(
+            stdout.contains("1 passed; 0 failed"),
+            "{name}: {stdout}{stderr}"
+        );
+    }
+}
+
 fn erase_with_log(path: &Path, log: &Path, recursive: bool) -> ExitCode {
+    erase_paths_with_log(&[path], log, recursive)
+}
+
+fn erase_paths_with_log(paths: &[&Path], log: &Path, recursive: bool) -> ExitCode {
     let mut args = vec![
         "mudo",
         "-f",
@@ -142,8 +242,8 @@ fn erase_with_log(path: &Path, log: &Path, recursive: bool) -> ExitCode {
         "--zero",
         "--log",
         log.to_str().unwrap(),
-        path.to_str().unwrap(),
     ];
+    args.extend(paths.iter().map(|path| path.to_str().unwrap()));
     if recursive {
         args.push("-r");
     }
@@ -158,7 +258,8 @@ fn erase_with_log(path: &Path, log: &Path, recursive: bool) -> ExitCode {
         kill_holders: cli.kill_holders,
         allow_protected: cli.allow_protected,
     };
-    crate::run::run_erase(&[path.to_path_buf()], &cli, &opts)
+    let paths: Vec<_> = paths.iter().map(|path| path.to_path_buf()).collect();
+    crate::run::run_erase(&paths, &cli, &opts)
 }
 
 fn only_record(log: &Path) -> serde_json::Value {

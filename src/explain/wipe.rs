@@ -171,7 +171,7 @@ fn encryption_lines(volume: &Volume) -> Vec<String> {
     }
     if let Some((encryption, Protection::Enabled)) = volume.view.protection {
         let reach = match encryption {
-            VolumeEncryption::FileVault => "the internal disk of a mac with apple silicon or a t2 chip was encrypted before filevault too; on other disks and older macs, free blocks written before filevault was turned on may hold plain data, and the fill reaches those.".to_owned(),
+            VolumeEncryption::FileVault => "on the internal disk of a mac with apple silicon or a t2 chip, data was encrypted even before filevault was turned on; on other disks and older macs, free blocks written before then may hold plain data, and the fill reaches those.".to_owned(),
             VolumeEncryption::BitLocker => format!(
                 "with used-space-only encryption, free space written before bitlocker was turned on may hold plain data, and the fill reaches it. `manage-bde -status {}:` shows the mode.",
                 volume::letter_word(volume.letter)
@@ -505,7 +505,7 @@ mod tests {
             "  - volume: apfs (copy-on-write) mounted at /System/Volumes/Data, flash, filevault on, 2 local snapshots."
         );
         assert!(on.iter().any(|line| line
-            == "  - filevault: the volume is encrypted. the internal disk of a mac with apple silicon or a t2 chip was encrypted before filevault too; on other disks and older macs, free blocks written before filevault was turned on may hold plain data, and the fill reaches those."));
+            == "  - filevault: the volume is encrypted. on the internal disk of a mac with apple silicon or a t2 chip, data was encrypted even before filevault was turned on; on other disks and older macs, free blocks written before then may hold plain data, and the fill reaches those."));
         // the file advice about one file and recovery keys is left out of a fill.
         assert!(
             !on.iter()

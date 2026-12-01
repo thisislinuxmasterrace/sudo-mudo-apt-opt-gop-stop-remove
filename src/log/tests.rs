@@ -3,18 +3,23 @@ use test_support::{Memory, Torn};
 
 #[cfg(target_os = "linux")]
 #[test]
-fn opened_log_reports_the_filesystem_of_its_handle() {
+fn opened_log_checks_run_on_its_handle() {
     use std::os::unix::fs::MetadataExt;
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("erase.log");
     let log = Log::create(&path, 1).unwrap();
-    let expected = fs::metadata(&path).unwrap().dev();
+    let meta = fs::metadata(&path).unwrap();
+    let expected = (meta.dev(), meta.ino());
     fs::remove_file(&path).unwrap();
 
-    assert_eq!(log.filesystem_device().unwrap(), expected);
+    let identity = |file: &File| {
+        let meta = file.metadata().unwrap();
+        (meta.dev(), meta.ino())
+    };
+    assert_eq!(log.with_file(identity).unwrap(), expected);
     let memory = Log::new(&path, 1, Box::new(Memory::default()));
-    assert!(memory.filesystem_device().is_err());
+    assert!(memory.with_file(identity).is_err());
 }
 
 #[test]

@@ -52,9 +52,9 @@ type the exact device path as named. `-f` cannot skip this question; non-termina
 | `-f` | no effect on the confirmation (a note says so) |
 | `--dry-run` | prints the facts and refusals; `--json` is not supported (exit code 1) |
 | `--verify` | refused, exit code 1, also with `--dry-run` |
-| `--log <file>` | one line per device, `kind` `device` or `partition`. the log must not be on the device being erased, and its filesystem's device number must name a plain disk or partition: tmpfs, overlay, nfs, btrfs, zfs, loop and other virtual devices, device-mapper and md are refused. it is checked again through the open file once created |
+| `--log <file>` | one line per device, `kind` `device` or `partition`. the log must not be on the device being erased, and its filesystem must be on plain disks or partitions. the device number names that device; btrfs reports none, so every member that sysfs lists for the btrfs filesystem of the log's mount source is checked, and one member on the device being erased refuses the log. tmpfs, overlay, nfs, zfs, loop and other virtual devices, device-mapper and md are refused. it is checked again through the open file once created |
 | `-r` | refused, exit code 1 |
 
 ## not covered
 
-macos and windows devices (not implemented; windows would need dismounted volumes and administrator rights), the drive's own commands (ata secure erase, nvme format) and `blkdiscard`, which is not counted as an erase. checking the members of a multi-device btrfs or zfs, and the backing file of a loop device, is not done.
+macos and windows devices (not implemented; windows would need dismounted volumes and administrator rights), the drive's own commands (ata secure erase, nvme format) and `blkdiscard`, which is not counted as an erase. checking a target against the members of a multi-device btrfs or zfs (any such mount refuses it instead), and the backing file of a loop device, is not done.

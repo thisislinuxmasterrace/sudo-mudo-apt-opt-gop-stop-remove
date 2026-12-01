@@ -135,15 +135,14 @@ impl Log {
         self.failed.get()
     }
 
+    /// runs `check` on the open log file, so a check of where the log is sees the file that was created.
     #[cfg(target_os = "linux")]
-    pub(crate) fn filesystem_device(&self) -> io::Result<u64> {
-        use std::os::unix::fs::MetadataExt;
-
+    pub(crate) fn with_file<T>(&self, check: impl FnOnce(&File) -> T) -> io::Result<T> {
         let sink = self.sink.borrow();
         let file = sink
             .file()
             .ok_or_else(|| io::Error::other("log has no file"))?;
-        Ok(file.metadata()?.dev())
+        Ok(check(file))
     }
 
     pub(crate) fn discard(&self) -> io::Result<()> {

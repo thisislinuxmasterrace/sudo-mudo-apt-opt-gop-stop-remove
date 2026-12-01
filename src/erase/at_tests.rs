@@ -103,15 +103,29 @@ fn statx_mount_id_is_available_even_without_a_spare_descriptor() {
     if stat.stx_mask & libc::STATX_MNT_ID == 0 {
         return;
     }
-    let limit = libc::rlimit {
+    let mut saved = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
+    };
+    // safety: saved is a writable rlimit for the call.
+    assert_eq!(
+        unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut saved) },
+        0
+    );
+    let limit = libc::rlimit {
+        rlim_cur: 0,
+        ..saved
     };
     // safety: limit is initialized and this changes only the disposable test subprocess.
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
 
-    assert_eq!(mount_id_from_fdinfo(&file), None);
-    assert_eq!(mount_id(&file).unwrap(), Some(stat.stx_mnt_id));
+    let from_fdinfo = mount_id_from_fdinfo(&file);
+    let from_statx = mount_id(&file).unwrap();
+    // the soft limit goes back before the asserts, so exit-time tools such as leak sanitizer can open files.
+    // safety: saved holds the limits read above, and the hard limit was never lowered.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &saved) }, 0);
+    assert_eq!(from_fdinfo, None);
+    assert_eq!(from_statx, Some(stat.stx_mnt_id));
 }
 
 #[cfg(target_os = "linux")]

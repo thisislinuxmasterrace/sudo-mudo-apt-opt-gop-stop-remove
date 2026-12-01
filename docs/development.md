@@ -85,6 +85,9 @@ run by hand or by a ci job, outside `cargo test`:
 | `tests/output_golden/windows.ps1` | exact windows pipe output through native sudo, with and without `-q` (vm only) | `tests/windows/vm/run.sh` |
 | `tests/windows/vm/run.sh` | every windows check above plus the windows unit tests, in a local windows vm; `MUDO_GOLDEN_BLESS=1` rewrites `windows.json` | see [windows vm](#windows-vm) |
 | `tests/network/network_fs.sh <binary> <mount dir> <nfs\|cifs>` | a file on a network mount gets the warning and is still erased; `--wipe-free` there is refused | the manual `network filesystems` workflow (linux, root) |
+| `.github/scripts/release-build.sh <target>` | the release build: remaps the `CARGO_HOME` and local rust-src paths that rustc embeds, so the binary does not depend on the build user, directory or rust-src; the same rustc and, for gnu targets, the same system c toolchain give the same bytes | the release workflow, or by hand |
+| `tests/repro/run.sh [target...]` | builds the linux gnu and musl release binaries twice from two clean copies of `HEAD` (different directories, target dirs and `CARGO_HOME`) and compares their sha256 (needs network for the second registry) | by hand |
+| `.github/scripts/sbom.sh [out dir]` | a cyclonedx json sbom per release target, timestamped with the commit time (needs `cargo install --locked cargo-cyclonedx`) | the release workflow's `sbom` artifact, never a release asset |
 | `tests/manual/macos_bind_mount.sh [binary]` | a `-r` walk on macos does not enter a bind mount (`mount_nullfs`) or touch its source | by hand, macos only, needs `sudo` |
 
 ## harnesses

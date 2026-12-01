@@ -11,7 +11,7 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - macos and windows: `--explain` names the volume's local snapshot or shadow copy count, and filevault or bitlocker when it is reported on. `--dry-run --json` and `--log` add `facts.volume` with `snapshots` and `protection`; the per-object `snapshots` fact stays `unknown`.
 - `--explain` trim advice for flash storage: `fstrim -v <mount>` on linux, chosen from the mount's discard option and the device's discard support, and the macos and windows equivalents.
 - cloud placeholders (macos dataless files, windows files marked offline or recall on access) get one warning per run, a line in `--explain` and a `placeholder` fact in json and logs.
-- aur package `sudo-mudo-apt-opt-gop-stop-remove-bin` and a winget manifest (`thisislinuxmasterrace.mudo`), for stable versions.
+- aur package `sudo-mudo-apt-opt-gop-stop-remove-bin` and a winget manifest, for stable versions.
 
 ### changed
 
@@ -44,7 +44,7 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - windows checks the entry before and after the fallback rename, and reports a read-only flag that cannot be restored.
 - windows keeps a file whose link count cannot be read or whose named streams change size during the overwrite.
 - windows `--wipe-free` creates its fill files and measures free space through the opened directory.
-- unix under root: an interrupt during the hard-link inventory of a tree ends with `aborted` (exit code 3), or `not erased` on a later path, instead of saying an entry may be partly overwritten.
+- unix: an interrupt that arrives before anything in a path was changed (including the hard-link inventory of a tree under root) ends with `aborted` (exit code 3), or `not erased` on a later path, instead of saying an entry may be partly overwritten.
 - unix under root: a tree nested deeper than 64 levels erases the entries above the limit, as the preview says, instead of nothing.
 
 ## [0.2.1] - 2026-11-17

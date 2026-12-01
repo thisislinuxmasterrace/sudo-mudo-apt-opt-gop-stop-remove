@@ -1,15 +1,29 @@
 {
   "decline": {
     "pipe": [
-      3,
+      2,
       "",
-      "targets, erased permanently\n  <tmp>/data\n\nsummary\n  1 file, 14 bytes, 1 pass\n\nrisks\n  warning: <tmp>/data: apfs is copy-on-write or log-structured, old data may survive overwriting\n  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\n\ncontinue? [y/N] aborted, nothing was erased.\n",
+      "error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -f to erase without a question, or --dry-run to only look\n",
       null
     ],
     "quiet": [
+      2,
+      "",
+      "error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -f to erase without a question, or --dry-run to only look\n",
+      null
+    ]
+  },
+  "decline-terminal": {
+    "terminal": [
       3,
       "",
-      "targets, erased permanently\n  <tmp>/data\n\nsummary\n  1 file, 14 bytes, 1 pass\n\nrisks\n  warning: <tmp>/data: apfs is copy-on-write or log-structured, old data may survive overwriting\n  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\n\ncontinue? [y/N] aborted, nothing was erased.\n",
+      "targets, erased permanently\n  <tmp>/data\n\nsummary\n  1 file, 14 bytes, 1 pass\n\nrisks\n  warning: <tmp>/data: apfs is copy-on-write or log-structured, old data may survive overwriting\n  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\n\ncontinue? [y/N] n\nnothing was erased\n",
+      null
+    ],
+    "terminal-quiet": [
+      3,
+      "",
+      "targets, erased permanently\n  <tmp>/data\n\nsummary\n  1 file, 14 bytes, 1 pass\n\nrisks\n  warning: <tmp>/data: apfs is copy-on-write or log-structured, old data may survive overwriting\n  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\n\ncontinue? [y/N] n\nnothing was erased\n",
       null
     ]
   },
@@ -337,15 +351,29 @@
   },
   "wipe-decline": {
     "pipe": [
-      3,
+      2,
       "",
-      "sudo mudo apt opt gop stop remove: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] aborted, nothing was erased.\n",
+      "error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -f to erase without a question, or --dry-run to only look\n",
       null
     ],
     "quiet": [
+      2,
+      "",
+      "error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -f to erase without a question, or --dry-run to only look\n",
+      null
+    ]
+  },
+  "wipe-decline-terminal": {
+    "terminal": [
       3,
       "",
-      "sudo mudo apt opt gop stop remove: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] aborted, nothing was erased.\n",
+      "sudo mudo apt opt gop stop remove: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] n\nnothing was erased\n",
+      null
+    ],
+    "terminal-quiet": [
+      3,
+      "",
+      "sudo mudo apt opt gop stop remove: warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] n\nnothing was erased\n",
       null
     ]
   },

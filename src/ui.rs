@@ -11,6 +11,7 @@ pub(crate) mod glyph;
 pub(crate) mod paint;
 pub(crate) mod stream;
 mod terminal;
+pub(crate) mod wrap;
 
 // a heading is separated from earlier output by a blank line, but the first line of a stream is not blank.
 static STDOUT_USED: AtomicBool = AtomicBool::new(false);

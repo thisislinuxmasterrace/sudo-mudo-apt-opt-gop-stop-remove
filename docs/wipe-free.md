@@ -23,7 +23,7 @@ each pass fills temporary files until the volume is full, then removes them. aft
 
 ## advice
 
-`--explain` is a dry run that also describes the volume that would be filled: the filesystem and how it writes (copy-on-write, log-structured, ext3/ext4 journal mode), the storage medium, trim on flash storage, encryption (dm-crypt, ecryptfs, and filevault or bitlocker when they are reported on), local snapshots on macos and shadow copies on windows, and blocks reserved for root. it then says what a fill cannot reach there. it writes nothing and asks nothing, also with `-f`, and the refusals below still apply. read-only `btrfs`, `zfs`, `diskutil`, `tmutil` and windows management queries may run; what they cannot tell stays unknown.
+`--explain` is a dry run that also describes the volume that would be filled: the filesystem and how it writes (copy-on-write, log-structured, ext3/ext4 journal mode when the mount options name it), the storage medium, trim on flash storage, encryption (dm-crypt, ecryptfs, and filevault or bitlocker when they are reported on), local snapshots on macos and shadow copies on windows, and blocks reserved for root. it then says what a fill cannot reach there. it writes nothing and asks nothing, also with `-f`, and the refusals below still apply. read-only `btrfs`, `zfs`, `diskutil`, `tmutil` and windows management queries may run; what they cannot tell stays unknown.
 
 ## what it refuses
 
@@ -49,4 +49,4 @@ the general picture is in [guarantees and limits](guarantees-and-limits.md#by-ki
 
 ## flags
 
-used with `--wipe-free`: `-n`, `-f`, `-v`, `-q`, `--dry-run`, `--explain`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--json`, `--log` and `--verify` together with `--wipe-free` are argument errors (exit code 2).
+used with `--wipe-free`: `-n`, `-f`, `-v`, `-q`, `--zero`, `--dry-run`, `--explain`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--json`, `--log` and `--verify` together with `--wipe-free` are argument errors (exit code 2).

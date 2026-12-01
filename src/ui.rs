@@ -5,6 +5,11 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+// the output core of the next interface: per-stream decisions, glyphs, wrapping and the error shape.
+// the current messages do not use it yet; each of these files expects dead code until they do.
+pub(crate) mod glyph;
+pub(crate) mod paint;
+
 // a heading is separated from earlier output by a blank line, but the first line of a stream is not blank.
 static STDOUT_USED: AtomicBool = AtomicBool::new(false);
 static STDERR_USED: AtomicBool = AtomicBool::new(false);

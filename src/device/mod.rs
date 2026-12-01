@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use crate::cli::Cli;
 use crate::erase::Options;
-use crate::{EXIT_INVALID, NAME};
+use crate::{EXIT_STOPPED, NAME};
 
 #[cfg(target_os = "linux")]
 mod advice;
@@ -97,11 +97,11 @@ pub fn run(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         crate::ui::failure!(
             "{NAME}: -r cannot be used with devices: a device is erased as a whole"
         );
-        return ExitCode::from(EXIT_INVALID);
+        return ExitCode::from(EXIT_STOPPED);
     }
     if cli.verify {
         crate::ui::failure!("{NAME}: --verify is not supported for devices yet");
-        return ExitCode::from(EXIT_INVALID);
+        return ExitCode::from(EXIT_STOPPED);
     }
     erase_devices(paths, cli, opts)
 }
@@ -119,5 +119,5 @@ fn erase_devices(paths: &[PathBuf], _cli: &Cli, _opts: &Options) -> ExitCode {
             crate::ui::shown(path)
         );
     }
-    ExitCode::from(EXIT_INVALID)
+    ExitCode::from(EXIT_STOPPED)
 }

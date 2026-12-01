@@ -1,5 +1,5 @@
-//! ctrl+c, sigterm and sighup during an erase: the flag the write loops check, and the guard that routes
-//! the signals to it while an erase runs.
+//! ctrl+c, sigterm and sighup at the question and during an erase: the flag the questions and the write
+//! loops check, and the guard that routes the signals to it from the question to the end of the erase.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +9,7 @@ use crate::platform::windows;
 #[cfg(unix)]
 use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
 
-/// set by the interrupt handlers on the first ctrl+c, sigterm or sighup while an erase runs.
+/// set by the interrupt handlers on the first ctrl+c, sigterm or sighup while the guard lives.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// records an interrupt and returns true when one was already recorded. it runs inside signal and
@@ -39,8 +39,10 @@ pub(crate) fn check_interrupted() -> io::Result<()> {
     Ok(())
 }
 
-/// routes ctrl+c, sigterm and sighup to the interrupt flag until the guard is dropped, so the handlers
-/// only cover the erase itself and not the questions before it. sighup is what a closing terminal sends.
+/// routes ctrl+c, sigterm and sighup to the interrupt flag until the guard is dropped. it is installed
+/// before the first question, so a signal there ends the run with nothing erased instead of killing
+/// it. the walk of the preview comes earlier and keeps the default action. the handler does not ask
+/// for restarted calls, so a blocked read of the answer returns. sighup is what a closing terminal sends.
 #[cfg(unix)]
 pub struct InterruptGuard {
     previous: Vec<(Signal, SigAction)>,
@@ -104,7 +106,7 @@ impl Drop for InterruptGuard {
 extern "C" fn on_unix_interrupt(_signal: libc::c_int) {
     if raise_interrupt() {
         // safety: _exit is async-signal-safe and does not return.
-        unsafe { libc::_exit(130) }
+        unsafe { libc::_exit(crate::EXIT_SECOND_SIGNAL.into()) }
     }
 }
 

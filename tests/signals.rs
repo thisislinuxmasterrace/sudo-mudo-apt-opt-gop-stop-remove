@@ -2,8 +2,8 @@
 // run in the vm only (tests erase files): cargo test --locked --test signals
 mod common;
 
-/// signal tests: the handlers are installed once the erase has started, so the tests wait for the
-/// first pass line before they send anything.
+/// signal tests during an erase: the tests wait for the first pass line before they send anything, so
+/// the erase has started. signals at the question are in `tests/prompt.rs`.
 #[cfg(unix)]
 mod interrupt {
     use std::fs::{self, File};
@@ -19,7 +19,7 @@ mod interrupt {
     // the erase is still running when the signal arrives: the signal is sent right after the first pass
     // line, which is printed once the file is hidden, and a pass over 128 MiB with a sync takes far longer
     // than delivering a signal. the interrupt is checked before each object and in every 1 MiB write chunk.
-    // a signal before the file is hidden would end the run with `aborted` instead.
+    // a signal before the file is hidden would end the run with `nothing was erased` instead.
     const BIG_FILE: u64 = 128 * 1024 * 1024;
 
     fn signal_command() -> Command {

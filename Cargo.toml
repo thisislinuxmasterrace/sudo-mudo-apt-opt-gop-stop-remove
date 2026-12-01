@@ -33,7 +33,7 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.32.0", default-features = false, features = ["ioctl"] }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+[target."cfg(unix)".dev-dependencies]
 nix = { version = "0.32.0", default-features = false, features = ["term"] }
 
 [target."cfg(windows)".dependencies]

@@ -372,7 +372,7 @@ def validate(fixture, run, sig, scenario):
                       else f"{len(fixture.targets)} targets")
             require(f"erased {target}" in lines, "erase success diagnostic missing")
     elif run.code == 3:
-        require(sig is not None and run.delivered and "aborted, nothing was erased." in lines,
+        require(sig is not None and run.delivered and "nothing was erased" in lines,
                 "exit 3 without a delivered signal and abort diagnostic")
         require(kept == fixture.objects.keys(), "aborted erase removed an entry")
         require_unmodified_files(fixture)

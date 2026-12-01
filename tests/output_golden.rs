@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::terminal::{Step, Terminal};
 use common::*;
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::pty::openpty;
@@ -53,27 +54,34 @@ fn read_terminal(mut file: File) -> Vec<u8> {
     bytes
 }
 
-fn run_mode(mut cmd: Command, args: &[&str], input: &str, color: bool) -> Output {
+/// the pipe mode feeds `answer` through a pipe, which is never read: a run that would ask stops with
+/// the terminal error instead. the terminal mode puts stdin and stderr on one terminal and types
+/// `answer` there once the question appears, so the echo shows in the output as a user sees it.
+fn run_mode(mut cmd: Command, args: &[&str], answer: &str, color: bool) -> Output {
     cmd.args(args)
         .env("LC_ALL", "C")
         .env("TERM", "xterm")
-        .env_remove("NO_COLOR")
-        .stdin(Stdio::piped());
+        .env_remove("NO_COLOR");
     if !color {
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        return capture(&mut cmd, input);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        return capture(&mut cmd, answer);
     }
     let (stdout, stdout_child) = terminal();
-    let (stderr, stderr_child) = terminal();
-    cmd.stdout(stdout_child).stderr(stderr_child);
+    let question = Terminal::new();
+    question.attach(&mut cmd);
+    cmd.stdout(stdout_child);
+    let mut child = cmd.spawn().unwrap();
+    drop(cmd);
     thread::scope(|scope| {
         let stdout = scope.spawn(|| read_terminal(stdout));
-        let stderr = scope.spawn(|| read_terminal(stderr));
-        let mut result = capture(&mut cmd, input);
-        drop(cmd);
-        result.stdout = stdout.join().unwrap();
-        result.stderr = stderr.join().unwrap();
-        result
+        let stderr = question.converse(vec![Step::Type(answer)]);
+        Output {
+            status: child.wait().unwrap(),
+            stdout: stdout.join().unwrap(),
+            stderr,
+        }
     })
 }
 
@@ -187,7 +195,8 @@ fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool)
         // the fixture is the tmpfs, so the refusal comes before any advice.
         "explain-wipe-memory" => &["--explain", "--wipe-free", dir],
         "stdin-needs-force" => &["--files-from", "-"],
-        "missing-list" => &["--files-from", path_str(&list)],
+        // -f, so the pipe mode also reaches the list instead of stopping for want of a terminal.
+        "missing-list" => &["-f", "--files-from", path_str(&list)],
         "direct" => &[file],
         "short-help" => &["-h"],
         "help" => &["--help"],

@@ -3,12 +3,11 @@
 mod common;
 
 use std::fs;
-use std::io::{Read, Write};
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::process::Command;
+
+use common::terminal::{Step, run_on_terminal};
 
 fn command(home: &Path) -> Command {
     let mut command = Command::new("sudo");
@@ -20,39 +19,19 @@ fn command(home: &Path) -> Command {
     command
 }
 
-fn confirm_after(mut command: Command, change: impl FnOnce()) -> std::process::ExitStatus {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let (send, receive) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        let mut text = Vec::new();
-        let mut byte = [0];
-        while stderr.read(&mut byte).unwrap() == 1 {
-            text.push(byte[0]);
-            if text.ends_with(b"continue? [y/N] ") {
-                send.send(()).unwrap();
-            }
-        }
-        text
-    });
-    if receive.recv_timeout(Duration::from_secs(15)).is_err() {
-        child.kill().unwrap();
-        child.wait().unwrap();
-        panic!(
-            "confirmation was not reached: {}",
-            String::from_utf8_lossy(&reader.join().unwrap())
-        );
-    }
-    change();
-    child.stdin.take().unwrap().write_all(b"y\n").unwrap();
-    let status = child.wait().unwrap();
-    reader.join().unwrap();
-    status
+/// makes `change` while the binary waits at its question, then answers yes on the terminal.
+fn confirm_after<'a>(mut command: Command, change: impl FnOnce() + 'a) -> std::process::ExitStatus {
+    command.env("TERM", "dumb");
+    let out = run_on_terminal(
+        command,
+        vec![Step::Run(Box::new(change)), Step::Type("y\n")],
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("continue? [y/N] y\n"),
+        "confirmation was not reached: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.status
 }
 
 #[test]

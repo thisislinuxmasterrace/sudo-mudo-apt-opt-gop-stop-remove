@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // the output core of the next interface: per-stream decisions, glyphs, wrapping and the error shape.
-// the current messages do not use it yet; each of these files expects dead code until they do.
+// only the newest messages use it so far; a file that still has unused parts expects dead code.
 pub(crate) mod error;
 pub(crate) mod glyph;
 pub(crate) mod paint;
@@ -154,6 +154,14 @@ fn write_stderr(text: &str, tone: Tone) {
 
 pub(crate) fn diagnostic(tone: Tone, args: fmt::Arguments<'_>) {
     write_stderr(&args.to_string(), tone);
+}
+
+/// prints an error in the `error:`/`help:` shape on stderr and gives its exit code.
+pub(crate) fn report(error: &error::Error) -> std::process::ExitCode {
+    mark_used(true);
+    let text = error.render(&stream::Output::probe(stream::Stream::Stderr));
+    let _ = io::stderr().lock().write_all(text.as_bytes());
+    std::process::ExitCode::from(error.code)
 }
 
 pub(crate) fn section(title: &str, stderr: bool) {

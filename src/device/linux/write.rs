@@ -276,7 +276,7 @@ mod tests {
         let cli = crate::cli::Cli::try_parse_from([OsStr::new("mudo"), path.as_os_str()]).unwrap();
 
         let exit = super::super::erase(&cli.paths, &cli, &options(1));
-        assert_eq!(exit, ExitCode::from(crate::EXIT_INVALID));
+        assert_eq!(exit, ExitCode::from(crate::EXIT_STOPPED));
         assert_eq!(fs::read(&path).unwrap(), b"original");
     }
 
@@ -352,13 +352,13 @@ mod tests {
         let cli = crate::cli::Cli::try_parse_from(args.into_iter().chain(["--dry-run"])).unwrap();
         assert_eq!(
             super::super::erase(&cli.paths, &cli, &opts),
-            ExitCode::SUCCESS
+            ExitCode::from(crate::EXIT_DONE)
         );
 
         let cli = crate::cli::Cli::try_parse_from(args).unwrap();
         assert_eq!(
             super::super::erase(&cli.paths, &cli, &opts),
-            ExitCode::from(crate::EXIT_INVALID)
+            ExitCode::from(crate::EXIT_STOPPED)
         );
     }
 

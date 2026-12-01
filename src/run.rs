@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::cli::Cli;
-use crate::confirm::{confirm, confirm_wipe, strict_paths};
+use crate::confirm::{NotConfirmed, confirm, confirm_wipe, strict_paths};
 use crate::{
-    EXIT_DECLINED, EXIT_INCOMPLETE, EXIT_INVALID, NAME, device, erase, explain, log, preview,
-    safety, storage, wipe,
+    EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, NAME, device, erase, explain, log, preview, safety,
+    storage, wipe,
 };
 
 /// a mount point given as a target is refused up front; inside a tree the erase skips it instead.
@@ -48,7 +48,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         Ok(false) => {}
         Err(err) => {
             crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
-            return ExitCode::from(EXIT_INVALID);
+            return ExitCode::from(EXIT_STOPPED);
         }
     }
 
@@ -79,7 +79,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         }
     }
     if invalid {
-        return ExitCode::from(EXIT_INVALID);
+        return ExitCode::from(EXIT_STOPPED);
     }
     #[cfg(unix)]
     let selected = match paths
@@ -97,7 +97,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
                 "{NAME}: could not retain selected paths: {err}",
                 err = crate::ui::error_reason(&err)
             );
-            return ExitCode::from(EXIT_INVALID);
+            return ExitCode::from(EXIT_STOPPED);
         }
     };
     if let Some(log_path) = &cli.log
@@ -105,7 +105,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         && let Err(err) = log::check_path(log_path, paths)
     {
         crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
-        return ExitCode::from(EXIT_INVALID);
+        return ExitCode::from(EXIT_STOPPED);
     }
 
     // only json, explain and a written log show the volume facts, so only they start the slower
@@ -160,7 +160,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         }
         if let Some(total) = total.as_ref().filter(|_| cli.json) {
             println!("{}", preview::to_json(paths, cli.passes, total));
-            return ExitCode::SUCCESS;
+            return ExitCode::from(EXIT_DONE);
         }
         crate::ui::section("dry run: would erase", false);
         for path in paths {
@@ -183,7 +183,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
                 crate::ui::stdout_line(format_args!("{line}"));
             }
         }
-        return ExitCode::SUCCESS;
+        return ExitCode::from(EXIT_DONE);
     }
 
     if erase::running_as_root()
@@ -205,18 +205,21 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         Some(parts) if cli.recursive => strict_paths(paths, parts),
         _ => Vec::new(),
     };
-    if cli.force {
-        crate::ui::risks(if cli.quiet { &warnings } else { &notes }, false);
-    }
-    if !cli.force && !confirm(paths, &summary, &strict, &notes) {
-        crate::ui::message!(warning, "aborted, nothing was erased.");
-        return ExitCode::from(EXIT_DECLINED);
-    }
-
+    // from here a signal is recorded instead of killing the process: at the question and before the
+    // first change it ends the run with nothing erased.
     let _interrupts = match start_interrupt_guard() {
         Ok(guard) => guard,
         Err(code) => return code,
     };
+    if cli.force {
+        crate::ui::risks(if cli.quiet { &warnings } else { &notes }, false);
+    } else if let Err(reason) = confirm(paths, &summary, &strict, &notes) {
+        return reason.stop();
+    }
+    if erase::interrupted() {
+        return NotConfirmed::Interrupted.stop();
+    }
+
     let log_file = match &cli.log {
         Some(log_path) => match open_log(log_path, cli.passes, |log| {
             log.check_open_location(
@@ -322,12 +325,13 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     if failed {
         ExitCode::from(EXIT_INCOMPLETE)
     } else {
-        ExitCode::SUCCESS
+        ExitCode::from(EXIT_DONE)
     }
 }
 
 /// ends the run after an interrupt that came before anything in `paths[index]` was changed: with
-/// nothing erased yet it is an abort, otherwise this and the later paths are not erased.
+/// nothing erased yet it ends like a question that was not confirmed (exit code 3), otherwise this
+/// and the later paths are not erased (exit code 4).
 fn interrupted_before(
     index: usize,
     path: &Path,
@@ -335,8 +339,7 @@ fn interrupted_before(
     flagged: &[(&Path, u64)],
 ) -> ExitCode {
     if index == 0 {
-        crate::ui::message!(warning, "aborted, nothing was erased.");
-        return ExitCode::from(EXIT_DECLINED);
+        return NotConfirmed::Interrupted.stop();
     }
     if unpreviewed {
         warn_erased_placeholders(flagged);
@@ -365,7 +368,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
                 crate::ui::shown(dir),
                 err = crate::ui::error_reason(&err)
             );
-            return ExitCode::from(EXIT_INVALID);
+            return ExitCode::from(EXIT_STOPPED);
         }
     };
     if selected.is_protected() {
@@ -407,21 +410,21 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
                 crate::ui::stdout_line(format_args!("{line}"));
             }
         }
-        return ExitCode::SUCCESS;
+        return ExitCode::from(EXIT_DONE);
     }
 
-    if !cli.force && !confirm_wipe(dir, cli.passes, &space) {
-        crate::ui::message!(warning, "aborted, nothing was erased.");
-        return ExitCode::from(EXIT_DECLINED);
-    }
-
+    // installed before the question, like for an erase.
     let _interrupts = match start_interrupt_guard() {
         Ok(guard) => guard,
         Err(code) => return code,
     };
+    if !cli.force
+        && let Err(reason) = confirm_wipe(dir, cli.passes, &space)
+    {
+        return reason.stop();
+    }
     if erase::interrupted() {
-        crate::ui::message!(warning, "aborted, nothing was erased.");
-        return ExitCode::from(EXIT_DECLINED);
+        return NotConfirmed::Interrupted.stop();
     }
 
     match wipe::wipe_selected(&selected, opts) {
@@ -457,7 +460,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
                 crate::ui::shown(dir),
                 preview::human_bytes(written)
             );
-            ExitCode::SUCCESS
+            ExitCode::from(EXIT_DONE)
         }
         Err(err) => {
             crate::ui::failure!(
@@ -483,14 +486,14 @@ fn wipe_advice(selected: &wipe::Directory, _filled: &Path) -> (Option<u64>, Vec<
     (selected.free_bytes(), Vec::new())
 }
 
-/// routes ctrl+c, sigterm and sighup to the interrupt flag for the erase that follows the confirmation.
+/// routes ctrl+c, sigterm and sighup to the interrupt flag from the question to the end of the erase.
 pub fn start_interrupt_guard() -> Result<erase::InterruptGuard, ExitCode> {
     erase::InterruptGuard::install().map_err(|err| {
         crate::ui::failure!(
             "{NAME}: could not install the interrupt handler: {err}",
             err = crate::ui::error_reason(&err)
         );
-        ExitCode::from(EXIT_INVALID)
+        ExitCode::from(EXIT_STOPPED)
     })
 }
 
@@ -513,7 +516,7 @@ pub fn open_log(
             crate::ui::shown(path),
             err = crate::ui::error_reason(&err)
         );
-        ExitCode::from(EXIT_INVALID)
+        ExitCode::from(EXIT_STOPPED)
     })?;
     if let Err(err) = check_location(&created) {
         if created.discard().is_err() {
@@ -523,7 +526,7 @@ pub fn open_log(
             );
         }
         crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
-        return Err(ExitCode::from(EXIT_INVALID));
+        return Err(ExitCode::from(EXIT_STOPPED));
     }
     Ok(created)
 }
@@ -554,7 +557,7 @@ mod tests {
     fn failed_signal_query_returns_invalid_before_installing_a_handler() {
         let result =
             crate::fault::with_failure("sigaction_query", 1, libc::EIO, start_interrupt_guard);
-        assert_eq!(result.err(), Some(ExitCode::from(EXIT_INVALID)));
+        assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
     }
 
     #[test]
@@ -569,7 +572,7 @@ mod tests {
             open_log(&log_path, 1, |_| panic!("a failed open has no location"))
         });
 
-        assert_eq!(result.err(), Some(ExitCode::from(EXIT_INVALID)));
+        assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
         assert!(!log_path.exists());
     }
 
@@ -600,7 +603,7 @@ mod tests {
             Err(error)
         });
 
-        assert_eq!(result.err(), Some(ExitCode::from(EXIT_INVALID)));
+        assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
         assert!(rechecked);
         assert!(!log_path.exists());
         let accepted = dir.path().join("erase.log");

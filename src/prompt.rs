@@ -1,33 +1,116 @@
-//! prompts on stderr. a missing answer (eof, read error) always counts as no.
+//! questions on stderr, answered on stdin. a question is asked only when both are terminals: an answer
+//! never comes from a pipe, and a question never goes where nobody sees it. the interrupt flag is
+//! checked after every read, so a signal that arrived before the answer was taken wins over it.
 
 use std::io::{self, IsTerminal};
 
-/// asks a yes/no question on stderr. anything other than "y" or "yes", including EOF, means no.
-pub fn ask(question: &str) -> bool {
-    read_line(&format!("{question} [y/N] "))
-        .is_some_and(|answer| matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"))
+/// what one question got back.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Reply {
+    /// a typed line, without its surrounding spaces.
+    Line(String),
+    /// end of input or a read error, which is reported here.
+    NoAnswer,
+    /// ctrl+c, sigterm or sighup (on windows ctrl+c, ctrl+break or closing the console) before the
+    /// answer was taken. the interrupt handlers are installed before the question.
+    Interrupted,
 }
 
-/// asks during a windows erase, allowing an interrupt to end a blocked read.
+/// true when a question can be asked: stdin and stderr are both terminals.
+pub(crate) fn can_ask() -> bool {
+    io::stdin().is_terminal() && io::stderr().is_terminal()
+}
+
+/// only "y" or "yes", in any case, means yes.
+pub(crate) fn is_yes(answer: &str) -> bool {
+    matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+/// prints `prompt` on stderr and reads one line. the cursor stays after the prompt until the answer,
+/// so end of input and an interrupt move it to a new line first.
+pub(crate) fn read_line(prompt: &str) -> Reply {
+    if crate::erase::interrupted() {
+        return Reply::Interrupted;
+    }
+    // the run checks this before it starts; here it only makes sure nothing reads a pipe.
+    if !can_ask() {
+        return Reply::NoAnswer;
+    }
+    crate::ui::prompt(prompt);
+    let result = read_answer();
+    if crate::erase::interrupted() {
+        crate::ui::message!();
+        return Reply::Interrupted;
+    }
+    match result {
+        Ok(Some(answer)) => Reply::Line(answer.trim().to_owned()),
+        Ok(None) => {
+            crate::ui::message!();
+            Reply::NoAnswer
+        }
+        Err(err) => {
+            crate::ui::message!();
+            crate::ui::failure!(
+                "could not read the answer: {err}",
+                err = crate::ui::error_reason(&err)
+            );
+            Reply::NoAnswer
+        }
+    }
+}
+
+/// reads up to a newline, none at end of input. the read is not restarted after a signal the
+/// handlers recorded: std would restart it, and the question would stay open after ctrl+c.
+#[cfg(unix)]
+fn read_answer() -> io::Result<Option<String>> {
+    use nix::errno::Errno;
+
+    let mut line = Vec::new();
+    let mut chunk = [0; 256];
+    loop {
+        match nix::unistd::read(io::stdin(), &mut chunk) {
+            Ok(0) if line.is_empty() => return Ok(None),
+            Ok(0) => break,
+            Ok(read) => {
+                line.extend_from_slice(&chunk[..read]);
+                if line.ends_with(b"\n") {
+                    break;
+                }
+            }
+            Err(Errno::EINTR) => crate::erase::check_interrupted()?,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&line).into_owned()))
+}
+
+/// a blocked console read survives ctrl+c, so a worker reads and this thread watches the interrupt
+/// flag. the worker only reads; the run ends before another question could start.
 #[cfg(windows)]
-pub(crate) fn ask_interruptible(question: &str) -> io::Result<bool> {
+fn read_answer() -> io::Result<Option<String>> {
     use std::sync::mpsc;
 
-    crate::erase::check_interrupted()?;
-    crate::ui::prompt(&format!("{question} [y/N] "));
     let (sender, receiver) = mpsc::channel();
-    // the worker only reads; an interrupt ends the erase before another prompt can start.
     std::thread::spawn(move || {
         let mut answer = String::new();
         let result = io::stdin().read_line(&mut answer).map(|n| (n, answer));
         let _ = sender.send(result);
     });
-    let result = wait_for_answer(&receiver, crate::erase::check_interrupted)?;
-    Ok(report_answer(
-        result,
-        "stdin is not a terminal: use -f to erase without a prompt",
-    )
-    .is_some_and(|answer| matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes")))
+    match wait_for_answer(&receiver, crate::erase::check_interrupted)?? {
+        (0, _) => Ok(None),
+        (_, answer) => Ok(Some(answer)),
+    }
+}
+
+/// asks during a windows erase. a declined or unanswered question is no; an interrupt is an error.
+#[cfg(windows)]
+pub(crate) fn ask_interruptible(question: &str) -> io::Result<bool> {
+    crate::erase::check_interrupted()?;
+    match read_line(&format!("{question} [y/N] ")) {
+        Reply::Line(answer) => Ok(is_yes(&answer)),
+        Reply::NoAnswer => Ok(false),
+        Reply::Interrupted => crate::erase::check_interrupted().map(|()| false),
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -68,58 +151,20 @@ pub(crate) fn confirmed_action(
     Ok(confirmed)
 }
 
-/// asks for `expected` to be typed exactly, on stderr. anything else, including EOF, means no.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn ask_exact(question: &str, expected: &str) -> bool {
-    read_answer(
-        &format!("{question} "),
-        "stdin is not a terminal: a device is erased only after its path is typed, run it from a terminal",
-    )
-    .is_some_and(|answer| answer == expected)
-}
-
-/// prints `prompt` on stderr and reads one line, without its surrounding spaces. none means EOF or
-/// a read error, and both are reported here.
-pub fn read_line(prompt: &str) -> Option<String> {
-    read_answer(
-        prompt,
-        "stdin is not a terminal: use -f to erase without a prompt",
-    )
-}
-
-fn read_answer(prompt: &str, eof_hint: &str) -> Option<String> {
-    crate::ui::prompt(prompt);
-
-    let mut answer = String::new();
-    let result = io::stdin().read_line(&mut answer).map(|n| (n, answer));
-    report_answer(result, eof_hint)
-}
-
-fn report_answer(result: io::Result<(usize, String)>, eof_hint: &str) -> Option<String> {
-    match result {
-        Ok((0, _)) => {
-            crate::ui::message!();
-            if !io::stdin().is_terminal() {
-                crate::ui::failure!("{eof_hint}");
-            }
-            None
-        }
-        Ok((_, answer)) => Some(answer.trim().to_owned()),
-        Err(err) => {
-            crate::ui::message!();
-            crate::ui::failure!(
-                "could not read the answer: {err}",
-                err = crate::ui::error_reason(&err)
-            );
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn only_y_and_yes_mean_yes() {
+        for answer in ["y", "Y", "yes", "YeS"] {
+            assert!(is_yes(answer), "{answer}");
+        }
+        for answer in ["", "n", "no", "ye", "yess", "y es", "да"] {
+            assert!(!is_yes(answer), "{answer}");
+        }
+    }
 
     #[test]
     fn interruption_during_confirmation_prevents_action() {

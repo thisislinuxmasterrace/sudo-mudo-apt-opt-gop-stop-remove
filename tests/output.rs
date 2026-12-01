@@ -56,16 +56,17 @@ fn quiet_forced_erase_prints_nothing_without_specific_warnings() {
     assert!(!file.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn confirmation_matches_golden_output() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
-    let out = run(&[path_str(&file)], "n\n");
+    let out = common::terminal::answer(&[path_str(&file)], &["n\n"]);
     assert_exit(&out, 3);
     let text = without_storage_warnings(&out.stderr).replace(path_str(&file), "<file>");
     assert_eq!(
         text,
-        "targets, erased permanently\n  <file>\n\nsummary\n  1 file, 14 bytes, 1 pass\n\nrisks\n  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\n\ncontinue? [y/N] aborted, nothing was erased.\n"
+        "targets, erased permanently\n  <file>\n\nsummary\n  1 file, 14 bytes, 1 pass\n\nrisks\n  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\n\ncontinue? [y/N] n\nnothing was erased\n"
     );
     assert!(file.exists());
 }

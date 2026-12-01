@@ -63,15 +63,21 @@ fn wipe_free_dry_run_follows_a_link_to_a_directory() {
     assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn wipe_free_declined_exits_with_three() {
+    use common::terminal::answer;
+
     let dir = tempfile::tempdir().unwrap();
 
-    let declined = run(&["--wipe-free", path_str(dir.path())], "n\n");
+    let declined = answer(&["--wipe-free", path_str(dir.path())], &["n\n"]);
     assert_exit(&declined, 3);
+    assert!(String::from_utf8_lossy(&declined.stderr).ends_with("[y/N] n\nnothing was erased\n"));
 
-    let eof = run(&["--wipe-free", path_str(dir.path())], "");
+    // no answer: the question gets end of input.
+    let eof = answer(&["--wipe-free", path_str(dir.path())], &[]);
     assert_exit(&eof, 3);
+    assert!(String::from_utf8_lossy(&eof.stderr).ends_with("nothing was erased (no answer)\n"));
 
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }

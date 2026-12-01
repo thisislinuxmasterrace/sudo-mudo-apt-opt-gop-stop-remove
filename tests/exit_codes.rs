@@ -164,6 +164,11 @@ fn windows_only_flags_are_rejected_elsewhere() {
 
     assert_exit(&out, 2);
     assert!(file.exists());
+
+    // a usage error is found before the paths are looked at, so a missing path does not turn it into 1.
+    let missing = dir.path().join("missing.txt");
+    let out = run(&["-f", "--kill-holders", path_str(&missing)], "");
+    assert_exit(&out, 2);
 }
 
 /// a file that cannot be unlinked keeps its contents and name, and the run ends with exit code 4.

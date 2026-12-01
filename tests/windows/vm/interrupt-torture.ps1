@@ -261,7 +261,7 @@ function Invoke-Case([string]$Scenario, [string]$EventName, [int]$Iteration, [in
             $outcome = 'console'
         } elseif ($exit -eq 0 -and $complete -and ($sudoExit -eq 0 -or ($consoleExit -and $delivered))) {
             $outcome = 'complete'
-        } elseif ($exit -eq 3 -and $delivered -and $output -match 'aborted, nothing was erased' -and
+        } elseif ($exit -eq 3 -and $delivered -and $output -match '(?m)^nothing was erased\r?$' -and
             $removed.Count -eq 0 -and $after.Count -eq $before.Count) {
             foreach ($path in $before.Keys) {
                 if ($before[$path].Hash -ne '' -and

@@ -6,9 +6,9 @@
     "log": null
   },
   "decline": {
-    "exit": 3,
+    "exit": [2,3],
     "stdout": "",
-    "stderr": ["targets, erased permanently\n  <tmp>/data\n\nsummary\n  1 file, 14 bytes, 1 pass\n\nrisks\n  warning: <tmp>/data: tmpfs is a memory filesystem, old pages may remain in swap\n  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\n\ncontinue? [y/N] aborted, nothing was erased.\n","\u001b[1;36mtargets, erased permanently\u001b[0m\n  <tmp>/data\n\n\u001b[1;36msummary\u001b[0m\n  1 file, 14 bytes, 1 pass\n\n\u001b[1;36mrisks\u001b[0m\n\u001b[33m  warning: <tmp>/data: tmpfs is a memory filesystem, old pages may remain in swap\u001b[0m\n\u001b[33m  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\u001b[0m\n\n\u001b[1;36mcontinue? [y/N] \u001b[0m\u001b[33maborted, nothing was erased.\u001b[0m\n"],
+    "stderr": ["error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -f to erase without a question, or --dry-run to only look\n","\u001b[1;36mtargets, erased permanently\u001b[0m\n  <tmp>/data\n\n\u001b[1;36msummary\u001b[0m\n  1 file, 14 bytes, 1 pass\n\n\u001b[1;36mrisks\u001b[0m\n\u001b[33m  warning: <tmp>/data: tmpfs is a memory filesystem, old pages may remain in swap\u001b[0m\n\u001b[33m  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\u001b[0m\n\n\u001b[1;36mcontinue? [y/N] \u001b[0mn\n\u001b[33mnothing was erased\u001b[0m\n"],
     "log": null
   },
   "erase-file": {
@@ -60,9 +60,9 @@
     "log": null
   },
   "wipe-decline": {
-    "exit": 3,
+    "exit": [2,3],
     "stdout": "",
-    "stderr": ["free space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] aborted, nothing was erased.\n","\u001b[1;36mfree space\u001b[0m\n  <tmp>\n\n\u001b[1;36msummary\u001b[0m\n  free space (including blocks reserved for root): <size>\n  1 pass\n\n\u001b[1;36mrisks\u001b[0m\n\u001b[33m  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\u001b[0m\n\n\u001b[1;36mcontinue? [y/N] \u001b[0m\u001b[33maborted, nothing was erased.\u001b[0m\n"],
+    "stderr": ["error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -f to erase without a question, or --dry-run to only look\n","\u001b[1;36mfree space\u001b[0m\n  <tmp>\n\n\u001b[1;36msummary\u001b[0m\n  free space (including blocks reserved for root): <size>\n  1 pass\n\n\u001b[1;36mrisks\u001b[0m\n\u001b[33m  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\u001b[0m\n\n\u001b[1;36mcontinue? [y/N] \u001b[0mn\n\u001b[33mnothing was erased\u001b[0m\n"],
     "log": null
   },
   "wipe-memory": {

@@ -6,6 +6,9 @@ use clap::{Arg, ArgAction, Command, CommandFactory, FromArgMatches, Parser};
 
 /// the program's name in `--version`, the man page and the prefix of every diagnostic.
 pub const NAME: &str = "sudo mudo apt opt gop stop remove";
+/// exit code for bad usage found before any change. clap uses the same code for its errors; it is
+/// defined here because the parser exits with it, and `main` lists it with the other codes.
+pub const EXIT_USAGE: u8 = 2;
 const PREFIX: [&str; 5] = ["apt", "opt", "gop", "stop", "remove"];
 const USAGE: &str = "sudo mudo apt opt gop stop remove [options] [paths]...";
 const HELP: &str = "sudo mudo apt opt gop stop remove --help";
@@ -203,7 +206,7 @@ pub fn parse() -> Cli {
     let given: Vec<_> = std::env::args_os().skip(1).take(PREFIX.len()).collect();
     if given.len() < PREFIX.len() || given.iter().zip(PREFIX).any(|(word, want)| word != want) {
         eprintln!("{NAME}: all five words are required, in this order. help: `{HELP}`");
-        std::process::exit(2);
+        std::process::exit(i32::from(EXIT_USAGE));
     }
     let mut matches = command().try_get_matches().unwrap_or_else(|err| exit(err));
     for name in PREFIX {

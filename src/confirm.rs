@@ -2,8 +2,64 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-use crate::{preview, prompt};
+use crate::prompt::{self, Reply};
+use crate::{EXIT_NOT_CONFIRMED, preview};
+
+/// why a question did not confirm the run. nothing has changed yet, so every reason ends with exit
+/// code 3 and says that nothing was erased.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotConfirmed {
+    /// an answer other than yes.
+    Declined,
+    /// a typed name (or device path) that is not the one asked for; the word names what was asked.
+    Mismatch(&'static str),
+    /// end of input or a read error.
+    NoAnswer,
+    /// a signal at the question; the prompt has already moved to a new line.
+    Interrupted,
+}
+
+impl NotConfirmed {
+    /// prints the reason and gives the exit code.
+    pub(crate) fn stop(self) -> ExitCode {
+        match self {
+            Self::Declined | Self::Interrupted => {
+                crate::ui::message!(warning, "nothing was erased");
+            }
+            Self::Mismatch(what) => {
+                crate::ui::message!(warning, "the {what} did not match; nothing was erased");
+            }
+            Self::NoAnswer => crate::ui::message!(warning, "nothing was erased (no answer)"),
+        }
+        ExitCode::from(EXIT_NOT_CONFIRMED)
+    }
+}
+
+/// a yes/no question; only `y` or `yes` confirms.
+fn ask(question: &str) -> Result<(), NotConfirmed> {
+    match prompt::read_line(&format!("{question} [y/N] ")) {
+        Reply::Line(answer) if prompt::is_yes(&answer) => Ok(()),
+        Reply::Line(_) => Err(NotConfirmed::Declined),
+        Reply::NoAnswer => Err(NotConfirmed::NoAnswer),
+        Reply::Interrupted => Err(NotConfirmed::Interrupted),
+    }
+}
+
+/// asks for `expected` to be typed exactly; `what` names it in the mismatch line.
+pub(crate) fn typed(
+    prompt: &str,
+    expected: &OsStr,
+    what: &'static str,
+) -> Result<(), NotConfirmed> {
+    match prompt::read_line(prompt) {
+        Reply::Line(answer) if OsStr::new(&answer) == expected => Ok(()),
+        Reply::Line(_) => Err(NotConfirmed::Mismatch(what)),
+        Reply::NoAnswer => Err(NotConfirmed::NoAnswer),
+        Reply::Interrupted => Err(NotConfirmed::Interrupted),
+    }
+}
 
 // a recursive erase of one path above either limit needs the directory name typed instead of "y".
 const STRICT_OBJECTS: u64 = 1000;
@@ -52,7 +108,7 @@ pub fn confirm(
     summary: &[String],
     strict: &[(&PathBuf, &preview::Summary)],
     notes: &[String],
-) -> bool {
+) -> Result<(), NotConfirmed> {
     crate::ui::section("targets, erased permanently", true);
     for path in paths.iter().take(LISTED_PATHS) {
         crate::ui::message!(plain, "  {}", crate::ui::shown(path));
@@ -66,15 +122,17 @@ pub fn confirm(
     }
     crate::ui::risks(notes, true);
     crate::ui::message!();
-    if strict.is_empty() {
-        return prompt::ask("continue?");
+    for (path, part) in strict {
+        confirm_name(path, part)?;
     }
-    strict.iter().all(|(path, part)| confirm_name(path, part))
-        && (strict.len() == paths.len() || prompt::ask("continue?"))
+    if strict.len() == paths.len() {
+        return Ok(());
+    }
+    ask("continue?")
 }
 
 /// a large path is confirmed by typing its last path component, exactly as it is named.
-fn confirm_name(path: &Path, part: &preview::Summary) -> bool {
+fn confirm_name(path: &Path, part: &preview::Summary) -> Result<(), NotConfirmed> {
     let name = path.file_name().unwrap_or(path.as_os_str());
     let kind = if part.dirs > 0 { "directory" } else { "file" };
     let question = format!(
@@ -83,13 +141,10 @@ fn confirm_name(path: &Path, part: &preview::Summary) -> bool {
         preview::human_bytes(part.bytes),
         crate::ui::shown_str(&name.to_string_lossy())
     );
-    prompt::read_line(&format!("{question} "))
-        .as_deref()
-        .map(OsStr::new)
-        == Some(name)
+    typed(&format!("{question} "), name, "name")
 }
 
-pub fn confirm_wipe(dir: &Path, passes: u32, space: &[String]) -> bool {
+pub fn confirm_wipe(dir: &Path, passes: u32, space: &[String]) -> Result<(), NotConfirmed> {
     crate::ui::section("free space", true);
     crate::ui::message!(plain, "  {}", crate::ui::shown(dir));
     crate::ui::section("summary", true);
@@ -108,12 +163,24 @@ pub fn confirm_wipe(dir: &Path, passes: u32, space: &[String]) -> bool {
         true,
     );
     crate::ui::message!();
-    prompt::ask("continue?")
+    ask("continue?")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_reason_that_does_not_confirm_ends_with_three() {
+        for reason in [
+            NotConfirmed::Declined,
+            NotConfirmed::Mismatch("name"),
+            NotConfirmed::NoAnswer,
+            NotConfirmed::Interrupted,
+        ] {
+            assert_eq!(reason.stop(), ExitCode::from(3), "{reason:?}");
+        }
+    }
 
     #[test]
     fn strict_confirmation_starts_above_a_thousand_objects() {

@@ -38,43 +38,86 @@ fn test_child(name: &str) -> Command {
     command
 }
 
+/// puts the child's stdin and stderr on a new terminal, as the device question needs both. the
+/// returned master side reads what the child prints, with the echo of what is typed, and takes the
+/// answers.
+fn attach_terminal(command: &mut Command) -> File {
+    use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+
+    let pty = openpty(None, None).unwrap();
+    for fd in [&pty.master, &pty.slave] {
+        fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).unwrap();
+    }
+    let slave = File::from(pty.slave);
+    command
+        .stdin(Stdio::from(slave.try_clone().unwrap()))
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(slave));
+    File::from(pty.master)
+}
+
+/// reads the terminal until the child and its copies of the slave are gone.
+fn read_terminal(mut master: File) -> String {
+    let mut text = Vec::new();
+    if let Err(err) = master.read_to_end(&mut text) {
+        // linux reports eio when the last slave descriptor closes.
+        assert_eq!(err.raw_os_error(), Some(libc::EIO));
+    }
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+/// runs the child on a terminal with `input` typed ahead; gives whether it passed and what the
+/// terminal showed.
+fn run_on_terminal(mut command: Command, input: &str) -> (bool, String) {
+    let mut master = attach_terminal(&mut command);
+    master.write_all(input.as_bytes()).unwrap();
+    let mut child = command.spawn().unwrap();
+    // the parent's copies of the slave must close, or the read never ends.
+    drop(command);
+    let text = read_terminal(master);
+    (child.wait().unwrap().success(), text)
+}
+
 #[test]
 #[ignore = "requires the disposable virtio mutation probe disk"]
 fn device_confirmation_requires_a_terminal_and_the_exact_path() {
     const CHILD: &str = "MUDO_TEST_DEVICE_CONFIRMATION_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        assert_eq!(
-            erase_probe(&[FIRST], &[]),
-            ExitCode::from(crate::EXIT_DECLINED)
-        );
+    if let Ok(expected) = std::env::var(CHILD) {
+        let expected = if expected == "usage" {
+            crate::EXIT_USAGE
+        } else {
+            crate::EXIT_NOT_CONFIRMED
+        };
+        assert_eq!(erase_probe(&[FIRST], &[]), ExitCode::from(expected));
         return;
     }
 
-    let child = || {
+    let child = |expected| {
         let mut command = test_child(concat!(
             module_path!(),
             "::device_confirmation_requires_a_terminal_and_the_exact_path"
         ));
-        command.env(CHILD, "1");
+        command.env(CHILD, expected);
         command
     };
 
-    let pipe = child().stdin(Stdio::null()).output().unwrap();
+    // -f is given, so only the device check stops a run without a terminal.
+    let pipe = child("usage").stdin(Stdio::null()).output().unwrap();
     let stderr = String::from_utf8_lossy(&pipe.stderr);
     assert!(pipe.status.success(), "{stderr}");
     assert!(
-        stderr.contains("the device path must be typed at a terminal"),
+        stderr.contains("error: cannot ask the question: stdin or stderr is not a terminal"),
         "{stderr}"
     );
+    assert!(stderr.contains("-f does not skip that"), "{stderr}");
 
-    let pty = openpty(None, None).unwrap();
-    let mut master = File::from(pty.master);
-    master.write_all(b"wrong path\n").unwrap();
-    let terminal = child().stdin(Stdio::from(pty.slave)).output().unwrap();
-    let stderr = String::from_utf8_lossy(&terminal.stderr);
-    assert!(terminal.status.success(), "{stderr}");
-    assert!(stderr.contains("type the device path"), "{stderr}");
-    assert!(stderr.contains("aborted, nothing was erased."), "{stderr}");
+    let (passed, terminal) = run_on_terminal(child("declined"), "wrong path\n");
+    assert!(passed, "{terminal}");
+    assert!(terminal.contains("type the device path"), "{terminal}");
+    assert!(
+        terminal.contains("the device path did not match; nothing was erased"),
+        "{terminal}"
+    );
 }
 
 #[test]
@@ -84,7 +127,7 @@ fn device_recheck_uses_the_exit_code_for_its_position() {
     let paths = [FIRST, SECOND];
     if let Ok(position) = std::env::var(CHILD) {
         let expected = if position == "0" {
-            crate::EXIT_INVALID
+            crate::EXIT_STOPPED
         } else {
             crate::EXIT_INCOMPLETE
         };
@@ -117,20 +160,15 @@ fn device_recheck_uses_the_exit_code_for_its_position() {
     invalid.write_all(b"not available\n").unwrap();
     for (unreadable, changed) in [(false, 0), (false, 1), (true, 0), (true, 1)] {
         let target = Target::resolve(Path::new(paths[changed])).unwrap();
-        let pty = openpty(None, None).unwrap();
-        let mut master = File::from(pty.master);
         let mut command = test_child(concat!(
             module_path!(),
             "::device_recheck_uses_the_exit_code_for_its_position"
         ));
-        let mut child = command
-            .env(CHILD, changed.to_string())
-            .stdin(Stdio::from(pty.slave))
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stderr = BufReader::new(child.stderr.take().unwrap());
+        command.env(CHILD, changed.to_string());
+        let mut master = attach_terminal(&mut command);
+        let mut child = command.spawn().unwrap();
+        drop(command);
+        let mut stderr = BufReader::new(master.try_clone().unwrap());
         let mut tail = Vec::new();
         let mut attribute = None;
         for (index, path) in paths.iter().enumerate() {
@@ -171,7 +209,10 @@ fn device_recheck_uses_the_exit_code_for_its_position() {
         let read = stderr.read_to_end(&mut tail);
         let status = child.wait();
         drop(attribute);
-        read.unwrap();
+        if let Err(err) = read {
+            // linux reports eio when the last slave descriptor closes.
+            assert_eq!(err.raw_os_error(), Some(libc::EIO));
+        }
         assert!(
             status.unwrap().success(),
             "{}",
@@ -187,31 +228,26 @@ fn device_interruption_before_first_write_declines_the_erase() {
 
     const CHILD: &str = "MUDO_TEST_DEVICE_PREWRITE_INTERRUPT";
     if std::env::var_os(CHILD).is_some() {
-        // the third disposition query is reached after the sigterm handler is installed.
+        // the third disposition query is reached after the sigterm handler is installed, before
+        // the question: the typed path is not read and nothing is written.
         let exit = crate::fault::with_hook(
             "sigaction_query",
             3,
             || raise(Signal::SIGTERM).unwrap(),
             || erase_probe(&[FIRST], &[]),
         );
-        assert_eq!(exit, ExitCode::from(crate::EXIT_DECLINED));
+        assert_eq!(exit, ExitCode::from(crate::EXIT_NOT_CONFIRMED));
         return;
     }
 
-    let pty = openpty(None, None).unwrap();
-    let mut master = File::from(pty.master);
-    writeln!(master, "{FIRST}").unwrap();
-    let output = test_child(concat!(
+    let mut command = test_child(concat!(
         module_path!(),
         "::device_interruption_before_first_write_declines_the_erase"
-    ))
-    .env(CHILD, "1")
-    .stdin(Stdio::from(pty.slave))
-    .output()
-    .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    assert!(stderr.contains("aborted, nothing was erased."), "{stderr}");
+    ));
+    command.env(CHILD, "1");
+    let (passed, terminal) = run_on_terminal(command, &format!("{FIRST}\n"));
+    assert!(passed, "{terminal}");
+    assert!(terminal.contains("nothing was erased"), "{terminal}");
 }
 
 #[test]
@@ -222,7 +258,7 @@ fn device_distinguishes_first_and_later_buffer_failures() {
         let call = call.parse().unwrap();
         let paths = [FIRST, SECOND];
         let expected = if call == 1 {
-            crate::EXIT_INVALID
+            crate::EXIT_STOPPED
         } else {
             crate::EXIT_INCOMPLETE
         };
@@ -237,20 +273,14 @@ fn device_distinguishes_first_and_later_buffer_failures() {
         ("1", "no device was written"),
         ("2", "this device and any later targets were not erased"),
     ] {
-        let pty = openpty(None, None).unwrap();
-        let mut master = File::from(pty.master);
-        writeln!(master, "{FIRST}\n{SECOND}").unwrap();
-        let output = test_child(concat!(
+        let mut command = test_child(concat!(
             module_path!(),
             "::device_distinguishes_first_and_later_buffer_failures"
-        ))
-        .env(CHILD, call)
-        .stdin(Stdio::from(pty.slave))
-        .output()
-        .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{stderr}");
-        assert!(stderr.contains(detail), "{stderr}");
+        ));
+        command.env(CHILD, call);
+        let (passed, terminal) = run_on_terminal(command, &format!("{FIRST}\n{SECOND}\n"));
+        assert!(passed, "{terminal}");
+        assert!(terminal.contains(detail), "{terminal}");
     }
 }
 
@@ -276,20 +306,14 @@ fn device_distinguishes_io_failure_from_interruption() {
             "device partly overwritten, the data cannot be restored",
         ),
     ] {
-        let pty = openpty(None, None).unwrap();
-        let mut master = File::from(pty.master);
-        writeln!(master, "{FIRST}").unwrap();
-        let output = test_child(concat!(
+        let mut command = test_child(concat!(
             module_path!(),
             "::device_distinguishes_io_failure_from_interruption"
-        ))
-        .env(CHILD, operation)
-        .stdin(Stdio::from(pty.slave))
-        .output()
-        .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{stderr}");
-        assert!(stderr.contains(detail), "{stderr}");
+        ));
+        command.env(CHILD, operation);
+        let (passed, terminal) = run_on_terminal(command, &format!("{FIRST}\n"));
+        assert!(passed, "{terminal}");
+        assert!(terminal.contains(detail), "{terminal}");
     }
 }
 
@@ -300,7 +324,7 @@ fn device_explain_keeps_the_caveat_for_unknown_media() {
     if std::env::var_os(CHILD).is_some() {
         assert_eq!(
             erase_probe(&[FIRST], &["--explain", "--dry-run"]),
-            ExitCode::SUCCESS
+            ExitCode::from(crate::EXIT_DONE)
         );
         return;
     }

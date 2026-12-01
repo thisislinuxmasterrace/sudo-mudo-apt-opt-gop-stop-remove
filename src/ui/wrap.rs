@@ -1,6 +1,5 @@
 //! word wrapping for terminal lines. a path or a command to copy is never broken or shortened: when it
 //! does not fit, it runs past the edge and what follows moves to the next line.
-#![cfg_attr(not(test), expect(dead_code, reason = "no message uses it yet"))]
 
 use super::paint::{Paint, paint};
 

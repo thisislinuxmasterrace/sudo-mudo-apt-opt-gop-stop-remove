@@ -7,6 +7,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+#[cfg(unix)]
+pub mod terminal;
+
 pub const BIN: &str = env!("CARGO_BIN_EXE_mudo");
 
 pub fn command() -> Command {

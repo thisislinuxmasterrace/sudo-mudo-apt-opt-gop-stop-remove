@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
-"""capture and compare the macos pipe output from the cli."""
+"""capture and compare the macos output from the cli: pipes, and a terminal for the questions."""
 
 import argparse
 import difflib
+import errno
 import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import subprocess
 import sys
 import tempfile
+import termios
+import time
 
 
 PREFIX = ["apt", "opt", "gop", "stop", "remove"]
+# a question is asked only when stdin and stderr are terminals, so in a pipe these cases stop with
+# exit code 2. each one also runs with both on a terminal, where the answer is typed at the question.
+TERMINAL_CASES = {"decline-terminal": "decline", "wipe-decline-terminal": "wipe-decline"}
+ANSWER = b"n\n"
+QUESTION = b"[y/N] "
 FREE_SPACE = re.compile(
     r"(?m)^(  free space \(including blocks reserved for root\): )"
     r"[0-9]+(?:\.[0-9]+)? (?:bytes|kib|mib|gib|tib|pib)$"
@@ -104,6 +113,55 @@ def cases(file, tree, log, root):
     }
 
 
+def run_on_terminal(command, env, timeout):
+    """runs with stdin and stderr on a new pty and types the answer once the question shows; the
+    terminal text, echo included, stands for stderr. a new session has no controlling terminal, so
+    sudo reads this pty directly instead of putting a terminal of its own in between."""
+    master, slave = os.openpty()
+    attributes = termios.tcgetattr(slave)
+    # no output processing, so lines end in "\n" as in a pipe.
+    attributes[1] &= ~termios.OPOST
+    termios.tcsetattr(slave, termios.TCSANOW, attributes)
+    try:
+        process = subprocess.Popen(
+            command, stdin=slave, stdout=subprocess.PIPE, stderr=slave, env=env,
+            start_new_session=True,
+        )
+    finally:
+        os.close(slave)
+    deadline = time.monotonic() + timeout
+    streams = selectors.DefaultSelector()
+    streams.register(master, selectors.EVENT_READ, "terminal")
+    streams.register(process.stdout, selectors.EVENT_READ, "stdout")
+    output = {"terminal": b"", "stdout": b""}
+    answered = False
+    try:
+        while streams.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                process.kill()
+                raise TimeoutError(f"no end on the terminal: {output['terminal']!r}")
+            for key, _ in streams.select(remaining):
+                try:
+                    chunk = os.read(key.fd, 4096)
+                except OSError as error:
+                    # the master reports eio once the last slave descriptor is closed.
+                    if error.errno != errno.EIO:
+                        raise
+                    chunk = b""
+                if not chunk:
+                    streams.unregister(key.fileobj)
+                    continue
+                output[key.data] += chunk
+                if not answered and output["terminal"].removesuffix(b"\x1b[0m").endswith(QUESTION):
+                    os.write(master, ANSWER)
+                    answered = True
+    finally:
+        os.close(master)
+        process.stdout.close()
+    return process.wait(timeout=10), output["stdout"], output["terminal"]
+
+
 def run_case(binary, sudo, case, quiet, env):
     with tempfile.TemporaryDirectory(prefix="mudo-golden-", dir="/private/tmp") as tmp:
         root = Path(tmp)
@@ -116,21 +174,26 @@ def run_case(binary, sudo, case, quiet, env):
         if case == "existing-log":
             log.write_bytes(b"existing log")
 
-        args = [file] if case == "direct" else cases(file, tree, log, root)[case]
+        base = TERMINAL_CASES.get(case, case)
+        args = [file] if case == "direct" else cases(file, tree, log, root)[base]
         command = [binary, *PREFIX] if case == "direct" else [sudo, "-n", binary, *PREFIX]
         if quiet:
             command.append("-q")
-        result = subprocess.run(
-            [*command, *args], input=b"n\n", capture_output=True, env=env, timeout=30
-        )
+        if case in TERMINAL_CASES:
+            returncode, raw_stdout, raw_stderr = run_on_terminal([*command, *args], env, 30)
+        else:
+            result = subprocess.run(
+                [*command, *args], input=ANSWER, capture_output=True, env=env, timeout=30
+            )
+            returncode, raw_stdout, raw_stderr = result.returncode, result.stdout, result.stderr
 
         def normalize(data):
             return data.decode("utf-8").replace(tmp, "<tmp>")
 
-        stdout, stderr = normalize(result.stdout), normalize(result.stderr)
-        if case == "wipe-dry":
+        stdout, stderr = normalize(raw_stdout), normalize(raw_stderr)
+        if base == "wipe-dry":
             stdout = FREE_SPACE.sub(r"\1<size>", stdout)
-        if case == "wipe-decline":
+        if base == "wipe-decline":
             stderr = FREE_SPACE.sub(r"\1<size>", stderr)
         if case == "version":
             stdout = VERSION.sub(" <version>\n", stdout)
@@ -143,9 +206,9 @@ def run_case(binary, sudo, case, quiet, env):
         recorded = stdout + (record or "")
         if '"medium":' in recorded and flash != ('"medium":"flash"' in recorded):
             raise ValueError(f"{case}: the flash warning does not match the recorded medium")
-        if result.returncode < 0:
-            raise ValueError(f"{case} terminated by signal {-result.returncode}")
-        return [result.returncode, stdout, stderr, record]
+        if returncode < 0:
+            raise ValueError(f"{case} terminated by signal {-returncode}")
+        return [returncode, stdout, stderr, record]
 
 
 def collect(binary):
@@ -157,13 +220,17 @@ def collect(binary):
     names = ["direct"]
     if available:
         names.extend(cases(None, None, None, Path(".")))
+        names.extend(TERMINAL_CASES)
     else:
         print("macos golden: non-interactive sudo unavailable", file=sys.stderr)
+
+    def modes(case):
+        if case in TERMINAL_CASES:
+            return (("terminal", False), ("terminal-quiet", True))
+        return (("pipe", False), ("quiet", True))
+
     report = {
-        case: {
-            mode: run_case(binary, sudo, case, quiet, env)
-            for mode, quiet in (("pipe", False), ("quiet", True))
-        }
+        case: {mode: run_case(binary, sudo, case, quiet, env) for mode, quiet in modes(case)}
         for case in names
     }
     version = report["version"]["pipe"] if available else None

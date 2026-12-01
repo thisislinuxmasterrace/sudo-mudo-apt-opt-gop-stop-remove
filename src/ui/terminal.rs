@@ -1,6 +1,5 @@
 //! what the operating system says about stdout and stderr: whether a stream is a terminal, how wide it
 //! is, and on windows switching on escape sequences. the policy built on these facts is in `stream`.
-#![cfg_attr(not(test), expect(dead_code, reason = "no message uses it yet"))]
 
 use super::stream::Stream;
 

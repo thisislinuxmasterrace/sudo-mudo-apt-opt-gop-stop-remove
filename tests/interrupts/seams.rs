@@ -108,7 +108,7 @@ fn interrupt_during_tree_inventory() {
     // nothing was changed, so the run ends like an interrupt before the first path.
     assert_eq!(
         erase_with_log(&tree, &log, true),
-        ExitCode::from(crate::EXIT_DECLINED)
+        ExitCode::from(crate::EXIT_NOT_CONFIRMED)
     );
     assert!(super::interrupted());
     assert_eq!(fs::read(file).unwrap(), b"original tree payload");
@@ -150,7 +150,7 @@ fn interrupt_after_tree_inventory() {
 
     assert_eq!(
         erase_with_log(&tree, &log, true),
-        ExitCode::from(crate::EXIT_DECLINED)
+        ExitCode::from(crate::EXIT_NOT_CONFIRMED)
     );
     assert!(super::interrupted());
     assert!(tree.join("sub").is_dir());

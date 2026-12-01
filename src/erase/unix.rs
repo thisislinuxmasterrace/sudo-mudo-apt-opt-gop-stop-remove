@@ -97,7 +97,7 @@ pub fn erase_selected(
     }
     let tree_links =
         if running_as_root() && !opts.allow_protected && file_kind(st) == SFlag::S_IFDIR {
-            super::tree_links::TreeLinks::collect(dir, entry, st, real, excludes, &mounts)
+            super::tree_links::TreeLinks::collect(dir, entry, st, path, real, excludes, &mounts)
                 .map_err(|err| inventory_stopped(log, path, real, st, err))?
         } else {
             super::tree_links::TreeLinks::default()

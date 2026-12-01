@@ -314,10 +314,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
 }
 
 /// without a preview, flagged files are only known after the erase. one line for the whole run, shown
-/// with -q like the other path warnings.
+/// with -q like the other path warnings, and named like the other warnings printed after work starts.
 fn warn_erased_placeholders(flagged: &[(&Path, u64)]) {
     if let Some(warning) = storage::placeholder_warning(storage::placeholder_kind(), flagged) {
-        crate::ui::message!(warning, "warning: {warning}");
+        crate::ui::message!(warning, "{NAME}: warning: {warning}");
     }
 }
 

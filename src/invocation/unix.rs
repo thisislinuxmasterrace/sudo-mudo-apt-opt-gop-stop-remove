@@ -60,10 +60,28 @@ fn group_list(name: &str, gid: u32) -> Option<Vec<u32>> {
     Some(groups.into_iter().map(nix::unistd::Gid::as_raw).collect())
 }
 
-/// nix has no `getgrouplist` on apple targets, where the group ids are `c_int`. macos `setgroups`
-/// rejects more than 16 groups; that makes the spawn fail, so the fact stays unknown, which is safe.
+/// macos `setgroups` rejects more than this many groups, and an administrator account, or root,
+/// is usually in more.
+#[cfg(target_vendor = "apple")]
+const APPLE_GROUPS_MAX: usize = 16;
+
+/// nix has no `getgrouplist` on apple targets, where the group ids are `c_int`. the list is cut to
+/// the first groups `setgroups` accepts, primary group first: fewer groups mean fewer rights, and
+/// a longer list would make every spawn as the invoking user fail.
 #[cfg(target_vendor = "apple")]
 fn group_list(name: &str, gid: u32) -> Option<Vec<u32>> {
+    let mut groups = vec![gid];
+    for group in all_groups(name, gid)? {
+        if !groups.contains(&group) {
+            groups.push(group);
+        }
+    }
+    groups.truncate(APPLE_GROUPS_MAX);
+    Some(groups)
+}
+
+#[cfg(target_vendor = "apple")]
+fn all_groups(name: &str, gid: u32) -> Option<Vec<u32>> {
     let name = CString::new(name).ok()?;
     let mut count: libc::c_int = 32;
     // the list can grow between calls, so the size is retried a bounded number of times.
@@ -119,7 +137,7 @@ pub(crate) fn sudo_home() -> Option<PathBuf> {
     SUDO_HOME.get().cloned()
 }
 
-// linux only: macos refuses more than 16 groups in setgroups, and a runner account may have more.
+// linux only: macos cuts the list to 16 groups, so it can differ from what `id` prints.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::collections::BTreeSet;

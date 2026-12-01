@@ -55,16 +55,19 @@ def strip_flash(text):
 
 
 # the json document lists the snapshots as a copy only while the count is above 0, so the copy is
-# dropped; its release number changes with every version.
+# dropped. its release number changes with every version, and the free space of the runner's volume
+# with every run.
 SNAPSHOT_COPY = re.compile(
     r',?\{"kind":"snapshots","scope":"volume","tool":"tmutil","count":[0-9]+,"fails":false\}'
 )
 TOOL_VERSION = re.compile(r'"tool_version":"[^"]*"')
+FREE_BYTES = re.compile(r'"free_bytes":[0-9]+')
 
 
 def volume_facts(text):
     text = SNAPSHOT_COPY.sub("", text).replace('"copies":[,', '"copies":[')
     text = TOOL_VERSION.sub('"tool_version":"<version>"', text)
+    text = FREE_BYTES.sub('"free_bytes":"<n>"', text)
     return SNAPSHOT_REASON.sub("", SNAPSHOT_COUNT.sub('"snapshots":"<n>"', text))
 
 
@@ -214,7 +217,13 @@ def run_case(binary, sudo, case, quiet, env):
         stdout = volume_facts(stdout)
         record = None if record is None else volume_facts(record)
         recorded = stdout + (record or "")
-        if '"medium":' in recorded and flash != ('"medium":"flash"' in recorded):
+        # a json document without a question leaves only errors on stderr, the warning included.
+        errors_only = stdout.startswith('{"schema_version":2')
+        if (
+            not errors_only
+            and '"medium":' in recorded
+            and flash != ('"medium":"flash"' in recorded)
+        ):
             raise ValueError(f"{case}: the flash warning does not match the recorded medium")
         if returncode < 0:
             raise ValueError(f"{case} terminated by signal {-returncode}")

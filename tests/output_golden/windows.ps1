@@ -54,11 +54,13 @@ $flashWarning = [regex]'(?m)^[^\n]*: on a flash \(non-rotational\) device, the d
 # the vm decides how many shadow copies its volume has: only known or null is recorded, and the
 # reason that a count above 0 adds is dropped with it.
 # the json document lists the shadow copies as a copy only while the count is above 0, so the copy
-# is dropped; its release number changes with every version.
+# is dropped. its release number changes with every version, and the free space of the vm's volume
+# with every run.
 function Normalize-VolumeFacts([string]$Value) {
     $Value = $Value -creplace ',?\{"kind":"snapshots","scope":"volume","tool":"vss","count":[0-9]+,"fails":false\}', ''
     $Value = $Value.Replace('"copies":[,', '"copies":[')
     $Value = $Value -creplace '"tool_version":"[^"]*"', '"tool_version":"<version>"'
+    $Value = $Value -creplace '"free_bytes":[0-9]+', '"free_bytes":"<n>"'
     $Value = $Value -creplace '"snapshots":[0-9]+', '"snapshots":"<n>"'
     return $Value -creplace ',"the volume has (local snapshots|shadow copies); whether they keep old versions of this object is unknown"', ''
 }
@@ -136,7 +138,9 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
         $result.stdout = Normalize-VolumeFacts $result.stdout
         if ($null -ne $result['log']) { $result['log'] = Normalize-VolumeFacts $result['log'] }
         $recorded = $result.stdout + [string]$result['log']
-        if ($recorded.Contains('"medium":') -and ($recorded.Contains('"medium":"flash"') -ne $flash)) {
+        # a json document without a question leaves only errors on stderr, the warning included.
+        $errorsOnly = $result.stdout.StartsWith('{"schema_version":2', [StringComparison]::Ordinal)
+        if (-not $errorsOnly -and $recorded.Contains('"medium":') -and ($recorded.Contains('"medium":"flash"') -ne $flash)) {
             throw "${Case}: the flash warning does not match the recorded medium"
         }
         return $result

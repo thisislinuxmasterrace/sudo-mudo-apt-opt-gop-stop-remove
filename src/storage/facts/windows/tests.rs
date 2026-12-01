@@ -131,5 +131,10 @@ fn native_queries_use_the_temporary_files_volume() {
     assert_eq!(medium_at(&file), Some(solid_state.clone()));
     assert_eq!(facts.solid_state, solid_state);
     assert_eq!(volume_at(&file), Some(facts.clone()));
+    // the warm-up of a missing target falls back to its directory; every read after the first came
+    // from the cache, so each tier ran once for the volume.
+    warm_up(&dir.path().join("missing"));
+    warm_up(&file);
+    assert_eq!(CACHE.probes(&guid), (1, 1));
     println!("{facts:?}");
 }

@@ -8,6 +8,10 @@ struct Entry<K, M, D> {
     key: K,
     medium: Option<M>,
     details: Option<D>,
+    /// how often each tier was probed for this key, so tests can tell a cached answer from a new
+    /// probe that returned the same facts.
+    #[cfg(test)]
+    probes: (usize, usize),
 }
 
 pub(super) struct Cache<K, M, D> {
@@ -38,14 +42,46 @@ impl<K: Eq, M: Clone, D: Clone> Cache<K, M, D> {
                     key,
                     medium: None,
                     details: None,
+                    #[cfg(test)]
+                    probes: (0, 0),
                 });
                 entries.len() - 1
             }
         };
         let entry = &mut entries[index];
-        let medium = entry.medium.get_or_insert_with(medium).clone();
-        let details = details.then(|| entry.details.get_or_insert_with(detail).clone());
+        let medium = entry
+            .medium
+            .get_or_insert_with(|| {
+                #[cfg(test)]
+                {
+                    entry.probes.0 += 1;
+                }
+                medium()
+            })
+            .clone();
+        let details = details.then(|| {
+            entry
+                .details
+                .get_or_insert_with(|| {
+                    #[cfg(test)]
+                    {
+                        entry.probes.1 += 1;
+                    }
+                    detail()
+                })
+                .clone()
+        });
         (medium, details)
+    }
+
+    /// how often the medium and the detail tier were probed for `key`.
+    #[cfg(test)]
+    pub(super) fn probes(&self, key: &K) -> (usize, usize) {
+        let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        entries
+            .iter()
+            .find(|entry| entry.key == *key)
+            .map_or((0, 0), |entry| entry.probes)
     }
 }
 
@@ -81,5 +117,8 @@ mod tests {
         assert_eq!((media.get(), details.get()), (1, 1));
         assert_eq!(probe("b", true), (7, Some(9)));
         assert_eq!((media.get(), details.get()), (2, 2));
+        assert_eq!(cache.probes(&"a"), (1, 1));
+        assert_eq!(cache.probes(&"b"), (1, 1));
+        assert_eq!(cache.probes(&"c"), (0, 0));
     }
 }

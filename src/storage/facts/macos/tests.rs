@@ -206,6 +206,7 @@ fn entry_classifies_symlinks_without_following_them() {
 fn native_temporary_volume_has_a_parseable_disk_identity() {
     let dir = tempfile::tempdir().unwrap();
     let local = volume(dir.path()).unwrap();
+    let key = volume_key(&local);
     let info = checked(Command::new("/usr/sbin/diskutil").args(["info", "-plist", &local.device]))
         .unwrap();
     let (solid_state, protection) = disk_facts(&info, &local.device, local.apfs).unwrap();
@@ -223,4 +224,7 @@ fn native_temporary_volume_has_a_parseable_disk_identity() {
     assert_eq!(facts.solid_state, solid_state);
     assert_eq!(facts.protection, protection);
     assert_eq!(volume_at(dir.path()), Some(facts));
+    // the second read and the medium came from the cache: each tier ran once for the volume.
+    super::super::warm_up(dir.path());
+    assert_eq!(CACHE.probes(&key), (1, 1));
 }

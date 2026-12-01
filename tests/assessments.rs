@@ -8,6 +8,27 @@ fn assessments(text: &str) -> &str {
     text.split_once("\"assessments\":[").unwrap().1
 }
 
+/// a time machine snapshot can appear between two runs, so the volume count and the reason a count
+/// above 0 adds are compared only as known or unknown.
+fn steady(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("\"snapshots\":") {
+        let (head, tail) = rest.split_at(at + "\"snapshots\":".len());
+        out.push_str(head);
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 {
+            out.push_str("<n>");
+        }
+        rest = &tail[digits..];
+    }
+    out.push_str(rest);
+    out.replace(
+        ",\"the volume has local snapshots; whether they keep old versions of this object is unknown\"",
+        "",
+    )
+}
+
 #[test]
 fn dry_run_and_completed_log_keep_the_same_file_facts() {
     let dir = tempfile::tempdir().unwrap();
@@ -31,7 +52,10 @@ fn dry_run_and_completed_log_keep_the_same_file_facts() {
     assert!(!file.exists());
     let record = fs::read_to_string(log).unwrap();
     assert!(record.contains("\"result\":\"ok\""), "{record}");
-    assert!(record.contains(fields), "dry: {text}\nlog: {record}");
+    assert!(
+        steady(&record).contains(&steady(fields)),
+        "dry: {text}\nlog: {record}"
+    );
     assert!(!String::from_utf8_lossy(&erased.stderr).contains("note: assessment:"));
 }
 

@@ -46,6 +46,18 @@ function Normalize-Text([string]$Value, [string]$Root) {
     return $Value.Replace("`r`n", "`n")
 }
 
+# whether the vm's volume reports flash decides this warning. the json and log cases record the
+# medium as captured; the warning is dropped from stderr like on linux and checked against that
+# medium instead, so it is optional but consistent within a case.
+$flashWarning = [regex]'(?m)^[^\n]*: on a flash \(non-rotational\) device, the device may keep old data in blocks it remapped\n'
+
+# the vm decides how many shadow copies its volume has: only known or null is recorded, and the
+# reason that a count above 0 adds is dropped with it.
+function Normalize-VolumeFacts([string]$Value) {
+    $Value = $Value -creplace '"snapshots":[0-9]+', '"snapshots":"<n>"'
+    return $Value -creplace ',"the volume has (local snapshots|shadow copies); whether they keep old versions of this object is unknown"', ''
+}
+
 function Read-FixtureLog([string]$Path, [string]$Root) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
     $value = Normalize-Text ([IO.File]::ReadAllText($Path)) $Root
@@ -71,6 +83,7 @@ function Get-CaseArguments([string]$Case, [string]$Root, [string]$File, [string]
         missing { @('-f', $File, (Join-Path $Root 'missing')) }
         directory { @('-f', $Tree) }
         'wipe-file' { @('--wipe-free', $File, '--dry-run') }
+        'explain-wipe-file' { @('--explain', '--wipe-free', $File) }
         'json-without-dry' { @('--json', $File) }
         'json-with-wipe' { @('--dry-run', '--json', '--wipe-free', $Root) }
         'log-with-wipe' { @('--log', $Log, '--wipe-free', $Root) }
@@ -109,6 +122,18 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
             if ([IO.File]::ReadAllText($log) -cne 'existing log') { throw 'the existing log changed' }
             $result['log'] = $null
         } else { $result['log'] = Read-FixtureLog $log $root }
+        $flash = $flashWarning.IsMatch($result.stderr)
+        if ($flash) {
+            $result.stderr = $flashWarning.Replace($result.stderr, '')
+            # a block that held only the warning leaves its gap behind.
+            if ($result.stderr.StartsWith("`n", [StringComparison]::Ordinal)) { $result.stderr = $result.stderr.Substring(1) }
+        }
+        $result.stdout = Normalize-VolumeFacts $result.stdout
+        if ($null -ne $result['log']) { $result['log'] = Normalize-VolumeFacts $result['log'] }
+        $recorded = $result.stdout + [string]$result['log']
+        if ($recorded.Contains('"medium":') -and ($recorded.Contains('"medium":"flash"') -ne $flash)) {
+            throw "${Case}: the flash warning does not match the recorded medium"
+        }
         return $result
     } finally {
         Remove-Item -LiteralPath $root -Recurse -Force
@@ -117,7 +142,7 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
 
 $cases = @(
     'dry', 'json', 'exclude-json', 'erase-file', 'erase-tree', 'exclude', 'existing-log', 'nested-log',
-    'missing', 'directory', 'wipe-file', 'json-without-dry', 'json-with-wipe', 'log-with-wipe',
+    'missing', 'directory', 'wipe-file', 'explain-wipe-file', 'json-without-dry', 'json-with-wipe', 'log-with-wipe',
     'stdin-needs-force', 'no-paths', 'unknown-option', 'zero-passes', 'short-help', 'help', 'version'
 )
 $oldColor = $env:NO_COLOR

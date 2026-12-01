@@ -21,6 +21,32 @@ FREE_SPACE = re.compile(
 TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 # the corpus keeps the program name as printed and drops the release number.
 VERSION = re.compile(r" [0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\n\Z")
+# whether the runner's volume reports flash decides this warning. the json and log cases record the
+# medium as captured; the warning is dropped from stderr like on linux and checked against that
+# medium instead, so it is optional but consistent within a case.
+FLASH = re.compile(
+    r"(?m)^[^\n]*: on a flash \(non-rotational\) device,"
+    r" the device may keep old data in blocks it remapped\n"
+)
+# the runner decides how many local snapshots its volume has: only known or null is recorded, and
+# the reason that a count above 0 adds is dropped with it.
+SNAPSHOT_COUNT = re.compile(r'"snapshots":[0-9]+')
+SNAPSHOT_REASON = re.compile(
+    r',"the volume has (?:local snapshots|shadow copies);'
+    r' whether they keep old versions of this object is unknown"'
+)
+
+
+def strip_flash(text):
+    """drop the flash warning lines, and the gap after a block that held nothing else."""
+    stripped, count = FLASH.subn("", text)
+    if count and stripped.startswith("\n"):
+        stripped = stripped[1:]
+    return stripped, count > 0
+
+
+def volume_facts(text):
+    return SNAPSHOT_REASON.sub("", SNAPSHOT_COUNT.sub('"snapshots":"<n>"', text))
 
 
 def environment():
@@ -64,6 +90,7 @@ def cases(file, tree, log, root):
         "wipe-dry": ["--wipe-free", root, "--dry-run"],
         "wipe-decline": ["--wipe-free", root],
         "wipe-file": ["--wipe-free", file, "--dry-run"],
+        "explain-wipe-file": ["--explain", "--wipe-free", file],
         "json-without-dry": ["--json", file],
         "json-with-wipe": ["--dry-run", "--json", "--wipe-free", root],
         "log-with-wipe": ["--log", log, "--wipe-free", root],
@@ -110,6 +137,12 @@ def run_case(binary, sudo, case, quiet, env):
         if case == "existing-log" and log.read_bytes() != b"existing log":
             raise ValueError("the existing log changed")
         record = None if case == "existing-log" else read_log(log, normalize, sudo, env)
+        stderr, flash = strip_flash(stderr)
+        stdout = volume_facts(stdout)
+        record = None if record is None else volume_facts(record)
+        recorded = stdout + (record or "")
+        if '"medium":' in recorded and flash != ('"medium":"flash"' in recorded):
+            raise ValueError(f"{case}: the flash warning does not match the recorded medium")
         if result.returncode < 0:
             raise ValueError(f"{case} terminated by signal {-result.returncode}")
         return [result.returncode, stdout, stderr, record]

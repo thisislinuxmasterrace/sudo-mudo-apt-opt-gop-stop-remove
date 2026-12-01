@@ -25,12 +25,13 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
+use crate::document::{Code, Refusal};
 use crate::platform::windows;
 
 pub(super) fn open_directory(path: &Path) -> io::Result<File> {
     let dir = windows::open_for_query(path, true)?;
     if !dir.metadata()?.is_dir() {
-        return Err(io::Error::other("not a directory"));
+        return Err(Refusal::new(Code::NotADirectory, "not a directory").into_io());
     }
     Ok(dir)
 }

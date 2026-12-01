@@ -6,6 +6,8 @@ use std::sync::OnceLock;
 
 use nix::sys::stat::{FileStat, SFlag, fstat};
 
+use crate::document::{Code, Refusal};
+
 fn same(a: &FileStat, b: &FileStat) -> bool {
     a.st_dev == b.st_dev && a.st_ino == b.st_ino
 }
@@ -92,11 +94,17 @@ fn refuse_protected_identity(entry: &FileStat, allow: bool, erase: bool) -> io::
             )
             .any(|root| same(entry, root))
     {
-        return Err(io::Error::other(
-            "refusing to change a protected system path (--i-know-what-i-am-doing allows it)",
-        ));
+        return Err(protected_refusal());
     }
     Ok(())
+}
+
+fn protected_refusal() -> io::Error {
+    Refusal::new(
+        Code::ProtectedPath,
+        "refusing to change a protected system path (--i-know-what-i-am-doing allows it)",
+    )
+    .into_io()
 }
 
 fn check(parent: &File, entry: Option<&FileStat>, allow: bool, erase: bool) -> io::Result<()> {
@@ -116,7 +124,11 @@ fn check(parent: &File, entry: Option<&FileStat>, allow: bool, erase: bool) -> i
         let above = fstat(&up)?;
         if same(&here, &above) {
             if entry.is_some_and(|entry| same(entry, &here)) {
-                return Err(io::Error::other("refusing to change a filesystem root"));
+                return Err(Refusal::new(
+                    Code::FilesystemRoot,
+                    "refusing to change a filesystem root",
+                )
+                .into_io());
             }
             return Ok(());
         }
@@ -126,9 +138,7 @@ fn check(parent: &File, entry: Option<&FileStat>, allow: bool, erase: bool) -> i
                 .chain(erase_subtree.iter().filter(|_| erase))
                 .any(|root| same(&here, root))
         {
-            return Err(io::Error::other(
-                "refusing to change a protected system path (--i-know-what-i-am-doing allows it)",
-            ));
+            return Err(protected_refusal());
         }
         dir = up;
     }

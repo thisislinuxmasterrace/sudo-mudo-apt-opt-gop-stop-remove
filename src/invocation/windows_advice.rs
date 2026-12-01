@@ -3,6 +3,8 @@
 
 use std::io;
 
+use crate::document::Code;
+
 /// the `Enabled` value of the native sudo registry key.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Mode {
@@ -76,6 +78,25 @@ pub(super) fn reason(failure: &Failure, config: Configuration, installed: Option
             launch_cause(failure),
             io::Error::from_raw_os_error(code as i32)
         ),
+    }
+}
+
+/// the json code of the cause `reason` names, chosen by the same rules.
+pub(super) fn code(failure: &Failure, config: Configuration, installed: Option<bool>) -> Code {
+    let old_build = config.build.filter(|&build| build < NATIVE_SUDO_BUILD);
+    if installed == Some(false)
+        || (config.mode == Mode::Missing && old_build.is_some() && installed != Some(true))
+    {
+        return Code::WindowsSudoMissing;
+    }
+    match config.mode {
+        Mode::Missing | Mode::Disabled => Code::WindowsSudoOff,
+        Mode::NewWindow => Code::WindowsSudoNewWindow,
+        Mode::InputDisabled => Code::WindowsSudoInputDisabled,
+        Mode::Inline | Mode::Unrecognized(_) | Mode::Unavailable(_) => match failure {
+            Failure::NoSudoParent => Code::WindowsSudoNotParent,
+            Failure::NotElevated | Failure::Probe(_) => Code::NotSudo,
+        },
     }
 }
 
@@ -223,6 +244,46 @@ mod tests {
                         assert!(!shown.contains("mudo"), "{shown}");
                         let prose: String = shown.split('`').step_by(2).collect();
                         assert!(!prose.chars().any(char::is_uppercase), "{shown}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_code_follows_the_cause_the_reason_names() {
+        let modes = [
+            Mode::Missing,
+            Mode::Disabled,
+            Mode::NewWindow,
+            Mode::InputDisabled,
+            Mode::Inline,
+            Mode::Unrecognized(7),
+            Mode::Unavailable(5),
+        ];
+        for mode in modes {
+            for build in [None, Some(22631), Some(26200)] {
+                for installed in [None, Some(false), Some(true)] {
+                    for failure in &failures() {
+                        let text = reason(failure, config(mode, build), installed);
+                        let expected = if text.starts_with("native sudo is not installed") {
+                            Code::WindowsSudoMissing
+                        } else if text.starts_with("native sudo is off") {
+                            Code::WindowsSudoOff
+                        } else if text.starts_with("native sudo opens a new window") {
+                            Code::WindowsSudoNewWindow
+                        } else if text.starts_with("native sudo has input disabled") {
+                            Code::WindowsSudoInputDisabled
+                        } else if text.starts_with(NO_PARENT) {
+                            Code::WindowsSudoNotParent
+                        } else {
+                            Code::NotSudo
+                        };
+                        assert_eq!(
+                            code(failure, config(mode, build), installed),
+                            expected,
+                            "{text}"
+                        );
                     }
                 }
             }

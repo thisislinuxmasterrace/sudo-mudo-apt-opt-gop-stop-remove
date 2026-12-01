@@ -39,6 +39,30 @@ impl Compression {
     }
 }
 
+/// whether the metadata the walk already holds marks a regular file as compressed: the ntfs
+/// attribute on windows, `UF_COMPRESSED` on macos. linux keeps its flag in statx, which the walk
+/// does not read, so it reports none.
+pub(crate) fn compressed_in(meta: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+
+        meta.is_file() && meta.st_flags() & libc::UF_COMPRESSED != 0
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_COMPRESSED;
+
+        meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_COMPRESSED != 0
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 /// filesystems without any transparent compression feature.
 #[cfg(target_os = "linux")]
 const NO_COMPRESSION: &[&str] = &[

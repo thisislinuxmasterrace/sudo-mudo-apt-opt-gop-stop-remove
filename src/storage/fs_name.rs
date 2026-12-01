@@ -152,7 +152,7 @@ pub(crate) fn filesystem_name(path: &Path) -> Option<String> {
 }
 
 #[cfg(windows)]
-pub(super) fn remote_drive(path: &Path) -> bool {
+pub(crate) fn remote_drive(path: &Path) -> bool {
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 
     // drive_remote from winbase.h; not exported by the feature set used here
@@ -166,7 +166,7 @@ pub(super) fn remote_drive(path: &Path) -> bool {
 }
 
 #[cfg(not(windows))]
-pub(super) fn remote_drive(_path: &Path) -> bool {
+pub(crate) fn remote_drive(_path: &Path) -> bool {
     false
 }
 

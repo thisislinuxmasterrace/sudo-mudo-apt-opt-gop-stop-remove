@@ -107,6 +107,17 @@ impl Help {
             ..self
         }
     }
+
+    /// the words and the command on one line, for places without layout such as json.
+    pub(crate) fn plain(&self) -> String {
+        let fix = self.fix.as_ref().map(Message::to_string);
+        match (fix, &self.command) {
+            (Some(fix), Some(command)) => format!("{fix} {command}"),
+            (Some(fix), None) => fix,
+            (None, Some(command)) => command.clone(),
+            (None, None) => String::new(),
+        }
+    }
 }
 
 /// an error the run reports and the exit code it ends with.

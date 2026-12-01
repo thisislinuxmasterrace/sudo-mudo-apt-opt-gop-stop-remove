@@ -26,6 +26,7 @@ use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
 use super::windows_advice::{self, Failure};
 use super::windows_sudo;
+use crate::document::Refusal;
 
 /// profile directory of the account that started sudo.exe, read while the process ancestry is still
 /// known. empty when the ancestry check did not run or the profile could not be resolved.
@@ -46,10 +47,15 @@ impl Drop for Handle {
     }
 }
 
-pub(super) fn check() -> Result<(), String> {
+pub(super) fn check() -> Result<(), Refusal> {
     // the settings are read only after a refusal, so an accepted launch does no extra work.
     check_native_sudo().map_err(|failure| {
-        windows_advice::reason(&failure, windows_sudo::configuration(), sudo_installed())
+        let config = windows_sudo::configuration();
+        let installed = sudo_installed();
+        Refusal::new(
+            windows_advice::code(&failure, config, installed),
+            windows_advice::reason(&failure, config, installed),
+        )
     })
 }
 

@@ -1,10 +1,72 @@
-//! log lines for the objects an erase handles, and the stop of an erase once the log cannot be written.
+//! log lines for the objects an erase handles, the stop of an erase once the log cannot be written,
+//! and the count of what happened to the entries, for the json result of each target.
 
+use std::cell::Cell;
 use std::io;
 use std::path::Path;
 
 use crate::assessment::Assessment;
 use crate::log::{Kind, Log, Outcome};
+
+/// what the erase did with the entries it handled on this thread since the last `take_tally`. the
+/// run and its erase share one thread, as for the placeholder count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Tally {
+    /// regular files overwritten and removed.
+    pub(crate) erased: u64,
+    /// entries removed by name only: directories, links, other names of an erased file, and files
+    /// with no local data.
+    pub(crate) removed: u64,
+    /// entries left in place without an error.
+    pub(crate) kept: u64,
+    pub(crate) failed: u64,
+    /// windows files whose name is removed at the next reboot; they are counted as erased too.
+    pub(crate) names_at_reboot: u64,
+}
+
+thread_local! {
+    static TALLY: Cell<Tally> = const {
+        Cell::new(Tally {
+            erased: 0,
+            removed: 0,
+            kept: 0,
+            failed: 0,
+            names_at_reboot: 0,
+        })
+    };
+}
+
+fn add(change: impl FnOnce(&mut Tally)) {
+    let mut tally = TALLY.get();
+    change(&mut tally);
+    TALLY.set(tally);
+}
+
+fn count(kind: Kind, outcome: Outcome) {
+    add(|tally| match (outcome, kind) {
+        (Outcome::Ok, Kind::File) => tally.erased += 1,
+        (Outcome::Ok, _) => tally.removed += 1,
+        (Outcome::Kept | Outcome::Skipped, _) => tally.kept += 1,
+        (Outcome::Error | Outcome::Refused, _) => tally.failed += 1,
+    });
+}
+
+/// an entry whose name went without an overwrite, outside `log_object`.
+#[cfg(unix)]
+pub(super) fn count_removed() {
+    add(|tally| tally.removed += 1);
+}
+
+/// a file whose name removal was queued for the next reboot.
+#[cfg(windows)]
+pub(super) fn count_name_at_reboot() {
+    add(|tally| tally.names_at_reboot += 1);
+}
+
+/// the entries handled on this thread since the last call.
+pub(crate) fn take_tally() -> Tally {
+    TALLY.replace(Tally::default())
+}
 
 /// writes one line to the log, when there is one. `passes` is recorded for regular files only.
 pub(super) fn log_object(
@@ -16,6 +78,7 @@ pub(super) fn log_object(
     detail: &str,
     assessment: &Assessment,
 ) {
+    count(kind, outcome);
     let assessment = if matches!(outcome, Outcome::Skipped | Outcome::Refused) {
         assessment.unattempted()
     } else {
@@ -51,6 +114,11 @@ pub(super) fn log_done(
             assessment,
         ),
         Err(err) if err.kind() == io::ErrorKind::Interrupted => {
+            // the entry the interrupt stopped may be partly overwritten; the directories above it
+            // are only stopped and keep their entries.
+            if kind == Kind::File {
+                count(kind, Outcome::Error);
+            }
             if let Some(log) = log {
                 log.record_interrupted_assessed(shown, kind, size, Some(assessment));
             }

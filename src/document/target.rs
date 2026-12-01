@@ -1,0 +1,349 @@
+//! the `targets[]` items and `totals` of the document: one item per command-line target, written
+//! from the same per-target report the card uses, and the result of its erase once it ran.
+
+use std::path::Path;
+
+use crate::assessment::known_copies::{KnownCopies, KnownCopy};
+use crate::assessment::report::TargetReport;
+use crate::assessment::target::{TargetFacts, TargetKind};
+use crate::json;
+use crate::preview::Summary;
+
+/// one target: its fields, written when the run looked at it, and the result once the erase ran.
+/// `result` stays null in a dry run and for a target the run never reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Target {
+    fields: String,
+    pub(super) result: Option<TargetResult>,
+}
+
+/// what the run did with one target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetResult {
+    /// a file, a tree or a device.
+    Erase(RunResult),
+    /// the free space of a volume: the bytes the fill wrote.
+    FreeSpace { written: u64 },
+}
+
+impl Target {
+    /// a file or tree target: what the walk counted, the verdict, the facts, the copies of known
+    /// kinds and what was not checked.
+    pub(crate) fn erase(report: &TargetReport, summary: &Summary, known: &KnownCopies) -> Self {
+        let mut out = String::new();
+        json::push_path_fields(&mut out, &report.path);
+        out.push_str(",\"kind\":");
+        json::push_str(&mut out, kind_code(report.facts.kind));
+        out.push_str(",\"counts\":{");
+        push_counts(
+            &mut out,
+            &[
+                ("files", summary.files),
+                ("dirs", summary.dirs),
+                ("links", summary.links),
+                ("other", summary.other),
+                ("bytes", summary.bytes),
+            ],
+        );
+        out.push_str("},\"coverage\":{\"complete\":");
+        out.push_str(json::bool_str(!summary.incomplete()));
+        out.push(',');
+        push_counts(
+            &mut out,
+            &[
+                ("excluded", summary.excluded),
+                ("kept_dirs", summary.kept_dirs),
+                ("skipped_mounts", summary.skipped),
+                ("refused", summary.refused),
+                ("unreadable", summary.unreadable),
+                ("special", summary.other),
+            ],
+        );
+        out.push_str(",\"depth_limited\":");
+        out.push_str(json::bool_str(summary.depth_limited));
+        out.push_str("},");
+        json::push_u64_field(&mut out, "hard_linked", summary.hard_linked);
+        out.push_str(",\"verdict\":{\"level\":");
+        json::push_str(&mut out, report.verdict.level().code());
+        out.push_str(",\"causes\":");
+        push_codes(
+            &mut out,
+            report.verdict.causes().iter().map(|cause| cause.code()),
+        );
+        out.push_str("},\"facts\":");
+        push_facts(&mut out, report);
+        out.push_str(",\"copies\":[");
+        for (index, copy) in known.copies.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            push_copy(&mut out, copy);
+        }
+        out.push_str("],\"not_checked\":");
+        push_codes(&mut out, report.not_checked_codes().into_iter());
+        out.push_str(",\"could_not_check\":");
+        push_codes(&mut out, report.could_not_check_codes().into_iter());
+        Self {
+            fields: out,
+            result: None,
+        }
+    }
+
+    /// a whole disk or partition, in the simplest form that is true for it: what it is and its size.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn device(path: &Path, partition: bool, bytes: u64) -> Self {
+        let mut out = String::new();
+        json::push_path_fields(&mut out, path);
+        out.push_str(",\"kind\":");
+        json::push_str(&mut out, if partition { "partition" } else { "device" });
+        out.push_str(",\"counts\":{");
+        push_counts(&mut out, &[("bytes", bytes)]);
+        out.push('}');
+        Self {
+            fields: out,
+            result: None,
+        }
+    }
+
+    /// the directory whose volume a free-space erase fills, with the free bytes it measured.
+    pub(crate) fn free_space(path: &Path, free_bytes: Option<u64>) -> Self {
+        let mut out = String::new();
+        json::push_path_fields(&mut out, path);
+        out.push_str(",\"kind\":\"free_space\",\"free_bytes\":");
+        match free_bytes {
+            Some(bytes) => json::push_u64(&mut out, bytes),
+            None => out.push_str("null"),
+        }
+        Self {
+            fields: out,
+            result: None,
+        }
+    }
+
+    pub(super) fn write(&self, out: &mut String) {
+        out.push('{');
+        out.push_str(&self.fields);
+        out.push_str(",\"result\":");
+        match &self.result {
+            Some(TargetResult::Erase(result)) => result.write(out),
+            Some(TargetResult::FreeSpace { written }) => {
+                out.push('{');
+                json::push_u64_field(out, "written", *written);
+                out.push('}');
+            }
+            None => out.push_str("null"),
+        }
+        out.push('}');
+    }
+}
+
+/// what the erase did with the entries of one target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RunResult {
+    /// regular files overwritten and removed.
+    pub(crate) erased: u64,
+    /// entries removed by name only: directories, links and other entries without data.
+    pub(crate) removed: u64,
+    /// entries left in place: directories that hold excluded entries, skipped mount points.
+    pub(crate) kept: u64,
+    pub(crate) failed: u64,
+    /// windows files whose contents were erased and whose name goes at the next reboot.
+    pub(crate) names_at_reboot: u64,
+    /// with read-back: files whose bytes matched, and files kept because they did not.
+    pub(crate) read_back: Option<(u64, u64)>,
+}
+
+impl RunResult {
+    fn write(&self, out: &mut String) {
+        out.push('{');
+        push_counts(
+            out,
+            &[
+                ("erased", self.erased),
+                ("removed", self.removed),
+                ("kept", self.kept),
+                ("failed", self.failed),
+                ("names_at_reboot", self.names_at_reboot),
+            ],
+        );
+        out.push_str(",\"read_back\":");
+        match self.read_back {
+            Some((matched, mismatched)) => {
+                out.push('{');
+                push_counts(out, &[("match", matched), ("mismatch", mismatched)]);
+                out.push('}');
+            }
+            None => out.push_str("null"),
+        }
+        out.push('}');
+    }
+}
+
+/// the sum over every target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Totals {
+    pub(crate) targets: u64,
+    pub(crate) files: u64,
+    pub(crate) dirs: u64,
+    pub(crate) links: u64,
+    pub(crate) bytes: u64,
+}
+
+impl Totals {
+    pub(crate) fn of(targets: usize, total: &Summary) -> Self {
+        Self {
+            targets: targets as u64,
+            files: total.files,
+            dirs: total.dirs,
+            links: total.links,
+            bytes: total.bytes,
+        }
+    }
+
+    pub(super) fn write(&self, out: &mut String) {
+        out.push('{');
+        push_counts(
+            out,
+            &[
+                ("targets", self.targets),
+                ("files", self.files),
+                ("dirs", self.dirs),
+                ("links", self.links),
+                ("bytes", self.bytes),
+            ],
+        );
+        out.push('}');
+    }
+}
+
+fn kind_code(kind: TargetKind) -> &'static str {
+    match kind {
+        TargetKind::Link => "link",
+        TargetKind::File => "file",
+        TargetKind::Dir => "dir",
+        TargetKind::Other => "other",
+    }
+}
+
+fn push_counts(out: &mut String, counts: &[(&str, u64)]) {
+    for (index, (key, value)) in counts.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        json::push_u64_field(out, key, *value);
+    }
+}
+
+fn push_codes<'a>(out: &mut String, codes: impl Iterator<Item = &'a str>) {
+    out.push('[');
+    for (index, code) in codes.enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        json::push_str(out, code);
+    }
+    out.push(']');
+}
+
+fn push_optional(out: &mut String, key: &str, value: Option<&str>) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\":");
+    match value {
+        Some(value) => json::push_str(out, value),
+        None => out.push_str("null"),
+    }
+}
+
+/// the volume facts of the target: unknown stays unknown, and a link has none of its own.
+fn push_facts(out: &mut String, report: &TargetReport) {
+    let volume = &report.facts.volume;
+    out.push('{');
+    push_optional(out, "filesystem", volume.filesystem.as_deref());
+    out.push(',');
+    match &volume.mount {
+        Some(mount) => json::push_named_path(out, "mount", mount),
+        None => out.push_str("\"mount\":null"),
+    }
+    out.push_str(",\"medium\":");
+    json::push_str(out, volume.medium.as_str());
+    out.push_str(",\"compression\":");
+    json::push_str(out, volume.compression.as_str());
+    out.push_str(",\"encryption\":");
+    json::push_str(out, volume.encryption_code());
+    out.push(',');
+    push_optional(out, "protection", volume.protection_code());
+    out.push(',');
+    push_optional(out, "trim", trim_code(&report.path, &report.facts));
+    out.push(',');
+    push_optional(out, "journal", volume.journal_code());
+    out.push_str(",\"lvm\":");
+    out.push_str(json::bool_str(volume.lvm()));
+    out.push('}');
+}
+
+/// what the linux discard facts allow for the target's mount, `None` where they are not read. a
+/// memory, network or fuse filesystem has no block device to discard on.
+#[cfg(target_os = "linux")]
+fn trim_code(path: &Path, facts: &TargetFacts) -> Option<&'static str> {
+    use crate::explain::Trim;
+    use crate::storage::Kind;
+
+    if !matches!(facts.kind, TargetKind::File | TargetKind::Dir)
+        || !matches!(facts.volume.kind(), Some(Kind::Local | Kind::CopyOnWrite))
+    {
+        return None;
+    }
+    let facts = crate::storage::facts::volume_at(path);
+    facts.volume.as_ref()?;
+    Some(match crate::explain::trim_of(&facts.discard) {
+        Trim::Refused => "refused",
+        Trim::Online => "online",
+        Trim::MayFail => "may_fail",
+        Trim::Plain => "plain",
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn trim_code(_path: &Path, _facts: &TargetFacts) -> Option<&'static str> {
+    None
+}
+
+fn push_copy(out: &mut String, copy: &KnownCopy) {
+    out.push_str("{\"kind\":");
+    json::push_str(out, copy.kind());
+    match copy {
+        KnownCopy::Git {
+            root,
+            erased_with_target,
+        } => {
+            out.push(',');
+            json::push_named_path(out, "root", root);
+            out.push_str(",\"erased_with_target\":");
+            out.push_str(json::bool_str(*erased_with_target));
+        }
+        KnownCopy::EditorBackup { path } => {
+            out.push(',');
+            json::push_path_fields(out, path);
+        }
+        KnownCopy::Sync { root } | KnownCopy::Trash { root } => {
+            out.push(',');
+            json::push_named_path(out, "root", root);
+        }
+        KnownCopy::Cloud { count, state } => {
+            out.push(',');
+            json::push_u64_field(out, "count", *count);
+            out.push_str(",\"state\":");
+            json::push_str(out, state.code());
+        }
+        KnownCopy::Snapshots { tool, count } => {
+            out.push_str(",\"scope\":\"volume\",\"tool\":");
+            json::push_str(out, tool);
+            out.push(',');
+            json::push_u64_field(out, "count", *count as u64);
+        }
+    }
+    out.push_str(",\"fails\":");
+    out.push_str(json::bool_str(copy.fails()));
+    out.push('}');
+}

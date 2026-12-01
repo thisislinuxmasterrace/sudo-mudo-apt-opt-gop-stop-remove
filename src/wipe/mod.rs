@@ -13,6 +13,9 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+use crate::document::Code;
+use crate::document::Refusal;
 use crate::erase::{Options, Pattern};
 use crate::preview::human_bytes;
 use crate::progress::Progress;
@@ -65,14 +68,15 @@ impl Directory {
         {
             // the safety checks word their refusal for erasing; this is a fill.
             crate::safety::unix::check_wipe(&self.file, self.allow_protected).map_err(|err| {
-                io::Error::new(
-                    err.kind(),
+                Refusal::new(
+                    Code::of_io(&err, Code::Io),
                     err.to_string()
                         .replacen("refusing to change", "refusing to fill", 1),
                 )
+                .into_io_kind(err.kind())
             })?;
-            if let Some(reason) = crate::storage::opened_wipe_refusal(&self.file, false) {
-                return Err(io::Error::other(format!("refusing to fill {reason}")));
+            if let Some((code, reason)) = crate::storage::opened_wipe_refusal(&self.file, false) {
+                return Err(Refusal::new(code, format!("refusing to fill {reason}")).into_io());
             }
             // with the flag the first check passes anything but a root; ask again without it.
             Ok(self.allow_protected && crate::safety::unix::check_wipe(&self.file, false).is_err())
@@ -80,12 +84,12 @@ impl Directory {
         #[cfg(windows)]
         {
             let remote = windows::is_remote(&self.file)?;
-            if let Some(reason) = crate::storage::opened_wipe_refusal(&self.file, remote) {
-                return Err(io::Error::other(format!("refusing to fill {reason}")));
+            if let Some((code, reason)) = crate::storage::opened_wipe_refusal(&self.file, remote) {
+                return Err(Refusal::new(code, format!("refusing to fill {reason}")).into_io());
             }
             let location = windows::checked_location(&self.file)?;
             crate::safety::validate_wipe_location(&self.path, &location, self.allow_protected)
-                .map_err(io::Error::other)
+                .map_err(Refusal::into_io)
         }
     }
 }
@@ -101,7 +105,7 @@ fn open_directory(path: &Path) -> io::Result<File> {
         .open(path)
         .map_err(|err| {
             if err.raw_os_error() == Some(libc::ENOTDIR) {
-                io::Error::other("not a directory")
+                Refusal::new(Code::NotADirectory, "not a directory").into_io()
             } else {
                 err
             }

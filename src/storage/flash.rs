@@ -118,7 +118,7 @@ pub(super) fn block_dir_for_mount(mount: &super::mountinfo::Entry) -> Option<Pat
 
 /// the sysfs directory of the block device that holds `path`, `None` when it cannot be told.
 #[cfg(target_os = "linux")]
-pub(super) fn block_dir(path: &Path) -> Option<PathBuf> {
+pub(crate) fn block_dir(path: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
     let Ok(meta) = std::fs::metadata(path) else {

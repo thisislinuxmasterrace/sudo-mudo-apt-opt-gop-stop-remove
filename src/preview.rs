@@ -10,9 +10,6 @@ use std::path::{Path, PathBuf};
 use crate::assessment::Assessment;
 use crate::erase::{self, MountTable};
 
-mod json_output;
-pub use json_output::to_json;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryAssessment {
     pub path: PathBuf,
@@ -45,8 +42,14 @@ pub struct Summary {
     pub unreadable: u64,
     /// fifos, sockets and device nodes: the erase refuses them and keeps their directory.
     pub other: u64,
-    /// regular files that report a cloud or offline placeholder flag. only for the warning, not in json.
+    /// regular files that report a cloud or offline placeholder flag, for the warning and the
+    /// json `cloud` copy.
     pub placeholders: u64,
+    /// regular files with no local data (macos dataless), for the verdict.
+    pub dataless: u64,
+    /// regular files whose metadata marks them compressed (the ntfs attribute, macos
+    /// `UF_COMPRESSED`), for the verdict.
+    pub compressed: u64,
 }
 
 #[cfg(unix)]
@@ -58,8 +61,8 @@ type DataId = crate::platform::windows::FileId;
 struct Walk<'a> {
     recursive: bool,
     refuse_hard_links: bool,
-    /// whether each entry is assessed. only json and the advice show the assessments, and they
-    /// cost dozens of sysfs lookups per entry.
+    /// whether each entry is assessed. only the advice shows the assessments, and they cost dozens
+    /// of sysfs lookups per entry.
     assess: bool,
     excludes: &'a [String],
     /// data already counted, so hard links add their size once, also across paths.
@@ -125,6 +128,8 @@ pub fn total(parts: &[Summary]) -> Summary {
         total.unreadable += part.unreadable;
         total.other += part.other;
         total.placeholders += part.placeholders;
+        total.dataless += part.dataless;
+        total.compressed += part.compressed;
     }
     total
 }
@@ -186,8 +191,15 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
         }
     } else if file_type.is_file() {
         summary.files += 1;
-        if !crate::storage::placeholder_of(&meta).is_empty() {
+        let flags = crate::storage::placeholder_of(&meta);
+        if !flags.is_empty() {
             summary.placeholders += 1;
+        }
+        if flags.dataless {
+            summary.dataless += 1;
+        }
+        if crate::storage::compressed_in(&meta) {
+            summary.compressed += 1;
         }
         if erase::link_count(path, &meta) > 1 {
             summary.hard_linked += 1;

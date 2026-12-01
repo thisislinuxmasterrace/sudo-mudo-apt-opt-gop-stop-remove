@@ -145,7 +145,7 @@ fn detect_block(block: Option<std::path::PathBuf>) -> Encryption {
 /// true for the uuid of a mapping that encrypts. libcryptsetup puts `CRYPT-` on every mapping it
 /// creates, including the verity and integrity ones, which only check data and do not encrypt it.
 #[cfg(target_os = "linux")]
-fn is_encrypting_uuid(uuid: &str) -> bool {
+pub(super) fn is_encrypting_uuid(uuid: &str) -> bool {
     let uuid = uuid.trim();
     uuid.starts_with("CRYPT-")
         && !uuid.starts_with("CRYPT-VERITY-")

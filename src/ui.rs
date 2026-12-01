@@ -47,6 +47,8 @@ macro_rules! message {
     (info, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Info, format_args!($($arg)*)) };
     (warning, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Warning, format_args!($($arg)*)) };
     (success, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Success, format_args!($($arg)*)) };
+    // what --i-know-what-i-am-doing let through: printed even when stderr carries only errors.
+    (flag_warning, $($arg:tt)*) => { $crate::ui::flag_warning(format_args!($($arg)*)) };
 }
 pub(crate) use message;
 
@@ -153,11 +155,38 @@ fn write_stderr(text: &str, tone: Tone) {
 }
 
 pub(crate) fn diagnostic(tone: Tone, args: fmt::Arguments<'_>) {
+    if errors_only() && !matches!(tone, Tone::Error) {
+        return;
+    }
     write_stderr(&args.to_string(), tone);
 }
 
-/// prints an error in the `error:`/`help:` shape on stderr and gives its exit code.
-pub(crate) fn report(error: &error::Error) -> std::process::ExitCode {
+/// the warning of a refusal that `--i-know-what-i-am-doing` lifted. the flag promises that it
+/// always warns, so this line is kept when stderr carries only errors.
+pub(crate) fn flag_warning(args: fmt::Arguments<'_>) {
+    write_stderr(&args.to_string(), Tone::Warning);
+}
+
+static ERRORS_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// with `--json` and no question to ask, the document says what the human lines would: stderr
+/// keeps the errors and nothing else.
+pub(crate) fn set_errors_only(on: bool) {
+    ERRORS_ONLY.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn errors_only() -> bool {
+    ERRORS_ONLY.load(Ordering::Relaxed)
+}
+
+/// prints an error in the `error:`/`help:` shape on stderr, records it for the json document
+/// under `code` and gives its exit code.
+pub(crate) fn report(code: crate::document::Code, error: &error::Error) -> std::process::ExitCode {
+    let message = error.what.to_string();
+    match error.help.as_ref().map(error::Help::plain) {
+        Some(help) => crate::document::error_with_help(code, None, message, help),
+        None => crate::document::error(code, None, message),
+    }
     mark_used(true);
     let text = error.render(&stream::Output::probe(stream::Stream::Stderr));
     let _ = io::stderr().lock().write_all(text.as_bytes());
@@ -165,6 +194,9 @@ pub(crate) fn report(error: &error::Error) -> std::process::ExitCode {
 }
 
 pub(crate) fn section(title: &str, stderr: bool) {
+    if stderr && errors_only() {
+        return;
+    }
     let gap = if mark_used(stderr) { "\n" } else { "" };
     let title = styled(title, Tone::Heading, colors(stderr));
     if stderr {
@@ -202,7 +234,7 @@ pub(crate) fn count(n: u64, one: &str, many: &str) -> String {
 
 /// the notes before an erase. under a heading they are indented like the other sections.
 pub(crate) fn risks(notes: &[String], heading: bool) {
-    if notes.is_empty() {
+    if notes.is_empty() || errors_only() {
         return;
     }
     if heading {
@@ -223,7 +255,7 @@ pub(crate) fn result(
     quiet: bool,
     heading: bool,
 ) {
-    if quiet && !failed {
+    if (quiet || errors_only()) && !failed {
         return;
     }
     if heading {

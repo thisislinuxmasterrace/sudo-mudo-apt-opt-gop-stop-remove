@@ -84,7 +84,10 @@ pub(crate) fn inspect(directory: &Directory) -> WipeVolumeFacts {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_filesystem_name(filesystem: Option<String>, mounted_as: Option<&str>) -> Option<String> {
+pub(crate) fn linux_filesystem_name(
+    filesystem: Option<String>,
+    mounted_as: Option<&str>,
+) -> Option<String> {
     // ext2, ext3 and ext4 share a statfs magic number.
     match (filesystem.as_deref(), mounted_as) {
         (Some("ext4"), Some(name @ ("ext2" | "ext3"))) => Some(name.to_owned()),
@@ -101,7 +104,9 @@ fn write_layout(filesystem: &str, options: Option<&str>) -> Option<WriteLayout> 
     }
 }
 
-fn journal_mode(options: &str) -> Option<JournalMode> {
+/// the `data=` mode in comma separated mount options, `None` when it is absent, unknown or given
+/// twice with different values.
+pub(crate) fn journal_mode(options: &str) -> Option<JournalMode> {
     let mut mode = None;
     for value in options
         .split(',')

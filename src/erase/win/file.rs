@@ -347,6 +347,7 @@ fn remove_entry(path: &Path, expected: FileId, opts: &Options) -> io::Result<()>
             ),
         ));
     }
+    super::super::report::count_name_at_reboot();
     Ok(())
 }
 

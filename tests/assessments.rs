@@ -1,32 +1,38 @@
-// advisor output uses the same facts before and after an erase.
+// the per-target verdict and copies of the json document, and the per-entry facts of the log.
 mod common;
 
 use common::*;
+use serde_json::Value;
 use std::fs;
 
-fn assessments(text: &str) -> &str {
-    text.split_once("\"assessments\":[").unwrap().1
+/// the one document on stdout of a dry run, and its only target.
+fn dry_run_target(args: &[&str]) -> Value {
+    let dry = run(args, "");
+    assert_exit(&dry, 0);
+    let text = String::from_utf8(dry.stdout).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let document: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(document["schema_version"], 2, "{text}");
+    assert_eq!(document["targets"].as_array().unwrap().len(), 1, "{text}");
+    document["targets"][0].clone()
 }
 
-/// a time machine snapshot can appear between two runs, so the volume count and the reason a count
-/// above 0 adds are compared only as known or unknown.
-fn steady(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("\"snapshots\":") {
-        let (head, tail) = rest.split_at(at + "\"snapshots\":".len());
-        out.push_str(head);
-        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0 {
-            out.push_str("<n>");
-        }
-        rest = &tail[digits..];
-    }
-    out.push_str(rest);
-    out.replace(
-        ",\"the volume has local snapshots; whether they keep old versions of this object is unknown\"",
-        "",
-    )
+/// the copies next to the target. the volume's own snapshots are left out: on macos and windows a
+/// time machine snapshot or a shadow copy can appear on the test volume at any time.
+fn nearby_copies(target: &Value) -> Vec<&Value> {
+    target["copies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|copy| copy["kind"] != "snapshots")
+        .collect()
+}
+
+fn copy_kinds(target: &Value) -> Vec<&str> {
+    nearby_copies(target)
+        .into_iter()
+        .map(|copy| copy["kind"].as_str().unwrap())
+        .collect()
 }
 
 #[test]
@@ -34,33 +40,40 @@ fn dry_run_and_completed_log_keep_the_same_file_facts() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let log = dir.path().join("erase.log");
-    let dry = run(&["--dry-run", "--json", path_str(&file)], "");
-    assert_exit(&dry, 0);
+    let target = dry_run_target(&["--dry-run", "--json", path_str(&file)]);
     assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
-    let text = String::from_utf8(dry.stdout).unwrap();
-    let entry = assessments(&text).split_once("}],").unwrap().0;
-    let fields = entry.split_once(",\"verdict\":").unwrap().1;
-    assert!(fields.starts_with("\"weak\""), "{text}");
-    // the volume facts are part of the compared fields; linux has none.
-    assert_eq!(
-        fields.contains(",\"volume\":{\"snapshots\":"),
-        cfg!(any(target_os = "macos", windows)),
-        "{text}"
+    let level = target["verdict"]["level"].as_str().unwrap();
+    // no level says that the old data is gone.
+    assert!(
+        [
+            "in_place",
+            "may_miss",
+            "will_not_reach",
+            "unknown",
+            "link_only",
+            "name_only"
+        ]
+        .contains(&level),
+        "{target}"
     );
+    assert!(!target["verdict"]["causes"].as_array().unwrap().is_empty());
+
     let erased = run(&["-f", "--log", path_str(&log), path_str(&file)], "");
     assert_exit(&erased, 0);
     assert!(!file.exists());
-    let record = fs::read_to_string(log).unwrap();
-    assert!(record.contains("\"result\":\"ok\""), "{record}");
-    assert!(
-        steady(&record).contains(&steady(fields)),
-        "dry: {text}\nlog: {record}"
-    );
+    let record: Value = serde_json::from_str(&fs::read_to_string(log).unwrap()).unwrap();
+    assert_eq!(record["result"], "ok", "{record}");
+    for fact in ["filesystem", "medium", "compression", "encryption"] {
+        assert_eq!(
+            record["facts"][fact], target["facts"][fact],
+            "{fact}: dry {target}\nlog {record}"
+        );
+    }
     assert!(!String::from_utf8_lossy(&erased.stderr).contains("note: assessment:"));
 }
 
 #[test]
-fn other_copies_are_reported_in_dry_run_and_log_and_never_make_the_verdict_effective() {
+fn other_copies_are_reported_in_dry_run_and_log_and_never_change_the_verdict() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
     let file = write_file(dir.path(), "data");
@@ -68,14 +81,31 @@ fn other_copies_are_reported_in_dry_run_and_log_and_never_make_the_verdict_effec
         .path()
         .join(format!("{}~", file.file_name().unwrap().to_string_lossy()));
     fs::write(&backup, b"older").unwrap();
-    let dry = run(&["--dry-run", "--json", path_str(&file)], "");
-    assert_exit(&dry, 0);
-    let text = String::from_utf8(dry.stdout).unwrap();
-    assert!(text.contains("\"other_copies\":\"found\""), "{text}");
-    assert!(text.contains("\"kind\":\"git_work_tree\""), "{text}");
-    assert!(text.contains("\"kind\":\"editor_backup\""), "{text}");
-    assert!(!text.contains("\"verdict\":\"effective\""), "{text}");
+    let target = dry_run_target(&["--dry-run", "--json", path_str(&file)]);
+    assert_eq!(copy_kinds(&target), ["git", "editor_backup"], "{target}");
+    let copies = nearby_copies(&target);
+    assert!(copies.iter().all(|copy| copy["fails"] == true), "{target}");
+    let found_backup = copies
+        .iter()
+        .find(|copy| copy["kind"] == "editor_backup")
+        .unwrap();
+    assert_eq!(found_backup["path"], path_str(&backup), "{target}");
+    assert!(
+        target["not_checked"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from("git_clones_and_forks")),
+        "{target}"
+    );
+    let plain = tempfile::tempdir().unwrap();
+    let alone = write_file(plain.path(), "data");
+    let without = dry_run_target(&["--dry-run", "--json", path_str(&alone)]);
+    assert_eq!(
+        target["verdict"], without["verdict"],
+        "copies are not physics"
+    );
     assert!(backup.exists());
+
     let log = dir.path().join("erase.log");
     let erased = run(&["-f", "--log", path_str(&log), path_str(&file)], "");
     assert_exit(&erased, 0);
@@ -103,15 +133,15 @@ fn recursive_output_does_not_grow_with_successful_entries() {
 
 #[cfg(unix)]
 #[test]
-fn dangling_link_is_cosmetic_and_does_not_need_target_facts() {
+fn dangling_link_removes_the_link_only_and_does_not_need_target_facts() {
     let dir = tempfile::tempdir().unwrap();
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(dir.path().join("missing"), &link).unwrap();
-    let dry = run(&["--dry-run", "--json", path_str(&link)], "");
-    assert_exit(&dry, 0);
-    let text = String::from_utf8(dry.stdout).unwrap();
-    assert!(text.contains("\"verdict\":\"cosmetic\""), "{text}");
-    assert!(text.contains("\"filesystem\":null"), "{text}");
+    let target = dry_run_target(&["--dry-run", "--json", path_str(&link)]);
+    assert_eq!(target["kind"], "link");
+    assert_eq!(target["verdict"]["level"], "link_only", "{target}");
+    assert_eq!(target["verdict"]["causes"], serde_json::json!(["link"]));
+    assert_eq!(target["facts"]["filesystem"], Value::Null, "{target}");
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     let log = dir.path().join("erase.log");
     let erased = run(&["-f", "--log", path_str(&log), path_str(&link)], "");
@@ -124,26 +154,18 @@ fn dangling_link_is_cosmetic_and_does_not_need_target_facts() {
 fn excluded_tree_has_explicitly_incomplete_coverage() {
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 2);
-    let dry = run(
-        &[
-            "-r",
-            "--dry-run",
-            "--json",
-            "--exclude",
-            "f0.txt",
-            path_str(&tree),
-        ],
-        "",
-    );
-    assert_exit(&dry, 0);
-    let text = String::from_utf8(dry.stdout).unwrap();
-    assert!(
-        text.contains("\"assessment_coverage\":\"incomplete\""),
-        "{text}"
-    );
-    let entries = assessments(&text);
-    assert!(!entries.contains("f0.txt"), "{text}");
-    assert!(entries.contains("f1.txt"), "{text}");
-    assert!(!text.contains("\"verdict\":\"effective\""));
+    let target = dry_run_target(&[
+        "-r",
+        "--dry-run",
+        "--json",
+        "--exclude",
+        "f0.txt",
+        path_str(&tree),
+    ]);
+    assert_eq!(target["coverage"]["complete"], false, "{target}");
+    assert_eq!(target["coverage"]["excluded"], 1, "{target}");
+    assert_eq!(target["coverage"]["kept_dirs"], 1, "{target}");
+    assert_eq!(target["counts"]["files"], 1, "{target}");
+    assert_eq!(target["not_checked"][0], "excluded_entries", "{target}");
     assert_eq!(fs::read_dir(tree).unwrap().count(), 2);
 }

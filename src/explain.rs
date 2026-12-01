@@ -18,6 +18,8 @@ use crate::storage::{self, Compression, Encryption, Kind, Medium, SnapshotKind};
 
 pub(crate) use volume::shell_word;
 use volume::{FILE_REACH, FLASH, Op, Platform, Record, Volumes};
+#[cfg(target_os = "linux")]
+pub(crate) use volume::{Trim, trim_of};
 
 /// the command-line targets of one run, as the erase will walk them.
 pub(crate) struct Targets<'a> {

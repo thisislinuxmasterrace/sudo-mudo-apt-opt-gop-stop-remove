@@ -10,12 +10,10 @@ use common::*;
 fn zero_adds_a_pass_and_verifies_the_zero_ending() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
-    let dry = run(
-        &["--zero", "-n", "3", "--dry-run", "--json", path_str(&file)],
-        "",
-    );
+    let dry = run(&["--zero", "-n", "3", "--dry-run", path_str(&file)], "");
     assert_exit(&dry, 0);
-    assert!(String::from_utf8_lossy(&dry.stdout).contains("\"passes\":4"));
+    let summary = String::from_utf8_lossy(&dry.stdout);
+    assert!(summary.contains(", 4 passes"), "{summary}");
     assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
 
     let out = run(&["--zero", "--verify", "-v", "-f", path_str(&file)], "");

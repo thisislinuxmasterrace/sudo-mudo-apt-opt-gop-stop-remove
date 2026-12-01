@@ -95,7 +95,9 @@ fn classify(topology: &mut Topology, dir: &Path, id: DeviceNumber) -> NodeKind {
     }
 }
 
-pub(super) fn mapper_kind(uuid: Option<&str>) -> MapperKind {
+/// the kind of a device-mapper target by its dm uuid prefix. the storage facts classify the layers
+/// under a filesystem with the same rule.
+pub(crate) fn mapper_kind(uuid: Option<&str>) -> MapperKind {
     match uuid {
         Some(value) if value.starts_with("CRYPT-") => MapperKind::Crypt,
         Some(value) if value.starts_with("LVM-") => MapperKind::Lvm,

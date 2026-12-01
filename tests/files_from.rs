@@ -117,8 +117,14 @@ fn newline_list_selects_the_name_without_its_final_cr() {
         args.extend(extra);
         let out = run(&args, "");
         assert_exit(&out, 0);
-        let summary: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        summary["paths"].clone()
+        let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let paths: Vec<_> = document["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|target| target["path"].clone())
+            .collect();
+        serde_json::Value::from(paths)
     };
 
     // the bytes of the name `report\r`, as the last line and as a terminated line.

@@ -177,11 +177,12 @@ fn existing_log_is_refused() {
     let log = dir.path().join("erase.log");
     fs::write(&log, b"").unwrap();
 
-    assert!(check_path(&log, &[]).is_err());
+    let error = check_path(&log, &[]).unwrap_err();
+    assert_eq!(error.code, crate::document::Code::LogExists);
 }
 
 #[test]
 fn empty_log_path_is_refused_before_checking_targets() {
     let error = check_path(Path::new(""), &[PathBuf::from("missing-target")]).unwrap_err();
-    assert!(error.contains("the log needs a file name"), "{error}");
+    assert!(error.text.contains("the log needs a file name"), "{error}");
 }

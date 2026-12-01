@@ -1,0 +1,125 @@
+//! the json document of an erase whose read-back fails. the document is one per process, so each
+//! case runs in a fresh process of its own.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::process::ExitCode;
+
+use clap::Parser;
+
+use super::Options;
+use super::at::seam::{self, Stage};
+
+/// another writer changes the hidden file after the last pass, so its read-back differs.
+fn spoil_the_read_back(parent: &Path) {
+    let parent = parent.to_path_buf();
+    seam::set(Stage::BeforeVerify, None, move |hidden| {
+        let hidden = parent.join(std::ffi::OsStr::from_bytes(hidden.to_bytes()));
+        fs::OpenOptions::new()
+            .write(true)
+            .open(hidden)
+            .unwrap()
+            .write_all(b"x")
+            .unwrap();
+    });
+}
+
+fn erase_with_json(path: &Path, recursive: bool) -> serde_json::Value {
+    let mut args = vec!["mudo", "-f", "--verify", "--zero", "--json"];
+    if recursive {
+        args.push("-r");
+    }
+    args.push(path.to_str().unwrap());
+    let cli = crate::cli::Cli::try_parse_from(args).unwrap();
+    let opts = Options {
+        passes: cli.passes + 1,
+        zero: cli.zero,
+        verify: cli.verify,
+        force: cli.force,
+        verbose: cli.verbose,
+        quiet: cli.quiet,
+        kill_holders: cli.kill_holders,
+        allow_protected: cli.allow_protected,
+    };
+    crate::document::start(true);
+    let code = crate::run::run_erase(&[path.to_path_buf()], &cli, &opts);
+    assert_eq!(code, ExitCode::from(crate::EXIT_INCOMPLETE));
+    serde_json::from_str(&crate::document::rendered(code)).unwrap()
+}
+
+#[test]
+#[ignore = "the json document is global, so this runs in a fresh process"]
+fn a_named_file_whose_read_back_differs_counts_as_a_mismatch() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("payload");
+    fs::write(&path, b"read-back fixture").unwrap();
+    spoil_the_read_back(fixture.path());
+
+    let document = erase_with_json(&path, false);
+
+    let result = &document["targets"][0]["result"];
+    assert_eq!(result["erased"], 0, "{document}");
+    assert_eq!(result["failed"], 1, "{document}");
+    assert_eq!(
+        result["read_back"],
+        serde_json::json!({"match": 0, "mismatch": 1}),
+        "{document}"
+    );
+    let errors = document["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{document}");
+    assert_eq!(errors[0]["code"], "read_back_mismatch", "{document}");
+    assert_eq!(errors[0]["path"], path.to_str().unwrap(), "{document}");
+    // the file is kept with what the other writer left in it.
+    assert!(path.exists());
+}
+
+#[test]
+#[ignore = "the json document is global, so this runs in a fresh process"]
+fn an_entry_whose_read_back_differs_counts_as_a_mismatch() {
+    let fixture = tempfile::tempdir().unwrap();
+    let tree = fixture.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    fs::write(tree.join("payload"), b"read-back fixture").unwrap();
+    spoil_the_read_back(&tree);
+
+    let document = erase_with_json(&tree, true);
+
+    let result = &document["targets"][0]["result"];
+    // the kept file and the directory that still holds it.
+    assert_eq!(result["failed"], 2, "{document}");
+    assert_eq!(
+        result["read_back"],
+        serde_json::json!({"match": 0, "mismatch": 1}),
+        "{document}"
+    );
+    let errors = document["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{document}");
+    assert_eq!(errors[0]["code"], "read_back_mismatch", "{document}");
+}
+
+/// runs the cases above, each in a fresh process.
+#[test]
+fn read_back_documents_in_fresh_processes() {
+    for name in [
+        "a_named_file_whose_read_back_differs_counts_as_a_mismatch",
+        "an_entry_whose_read_back_differs_counts_as_a_mismatch",
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                &format!("erase::document_tests::{name}"),
+            ])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{name}: {stdout}{stderr}");
+        assert!(
+            stdout.contains("1 passed; 0 failed"),
+            "{name}: {stdout}{stderr}"
+        );
+    }
+}

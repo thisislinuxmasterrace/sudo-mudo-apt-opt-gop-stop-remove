@@ -5,14 +5,16 @@ use std::fs::{self, File};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::document::{Code, Refusal};
 use crate::log;
 use crate::storage::mountinfo::{self, Entry};
 
 use super::sysfs::{read_names, sys_disk};
 use super::target::{Target, sys_entry};
 
-/// checks the log's parent before confirmation.
-pub(super) fn check_log(log: &Path, paths: &[PathBuf], targets: &[Target]) -> Result<(), String> {
+/// checks the log's parent before confirmation. a device that holds the log, or a filesystem whose
+/// devices cannot be told, is a place the log cannot be created.
+pub(super) fn check_log(log: &Path, paths: &[PathBuf], targets: &[Target]) -> Result<(), Refusal> {
     log::check_path(log, paths)?;
     let shown = crate::ui::shown(log);
     let dir = match log.parent() {
@@ -23,18 +25,25 @@ pub(super) fn check_log(log: &Path, paths: &[PathBuf], targets: &[Target]) -> Re
         .read(true)
         .custom_flags(libc::O_DIRECTORY)
         .open(dir)
-        .map_err(|err| format!("{shown}: {err}"))?;
-    check_log_file(&shown, &dir, targets)
+        .map_err(|err| format!("{shown}: {err}"))
+        .map_err(unusable)?;
+    check_log_file(&shown, &dir, targets).map_err(unusable)
 }
 
 pub(super) fn check_open_log(
     path: &Path,
     log: &log::Log,
     targets: &[Target],
-) -> Result<(), String> {
+) -> Result<(), Refusal> {
     let shown = crate::ui::shown(path);
     log.with_file(|file| check_log_file(&shown, file, targets))
-        .map_err(|err| format!("{shown}: {err}"))?
+        .map_err(|err| format!("{shown}: {err}"))
+        .and_then(|checked| checked)
+        .map_err(unusable)
+}
+
+fn unusable(text: String) -> Refusal {
+    Refusal::new(Code::LogCreateFailed, text)
 }
 
 /// only a filesystem on plain disks or partitions is accepted. a block filesystem names its device in the
@@ -378,7 +387,8 @@ mod tests {
         let path = Path::new("erase.log");
         let log = log::Log::new(path, 1, Box::new(log::test_support::Memory::default()));
         let error = check_open_log(path, &log, &[]).unwrap_err();
-        assert!(error.contains("log has no file"));
+        assert!(error.text.contains("log has no file"));
+        assert_eq!(error.code, Code::LogCreateFailed);
     }
 
     #[test]
@@ -387,7 +397,8 @@ mod tests {
         let target = dir.path().to_path_buf();
         let log = target.join("erase.log");
         let error = check_log(&log, &[target], &[]).unwrap_err();
-        assert!(error.contains("the log would be erased with"));
+        assert!(error.text.contains("the log would be erased with"));
+        assert_eq!(error.code, Code::LogInsideTarget);
     }
 
     #[test]
@@ -397,8 +408,13 @@ mod tests {
         let absolute = std::env::current_dir().unwrap().join(relative);
         let check = |path: &Path| {
             let prefix = format!("{}: ", crate::ui::shown(path));
-            check_log(path, &[], &[])
-                .map_err(|error| error.strip_prefix(&prefix).unwrap_or(&error).to_owned())
+            check_log(path, &[], &[]).map_err(|error| {
+                error
+                    .text
+                    .strip_prefix(&prefix)
+                    .unwrap_or(&error.text)
+                    .to_owned()
+            })
         };
 
         assert_eq!(check(relative), check(&absolute));
@@ -411,7 +427,11 @@ mod tests {
             rand::random::<u64>()
         ));
         let error = check_log(&path, &[], &[]).unwrap_err();
-        assert!(error.contains("could not identify a block device for the log"));
+        assert!(
+            error
+                .text
+                .contains("could not identify a block device for the log")
+        );
     }
 
     #[test]

@@ -147,7 +147,8 @@ def bench_walk(binary, root):
     tree = make_tree(root)
     args = ("-fqr", "--dry-run", tree)
     preview = invoke(binary, (*args, "--json"), capture_stdout=True)
-    if not preview.stdout or json.loads(preview.stdout).get("files") != 100_000:
+    totals = json.loads(preview.stdout).get("totals") if preview.stdout else None
+    if not totals or totals.get("files") != 100_000:
         raise RuntimeError("dry-run benchmark did not visit all 100000 files")
     report("dry-run walk 100000 files", [elapsed(binary, args) for _ in range(SAMPLES)])
     print("selected walk syscall counts")

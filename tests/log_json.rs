@@ -1,4 +1,4 @@
-// --log json lines and --dry-run --json output.
+// --log json lines. the --json document is in json_document.rs.
 // run in the vm only (tests erase files): cargo test --locked --test log_json
 mod common;
 
@@ -230,48 +230,6 @@ fn log_with_wipe_free_is_an_argument_error() {
     assert!(!log.exists());
 }
 
-#[test]
-fn dry_run_json_is_one_line_on_stdout() {
-    let dir = tempfile::tempdir().unwrap();
-    let tree = make_tree(dir.path(), "tree", 2);
-
-    let out = run(&["-r", "--dry-run", "--json", path_str(&tree)], "");
-
-    assert_exit(&out, 0);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines.len(), 1, "{stdout}");
-    assert!(is_json_object(lines[0]), "{stdout}");
-    assert!(lines[0].starts_with("{\"schema_version\":1,\"paths\":[\""));
-    assert!(lines[0].contains(",\"files\":2,"), "{stdout}");
-    assert!(lines[0].contains(",\"dirs\":1,"), "{stdout}");
-    assert!(lines[0].ends_with(",\"objects\":3}"), "{stdout}");
-    assert!(tree.exists());
-}
-
-#[test]
-fn json_without_dry_run_is_an_argument_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = write_file(dir.path(), "a.txt");
-
-    let out = run(&["--json", "-f", path_str(&file)], "");
-
-    assert_exit(&out, 2);
-    assert!(file.exists());
-}
-
-#[test]
-fn json_with_wipe_free_is_an_argument_error() {
-    let dir = tempfile::tempdir().unwrap();
-
-    let out = run(
-        &["--wipe-free", path_str(dir.path()), "--dry-run", "--json"],
-        "",
-    );
-
-    assert_exit(&out, 2);
-}
-
 // the macos ci filesystem rejects these byte names before the cli can inspect them.
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]
@@ -301,10 +259,22 @@ fn non_utf8_paths_stay_distinct_in_dry_run_and_log() {
         .output()
         .unwrap();
     assert_exit(&dry, 0);
-    let text = String::from_utf8(dry.stdout).unwrap();
-    assert!(text.contains(&format!(
-        "\"path_bytes\":[null,\"{first_hex}\",\"{second_hex}\"]"
-    )));
+    let document: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    let bytes: Vec<_> = document["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|target| target.get("path_bytes").cloned())
+        .collect();
+    assert_eq!(
+        bytes,
+        [
+            None,
+            Some(serde_json::Value::from(first_hex.as_str())),
+            Some(serde_json::Value::from(second_hex.as_str()))
+        ],
+        "{document}"
+    );
     assert!(first.exists() && second.exists());
 
     let log = dir.path().join("erase.log");

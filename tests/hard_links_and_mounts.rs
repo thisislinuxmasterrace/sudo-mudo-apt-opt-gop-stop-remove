@@ -115,11 +115,13 @@ fn hard_linked_file_inside_a_tree_under_root_exits_with_four() {
     let file = write_file(&tree, "a.txt");
     fs::hard_link(&file, dir.path().join("other.txt")).unwrap();
 
+    let complete = |out: &std::process::Output| {
+        let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        document["targets"][0]["coverage"]["complete"].clone()
+    };
     let dry = run(&["-r", "--dry-run", "--json", path_str(&tree)], "");
     assert_exit(&dry, 0);
-    assert!(
-        String::from_utf8_lossy(&dry.stdout).contains("\"assessment_coverage\":\"incomplete\"")
-    );
+    assert_eq!(complete(&dry), false);
     let allowed = run(
         &[
             "-r",
@@ -131,10 +133,7 @@ fn hard_linked_file_inside_a_tree_under_root_exits_with_four() {
         "",
     );
     assert_exit(&allowed, 0);
-    assert!(
-        String::from_utf8_lossy(&allowed.stdout)
-            .contains("\"assessment_coverage\":\"visited_entries\"")
-    );
+    assert_eq!(complete(&allowed), true);
 
     let out = run(&["-f", "-r", path_str(&tree)], "");
 

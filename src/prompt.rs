@@ -50,10 +50,12 @@ pub(crate) fn read_line(prompt: &str) -> Reply {
         }
         Err(err) => {
             crate::ui::message!();
-            crate::ui::failure!(
-                "could not read the answer: {err}",
-                err = crate::ui::error_reason(&err)
+            let text = format!(
+                "could not read the answer: {}",
+                crate::ui::error_reason(&err)
             );
+            crate::ui::failure!("{text}");
+            crate::document::error(crate::document::Code::Io, None, text);
             Reply::NoAnswer
         }
     }

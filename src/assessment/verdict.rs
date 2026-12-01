@@ -1,0 +1,393 @@
+//! the verdict of one target: how an overwrite meets its storage. only the physics of writing in
+//! place counts here: the filesystem, the medium and the layers below them. snapshots, git, sync
+//! folders and backups are copies and are reported apart, or every file on a volume with restore
+//! points would get the same "will not reach".
+//!
+//! no level is positive. the best one, `in_place`, is a neutral fact: the filesystem writes the
+//! file's current blocks in place on a disk that reports itself rotational. it never says "hard
+//! disk" or that nothing else is needed, and the not-checked list of such a target always names
+//! the earlier versions in free space (`not_checked::for_erase`).
+// the card uses the verdict lines next. `allow`, not `expect`: rust 1.88 and later releases disagree
+// on which of these items are dead while only json uses the module.
+#![cfg_attr(not(test), allow(dead_code))]
+
+use std::path::Path;
+
+use super::target::{Journal, Os, TargetFacts, TargetKind};
+use crate::storage::{Compression, Kind, Medium};
+use crate::ui::glyph::Glyph;
+
+/// the json `verdict.level`. several rows of the table share `unknown`; the row itself is in
+/// `TargetVerdict::row`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Level {
+    LinkOnly,
+    NameOnly,
+    WillNotReach,
+    Unknown,
+    MayMiss,
+    InPlace,
+}
+
+impl Level {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::LinkOnly => "link_only",
+            Self::NameOnly => "name_only",
+            Self::WillNotReach => "will_not_reach",
+            Self::Unknown => "unknown",
+            Self::MayMiss => "may_miss",
+            Self::InPlace => "in_place",
+        }
+    }
+
+    /// the glyph in front of the verdict line. `in_place` gets the neutral fact glyph, like the
+    /// levels that overwrite nothing.
+    pub(crate) fn glyph(self) -> Glyph {
+        match self {
+            Self::LinkOnly | Self::NameOnly | Self::InPlace => Glyph::Fact,
+            Self::WillNotReach | Self::MayMiss => Glyph::Warn,
+            Self::Unknown => Glyph::Unknown,
+        }
+    }
+}
+
+/// the json `verdict.causes`, declared in the order of the levels table: an earlier row is worse
+/// and wins, and causes of one row keep this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Cause {
+    /// row 1: a symbolic link or a junction.
+    Link,
+    /// row 2: every file is a dataless cloud placeholder.
+    Placeholder,
+    /// row 3.
+    CopyOnWrite,
+    Overlay,
+    Compression,
+    /// row 4.
+    Network,
+    RemoteDrive,
+    FuseOrUnknown,
+    FsUnreadable,
+    /// row 5.
+    Flash,
+    Memory,
+    DataJournal,
+    /// row 6.
+    MediumUnknown,
+    Lvm,
+    /// a device-mapper layer that is neither lvm nor encrypting, a loop device, or a stack that
+    /// could not be read.
+    DeviceLayer,
+    /// ext3 or ext4 whose data journal mode could not be read.
+    JournalUnknown,
+    /// row 7.
+    Rotational,
+}
+
+impl Cause {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Link => "link",
+            Self::Placeholder => "placeholder",
+            Self::CopyOnWrite => "copy_on_write",
+            Self::Overlay => "overlay",
+            Self::Compression => "compression",
+            Self::Network => "network",
+            Self::RemoteDrive => "remote_drive",
+            Self::FuseOrUnknown => "fuse_or_unknown",
+            Self::FsUnreadable => "fs_unreadable",
+            Self::Flash => "flash",
+            Self::Memory => "memory",
+            Self::DataJournal => "data_journal",
+            Self::MediumUnknown => "medium_unknown",
+            Self::Lvm => "lvm",
+            Self::DeviceLayer => "device_layer",
+            Self::JournalUnknown => "journal_unknown",
+            Self::Rotational => "rotational",
+        }
+    }
+
+    /// the row of the levels table, 1 (worst) to 7.
+    pub(crate) fn row(self) -> u8 {
+        match self {
+            Self::Link => 1,
+            Self::Placeholder => 2,
+            Self::CopyOnWrite | Self::Overlay | Self::Compression => 3,
+            Self::Network | Self::RemoteDrive | Self::FuseOrUnknown | Self::FsUnreadable => 4,
+            Self::Flash | Self::Memory | Self::DataJournal => 5,
+            Self::MediumUnknown | Self::Lvm | Self::DeviceLayer | Self::JournalUnknown => 6,
+            Self::Rotational => 7,
+        }
+    }
+
+    pub(crate) fn level(self) -> Level {
+        match self.row() {
+            1 => Level::LinkOnly,
+            2 => Level::NameOnly,
+            3 => Level::WillNotReach,
+            5 => Level::MayMiss,
+            7 => Level::InPlace,
+            _ => Level::Unknown,
+        }
+    }
+}
+
+/// what the walk of one target counted from the metadata it already holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FileFacts {
+    pub(crate) files: u64,
+    /// regular files with no local data (macos dataless).
+    pub(crate) dataless: u64,
+    /// regular files marked compressed (the ntfs attribute, macos `UF_COMPRESSED`).
+    pub(crate) compressed: u64,
+}
+
+impl FileFacts {
+    pub(crate) fn of(summary: &crate::preview::Summary) -> Self {
+        Self {
+            files: summary.files,
+            dataless: summary.dataless,
+            compressed: summary.compressed,
+        }
+    }
+}
+
+/// the level of one target and every cause of its row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TargetVerdict {
+    level: Level,
+    /// never empty; every cause is of the same row.
+    causes: Vec<Cause>,
+}
+
+impl TargetVerdict {
+    pub(crate) fn level(&self) -> Level {
+        self.level
+    }
+
+    pub(crate) fn causes(&self) -> &[Cause] {
+        &self.causes
+    }
+
+    /// the row of the levels table.
+    pub(crate) fn row(&self) -> u8 {
+        self.causes.first().map_or(6, |cause| cause.row())
+    }
+
+    /// rows 6 and 7: the overwrite may reach the current blocks, and then what is left are the
+    /// versions an editor or a save wrote elsewhere before, now in free space.
+    pub(crate) fn leaves_earlier_versions(&self) -> bool {
+        matches!(self.row(), 6 | 7)
+    }
+
+    /// the verdict line of the card, without the glyph: `<verdict>: <reason>[ (<x> encrypts them)]`.
+    pub(crate) fn line(&self, target: &TargetFacts, files: &FileFacts) -> VerdictLine {
+        let volume = &target.volume;
+        let fs = volume
+            .filesystem
+            .as_deref()
+            .map_or_else(|| "the filesystem".to_owned(), crate::ui::shown_str);
+        let first = self.causes.first().copied().unwrap_or(Cause::MediumUnknown);
+        let reason = match first {
+            Cause::Link => {
+                let target = target
+                    .link
+                    .as_deref()
+                    .map_or_else(|| "its target".to_owned(), crate::ui::shown);
+                return VerdictLine {
+                    glyph: Glyph::Fact,
+                    text: format!("removes the link only; {target} is not touched"),
+                };
+            }
+            Cause::Placeholder => {
+                return VerdictLine {
+                    glyph: Glyph::Fact,
+                    text: "removes the name only: no local data; the cloud copy stays".to_owned(),
+                };
+            }
+            Cause::CopyOnWrite if log_structured(volume.filesystem.as_deref()) => {
+                format!("{fs} is log-structured")
+            }
+            Cause::CopyOnWrite => format!("{fs} is copy-on-write"),
+            Cause::Overlay => {
+                "overlay copies the file up; the lower layer is never written".to_owned()
+            }
+            Cause::Compression => format!("{fs} compresses {}", compressed_subject(target, files)),
+            Cause::Network => format!("{fs} is a network filesystem; the server writes"),
+            Cause::RemoteDrive => {
+                format!("{} is a remote drive; the server writes", volume.label())
+            }
+            Cause::FuseOrUnknown => format!("{fs} is fuse or unrecognized"),
+            Cause::FsUnreadable => "the filesystem type could not be read".to_owned(),
+            Cause::Flash => match volume.layers.as_ref().and_then(|l| l.disk.as_deref()) {
+                Some(disk) => format!("ssd ({}), {fs}", crate::ui::shown_str(disk)),
+                None => format!("ssd, {fs}"),
+            },
+            Cause::Memory => format!("{fs} lives in ram; old pages may be in swap"),
+            Cause::DataJournal => format!("{fs} journals file data (data=journal)"),
+            Cause::MediumUnknown => format!("{} does not report its disk type", volume.label()),
+            Cause::Lvm => "lvm volume; its snapshots are not checked".to_owned(),
+            Cause::DeviceLayer if volume.layers.is_none() => {
+                format!("the device layers under {fs} could not be read")
+            }
+            Cause::DeviceLayer => format!("a device-mapper or loop layer sits under {fs}"),
+            Cause::JournalUnknown => format!("the journal mode of {fs} could not be read"),
+            Cause::Rotational => format!("reported rotational, {fs}"),
+        };
+        let verdict = match (self.level, first) {
+            (_, Cause::Memory) => "overwrite may miss old copies",
+            (Level::WillNotReach, _) => "overwrite will not reach old blocks",
+            (Level::MayMiss, _) => "overwrite may miss old blocks",
+            (Level::InPlace, _) => "overwrite writes in place",
+            _ => "cannot tell if overwrite reaches old blocks",
+        };
+        let encrypts = volume
+            .encrypts()
+            .map(|name| format!(" ({name} encrypts them)"))
+            .unwrap_or_default();
+        VerdictLine {
+            glyph: self.level.glyph(),
+            text: format!("{verdict}: {reason}{encrypts}"),
+        }
+    }
+}
+
+/// a verdict line: the glyph goes in front of the text, painted by the card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VerdictLine {
+    pub(crate) glyph: Glyph,
+    pub(crate) text: String,
+}
+
+fn log_structured(filesystem: Option<&str>) -> bool {
+    matches!(filesystem, Some("f2fs" | "nilfs2" | "ubifs"))
+}
+
+/// which files a compression reason is about: all of them when the mount compresses, otherwise
+/// the counted ones.
+fn compressed_subject(target: &TargetFacts, files: &FileFacts) -> String {
+    if target.kind == TargetKind::File {
+        return "this file".to_owned();
+    }
+    if target.volume.compression == Compression::Enabled || files.compressed >= files.files {
+        return "these files".to_owned();
+    }
+    format!("{} of these files", files.compressed)
+}
+
+/// every cause the facts show, in no particular order.
+fn causes(target: &TargetFacts, files: &FileFacts) -> Vec<Cause> {
+    if target.kind == TargetKind::Link {
+        return vec![Cause::Link];
+    }
+    let mut found = Vec::new();
+    if files.files > 0 && files.dataless == files.files {
+        found.push(Cause::Placeholder);
+    }
+    let volume = &target.volume;
+    if volume.remote {
+        found.push(Cause::RemoteDrive);
+    }
+    if volume.compression == Compression::Enabled || files.compressed > 0 {
+        found.push(Cause::Compression);
+    }
+    match volume.kind() {
+        None => found.push(Cause::FsUnreadable),
+        Some(Kind::CopyOnWrite) if volume.filesystem.as_deref() == Some("overlay") => {
+            found.push(Cause::Overlay);
+        }
+        Some(Kind::CopyOnWrite) => found.push(Cause::CopyOnWrite),
+        Some(Kind::Memory) => found.push(Cause::Memory),
+        Some(Kind::Network) => found.push(Cause::Network),
+        Some(Kind::FuseOrUnknown) => found.push(Cause::FuseOrUnknown),
+        Some(Kind::Local) => found.extend(in_place_causes(target)),
+    }
+    found
+}
+
+/// the causes of a filesystem that writes in place. `rotational` only when nothing else speaks
+/// against it: linux sysfs reported it and trusted it, no data journal, and no layer below that
+/// may write elsewhere. macos and windows never get it: a seek penalty proves nothing.
+fn in_place_causes(target: &TargetFacts) -> Vec<Cause> {
+    let volume = &target.volume;
+    let mut found = Vec::new();
+    match (volume.medium, volume.os) {
+        (Medium::Flash, _) => found.push(Cause::Flash),
+        (Medium::Rotational, Os::Linux) => {}
+        (Medium::Rotational | Medium::Unknown, _) => found.push(Cause::MediumUnknown),
+    }
+    match volume.journal {
+        Journal::Mode(crate::wipe::facts::JournalMode::FullData) => found.push(Cause::DataJournal),
+        Journal::Unknown => found.push(Cause::JournalUnknown),
+        Journal::Mode(_) | Journal::None => {}
+    }
+    if volume.os == Os::Linux {
+        match &volume.layers {
+            Some(layers) => {
+                if layers.lvm {
+                    found.push(Cause::Lvm);
+                }
+                if layers.other {
+                    found.push(Cause::DeviceLayer);
+                }
+            }
+            None => found.push(Cause::DeviceLayer),
+        }
+    }
+    if found.is_empty() {
+        found.push(Cause::Rotational);
+    }
+    found
+}
+
+/// the verdict of one target: the worst row among its causes wins, and the verdict lists every
+/// cause of that row.
+pub(crate) fn decide(target: &TargetFacts, files: &FileFacts) -> TargetVerdict {
+    let mut found = causes(target, files);
+    found.sort();
+    found.dedup();
+    let row = found.first().map_or(6, |cause| cause.row());
+    found.retain(|cause| cause.row() == row);
+    let causes = if found.is_empty() {
+        vec![Cause::MediumUnknown]
+    } else {
+        found
+    };
+    TargetVerdict {
+        level: causes[0].level(),
+        causes,
+    }
+}
+
+/// the fact lines under a target that come from the verdict's inputs: files compressed by the
+/// filesystem, and an fscrypt folder whose key one erase does not destroy.
+pub(crate) fn fact_lines(path: &Path, target: &TargetFacts, files: &FileFacts) -> Vec<String> {
+    let mut lines = Vec::new();
+    let fs = target
+        .volume
+        .filesystem
+        .as_deref()
+        .map_or_else(|| "the filesystem".to_owned(), crate::ui::shown_str);
+    match files.compressed {
+        0 => {}
+        1 => lines.push(format!("1 file is compressed by {fs}")),
+        n => lines.push(format!("{n} files are compressed by {fs}")),
+    }
+    if target.volume.fscrypt() {
+        let folder = match target.kind {
+            TargetKind::Dir => Some(path),
+            _ => path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty()),
+        };
+        let folder = folder.map_or_else(|| ".".to_owned(), crate::ui::shown);
+        lines.push(format!(
+            "fscrypt folder {folder}: removing one file does not destroy its key"
+        ));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests;

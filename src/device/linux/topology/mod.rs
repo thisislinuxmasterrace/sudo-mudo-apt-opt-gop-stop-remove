@@ -3,6 +3,8 @@
 mod filesystems;
 mod sysfs;
 
+pub(crate) use sysfs::mapper_kind;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;

@@ -11,7 +11,7 @@ pub const NAME: &str = "sudo mudo apt opt gop stop remove";
 pub const EXIT_USAGE: u8 = 2;
 const PREFIX: [&str; 5] = ["apt", "opt", "gop", "stop", "remove"];
 const USAGE: &str = "sudo mudo apt opt gop stop remove [options] [paths]...";
-const HELP: &str = "sudo mudo apt opt gop stop remove --help";
+pub const HELP: &str = "sudo mudo apt opt gop stop remove --help";
 const TEMPLATE: &str = "{about}\n\nusage: {usage}\n\n{all-args}{after-help}";
 
 const EXAMPLES: &str = "\
@@ -100,15 +100,6 @@ pub struct Cli {
     #[arg(long, help_heading = "look first", conflicts_with = "json")]
     pub explain: bool,
 
-    /// with --dry-run: print the summary as one line of json
-    #[arg(
-        long,
-        help_heading = "look first",
-        requires = "dry_run",
-        conflicts_with = "wipe_free"
-    )]
-    pub json: bool,
-
     /// number of overwrite passes; the last one is random
     #[arg(
         short = 'n',
@@ -161,6 +152,13 @@ pub struct Cli {
     /// print only warnings, errors and questions
     #[arg(short, long, help_heading = "output")]
     pub quiet: bool,
+
+    /// print one json document on stdout, also for errors; same exit codes
+    ///
+    /// one line for every outcome but --help and exit code 130. stderr keeps the question and its
+    /// screen when one is asked; with -f or --dry-run it gets the errors only.
+    #[arg(long, help_heading = "output")]
+    pub json: bool,
 }
 
 /// the options command with help and version described like the other flags; clap's own are capitalized
@@ -200,15 +198,23 @@ pub fn command() -> Command {
     child
 }
 
-pub fn parse() -> Cli {
+/// why the arguments give no run. the caller prints it, so this file needs nothing but clap and is
+/// shared with the documentation generator.
+pub enum Stop {
+    /// the five words are missing or out of order.
+    WrongWords,
+    /// clap's own answer: an argument error, help or version.
+    Clap(clap::Error),
+}
+
+pub fn parse() -> Result<Cli, Stop> {
     // the five words are checked here, so a wrong one gets a plain answer instead of clap's errors
     // about the nested subcommands they are built from.
     let given: Vec<_> = std::env::args_os().skip(1).take(PREFIX.len()).collect();
     if given.len() < PREFIX.len() || given.iter().zip(PREFIX).any(|(word, want)| word != want) {
-        eprintln!("{NAME}: all five words are required, in this order. help: `{HELP}`");
-        std::process::exit(i32::from(EXIT_USAGE));
+        return Err(Stop::WrongWords);
     }
-    let mut matches = command().try_get_matches().unwrap_or_else(|err| exit(err));
+    let mut matches = command().try_get_matches().map_err(Stop::Clap)?;
     for name in PREFIX {
         matches = matches
             .remove_subcommand()
@@ -216,24 +222,27 @@ pub fn parse() -> Cli {
             .map(|(_, matches)| matches)
             .unwrap_or_else(|| unreachable!("required command was validated by clap"));
     }
-    Cli::from_arg_matches(&matches).unwrap_or_else(|err| exit(err))
+    Cli::from_arg_matches(&matches).map_err(Stop::Clap)
 }
 
-/// prints a clap error in the lowercase style of the other messages. help and version go to stdout as usual.
-fn exit(err: clap::Error) -> ! {
-    if !err.use_stderr() {
-        err.exit();
-    }
-    let text = err
-        .render()
+/// the line for a wrong or missing word.
+pub const WRONG_WORDS: &str = "all five words are required, in this order";
+
+/// a clap error in the lowercase style of the other messages.
+pub fn usage_text(err: &clap::Error) -> String {
+    err.render()
         .to_string()
         .replace("Usage:", "usage:")
         .replace(
             "For more information, try '--help'.",
             &format!("help: `{HELP}`"),
-        );
-    eprint!("{text}");
-    std::process::exit(err.exit_code());
+        )
+}
+
+/// the first line of a clap error, without its `error: ` label.
+pub fn usage_message(text: &str) -> &str {
+    let first = text.lines().next().unwrap_or_default();
+    first.strip_prefix("error: ").unwrap_or(first)
 }
 
 /// removes a leading `./` and trailing `/` from an `--exclude` pattern, and refuses what cannot match.

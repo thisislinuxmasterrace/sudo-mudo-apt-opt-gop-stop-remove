@@ -229,9 +229,14 @@ fn invocation(
     }
     let out = run_mode(cmd, args, "n\n", color);
     let normalize = |bytes| String::from_utf8(bytes).unwrap().replace(dir, "<tmp>");
-    let mut stdout = normalize(out.stdout);
-    let mut stderr =
-        normalize(out.stderr).replace(path_str(Path::new(dir).parent().unwrap()), "<fixture>");
+    // the fixture's mount point appears as a refused target and as `facts.mount` in json.
+    let fixture = path_str(Path::new(dir).parent().unwrap());
+    // the release number of a json document changes with every version, like `--version`.
+    let tool_version = format!("\"tool_version\":\"{}\"", env!("CARGO_PKG_VERSION"));
+    let mut stdout = normalize(out.stdout)
+        .replace(fixture, "<fixture>")
+        .replace(&tool_version, "\"tool_version\":\"<version>\"");
+    let mut stderr = normalize(out.stderr).replace(fixture, "<fixture>");
     if scenario == "wipe-dry" {
         stdout = wipe_sizes(&stdout);
     }

@@ -4,6 +4,8 @@
 
 #[cfg(unix)]
 mod at;
+#[cfg(all(test, unix))]
+mod document_tests;
 mod hard_link;
 mod interrupt;
 #[cfg(all(test, target_os = "linux"))]
@@ -44,6 +46,7 @@ pub(crate) use interrupt::{check_interrupted, interrupted};
 pub(crate) use mount::unescape_mountinfo;
 pub(crate) use mount::{MountTable, device, is_mount_boundary_in, link_count};
 pub(crate) use pattern::{Pattern, fill, pattern_for_pass};
+pub(crate) use report::take_tally;
 #[cfg(unix)]
 pub use selected::Selected;
 #[cfg(all(unix, test))]
@@ -54,6 +57,27 @@ pub(crate) use walk::is_excluded;
 pub(crate) use walk::{MAX_DEPTH, check_depth};
 #[cfg(windows)]
 pub use win::erase_path;
+
+/// the refusal of a fifo, socket or device node inside a tree: it is kept, and so is its directory.
+fn special_file() -> std::io::Error {
+    crate::document::Refusal::new(
+        crate::document::Code::SpecialFile,
+        "not a regular file, directory or symbolic link",
+    )
+    .into_io_kind(std::io::ErrorKind::Unsupported)
+}
+
+/// prints the error of one entry inside a tree and records it for the json document.
+fn entry_failed(path: &std::path::Path, err: &std::io::Error) {
+    let text = format!(
+        "{}: {}",
+        crate::ui::shown(path),
+        crate::ui::error_reason(err)
+    );
+    crate::ui::failure!("{text}");
+    let code = crate::document::Code::of_io(err, crate::document::Code::Io);
+    crate::document::error(code, Some(path), text);
+}
 
 thread_local! {
     static PLACEHOLDERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };

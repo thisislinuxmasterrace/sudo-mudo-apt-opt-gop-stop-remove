@@ -4,9 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::EXIT_STOPPED;
 use crate::cli::Cli;
+use crate::document::{self, Code, Refusal};
 use crate::erase::Options;
-use crate::{EXIT_STOPPED, NAME};
+use crate::run::fail;
 
 #[cfg(target_os = "linux")]
 mod advice;
@@ -15,17 +17,20 @@ pub(crate) mod linux;
 
 /// true when the paths name devices. a run that mixes devices with other paths is refused, and so is a
 /// symbolic link to a block device: the error is returned for the caller to print, before anything is done.
-pub fn is_device_run(paths: &[PathBuf]) -> Result<bool, String> {
+pub fn is_device_run(paths: &[PathBuf]) -> Result<bool, Refusal> {
     let mut devices = 0;
     for path in paths {
-        if names_device(path)? {
+        if names_device(path).map_err(|text| Refusal::new(Code::Device, text))? {
             devices += 1;
         }
     }
     match devices {
         0 => Ok(false),
         count if count == paths.len() => Ok(true),
-        _ => Err("devices cannot be mixed with files".to_owned()),
+        _ => Err(Refusal::new(
+            Code::DevicesMixed,
+            "devices cannot be mixed with files",
+        )),
     }
 }
 
@@ -93,14 +98,21 @@ fn names_device(path: &Path) -> Result<bool, String> {
 
 /// erases the devices in `paths`, which `is_device_run` has already found to be all devices.
 pub fn run(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
+    document::set_mode(document::Mode::Device, cli.dry_run);
     if cli.recursive {
-        crate::ui::failure!(
-            "{NAME}: -r cannot be used with devices: a device is erased as a whole"
+        fail(
+            Code::Device,
+            None,
+            "-r cannot be used with devices: a device is erased as a whole",
         );
         return ExitCode::from(EXIT_STOPPED);
     }
     if cli.verify {
-        crate::ui::failure!("{NAME}: --verify is not supported for devices yet");
+        fail(
+            Code::Device,
+            None,
+            "--verify is not supported for devices yet",
+        );
         return ExitCode::from(EXIT_STOPPED);
     }
     erase_devices(paths, cli, opts)
@@ -114,9 +126,13 @@ fn erase_devices(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
 #[cfg(not(target_os = "linux"))]
 fn erase_devices(paths: &[PathBuf], _cli: &Cli, _opts: &Options) -> ExitCode {
     for path in paths {
-        crate::ui::failure!(
-            "{NAME}: {}: erasing devices is supported on linux only for now",
-            crate::ui::shown(path)
+        fail(
+            Code::Device,
+            Some(path.as_path()),
+            format!(
+                "{}: erasing devices is supported on linux only for now",
+                crate::ui::shown(path)
+            ),
         );
     }
     ExitCode::from(EXIT_STOPPED)

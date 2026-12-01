@@ -27,7 +27,7 @@ use super::hard_link::{HardLinkRule, check_hard_links, hard_link_rule, running_a
 use super::interrupt::check_interrupted;
 use super::mount::{MountTable, is_boundary};
 use super::overwrite::overwrite;
-use super::report::{log_done, log_object, log_stopped, unseen};
+use super::report::{count_removed, log_done, log_object, log_stopped, unseen};
 use super::walk::{Walk, is_excluded};
 use super::{Options, Selected};
 
@@ -141,6 +141,7 @@ fn erase_object(
     let handled =
         check_interrupted().and_then(|()| erase_entry(parent, name, st, shown, real, walk, opts));
     if matches!(handled, Ok(Handled::NameOnly)) {
+        count_removed();
         if let Some(log) = walk.log {
             log.record_name_only(shown, size, warning, &assessment);
         }
@@ -148,6 +149,7 @@ fn erase_object(
     }
     let result = handled.map(|handled| handled == Handled::Kept);
     if result.as_ref().is_ok_and(|kept| !kept) && unlink_only {
+        count_removed();
         if let Some(log) = walk.log {
             log.record_unlinked(shown, size, &assessment);
         }
@@ -303,10 +305,7 @@ fn erase_entry(
         }
         erase_file_at(parent, name, st, shown, opts)
     } else {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "not a regular file, directory or symbolic link",
-        ))
+        Err(super::special_file())
     }
 }
 
@@ -407,19 +406,11 @@ fn erase_contents(
                 // it just pass the error up.
                 if err.kind() == io::ErrorKind::Interrupted {
                     if !is_directory_at(dir, name) {
-                        crate::ui::failure!(
-                            "{}: {err}",
-                            crate::ui::shown(&entry_shown),
-                            err = crate::ui::error_reason(&err)
-                        );
+                        super::entry_failed(&entry_shown, &err);
                     }
                     return Err(err);
                 }
-                crate::ui::failure!(
-                    "{}: {err}",
-                    crate::ui::shown(&entry_shown),
-                    err = crate::ui::error_reason(&err)
-                );
+                super::entry_failed(&entry_shown, &err);
                 failed += 1;
             }
         }

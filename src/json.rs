@@ -1,9 +1,10 @@
-//! json written by hand for `--log` and `--dry-run --json`. strings are escaped here, in one place.
+//! json written by hand for `--log` and the `--json` document. strings are escaped here, in one
+//! place.
 
 use std::fmt::Write;
 use std::path::Path;
 
-/// shared version of the dry-run object and each erase-log record.
+/// the version of each erase-log record. the `--json` document has its own (`document`).
 pub const SCHEMA_VERSION: u64 = 1;
 
 pub fn push_schema_version(out: &mut String) {
@@ -38,13 +39,34 @@ pub fn push_path(out: &mut String, path: &Path) {
 /// appends the `path` field, and on unix a `path_bytes` field with the raw bytes in lowercase hex
 /// when the path is not utf-8, so such a name can still be told apart from others.
 pub fn push_path_fields(out: &mut String, path: &Path) {
-    out.push_str("\"path\":");
+    push_named_path(out, "path", path);
+}
+
+/// like `push_path_fields` for a path under another key: `key` and, when needed, `key_bytes`.
+pub fn push_named_path(out: &mut String, key: &str, path: &Path) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\":");
     push_path(out, path);
     #[cfg(unix)]
     if path.to_str().is_none() {
-        out.push_str(",\"path_bytes\":");
+        out.push_str(",\"");
+        out.push_str(key);
+        out.push_str("_bytes\":");
         push_path_bytes(out, path);
     }
+}
+
+/// appends `"key":value`; keys are fixed ascii names and need no escaping.
+pub fn push_u64_field(out: &mut String, key: &str, value: u64) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\":");
+    push_u64(out, value);
+}
+
+pub fn bool_str(value: bool) -> &'static str {
+    if value { "true" } else { "false" }
 }
 
 /// appends the original unix path bytes as a quoted lowercase hex string.

@@ -372,7 +372,7 @@ fn missing_path_is_unreadable() {
 }
 
 #[test]
-fn placeholder_counts_stay_out_of_the_json_and_add_up() {
+fn placeholder_counts_add_up_and_stay_out_of_the_summary() {
     let parts = [
         Summary {
             files: 1,
@@ -387,7 +387,6 @@ fn placeholder_counts_stay_out_of_the_json_and_add_up() {
     ];
     let total = total(&parts);
     assert_eq!(total.placeholders, 3);
-    assert!(!to_json(&[PathBuf::from("a")], 1, &total).contains("placeholder"));
     assert!(
         total
             .lines(1)
@@ -450,43 +449,6 @@ fn offline_files_are_counted_unless_excluded() {
         .filter(|entry| entry.assessment.placeholder_file())
         .count();
     assert_eq!(explained, 1);
-}
-
-#[test]
-fn json_summary_is_one_object_with_every_count() {
-    let total = Summary {
-        files: 2,
-        dirs: 1,
-        bytes: 30,
-        ..Summary::default()
-    };
-
-    let json = to_json(&[PathBuf::from("a\"b")], 1, &total);
-
-    assert_eq!(
-        json,
-        r#"{"schema_version":1,"paths":["a\"b"],"assessments":[],"assessment_coverage":"visited_entries","passes":1,"files":2,"dirs":1,"links":0,"bytes":30,"hard_linked":0,"skipped":0,"refused":0,"unreadable":0,"other":0,"excluded":0,"kept_dirs":0,"objects":3}"#
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn json_summary_keeps_non_utf8_paths_distinct_without_filesystem_access() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-
-    let paths = [
-        PathBuf::from("plain.txt"),
-        PathBuf::from(OsStr::from_bytes(b"a\xffb")),
-        PathBuf::from(OsStr::from_bytes(b"a\xfeb")),
-    ];
-
-    let json = to_json(&paths, 1, &Summary::default());
-
-    assert!(json.starts_with(
-        "{\"schema_version\":1,\"paths\":[\"plain.txt\",\"a\u{fffd}b\",\"a\u{fffd}b\"]"
-    ));
-    assert!(json.contains("\"path_bytes\":[null,\"61ff62\",\"61fe62\"]"));
 }
 
 #[test]

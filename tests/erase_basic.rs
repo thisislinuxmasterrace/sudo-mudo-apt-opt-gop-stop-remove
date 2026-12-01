@@ -142,9 +142,15 @@ fn relative_path_sees_a_sync_folder_above_the_current_directory() {
 
     let dry = run_in(Some(&sub), &["--dry-run", "--json", "secret.txt"], "");
     assert_exit(&dry, 0);
-    let text = String::from_utf8(dry.stdout).unwrap();
-    assert!(text.contains("\"other_copies\":\"found\""), "{text}");
-    assert!(text.contains("\"kind\":\"sync_folder\""), "{text}");
+    let document: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    let copy = &document["targets"][0]["copies"][0];
+    assert_eq!(copy["kind"], "sync", "{document}");
+    assert!(
+        copy["root"]
+            .as_str()
+            .is_some_and(|root| root.ends_with("Dropbox")),
+        "{document}"
+    );
 
     let log = dir.path().join("erase.log");
     let erased = run_in(

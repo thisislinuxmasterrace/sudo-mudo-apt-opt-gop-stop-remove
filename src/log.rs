@@ -9,6 +9,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::document::{Code, Refusal};
 use crate::json;
 
 mod opened;
@@ -161,13 +162,13 @@ impl Log {
         &self,
         targets: &[PathBuf],
         #[cfg(unix)] selected: &[crate::erase::Selected],
-    ) -> Result<(), String> {
+    ) -> Result<(), Refusal> {
         let sink = self.sink.borrow();
         let chain = sink
             .file()
             .ok_or_else(|| io::Error::other("log has no file"))
             .and_then(|file| opened::directory_chain(&self.path, file))
-            .map_err(|err| format!("{}: {err}", crate::ui::shown(&self.path)))?;
+            .map_err(|err| unreadable(&crate::ui::shown(&self.path), err))?;
         #[cfg(unix)]
         let identify = |index: usize, _: &Path| {
             Ok(selected[index]
@@ -277,12 +278,13 @@ impl Log {
                 } else {
                     "; the last line may be partly written"
                 };
-                crate::ui::failure!(
-                    "{}: could not write the log {}: {err}{note}",
-                    crate::NAME,
+                let text = format!(
+                    "could not write the log {}: {err}{note}",
                     crate::ui::shown(&self.path),
                     err = crate::ui::error_reason(&err)
                 );
+                crate::ui::failure!("{}: {text}", crate::NAME);
+                crate::document::error(Code::LogWriteFailed, Some(&self.path), text);
             }
         }
     }
@@ -309,25 +311,33 @@ impl Log {
 
 /// checks the log path before the confirmation, so a refusal costs no question. the file itself is
 /// created later by `Log::create`, which fails if it exists by then, and `check_location` runs again.
-pub fn check_path(log: &Path, targets: &[PathBuf]) -> Result<(), String> {
+pub fn check_path(log: &Path, targets: &[PathBuf]) -> Result<(), Refusal> {
     if fs::symlink_metadata(log).is_ok() {
-        return Err(format!(
-            "{}: the log file already exists, it is never overwritten",
-            crate::ui::shown(log)
+        return Err(Refusal::new(
+            Code::LogExists,
+            format!(
+                "{}: the log file already exists, it is never overwritten",
+                crate::ui::shown(log)
+            ),
         ));
     }
     if log.file_name().is_none() {
-        return Err(format!(
-            "{}: the log needs a file name",
-            crate::ui::shown(log)
+        return Err(Refusal::new(
+            Code::LogCreateFailed,
+            format!("{}: the log needs a file name", crate::ui::shown(log)),
         ));
     }
     check_location(log, targets)
 }
 
-fn check_location(log: &Path, targets: &[PathBuf]) -> Result<(), String> {
+/// a location that could not be read: the log is not created there.
+fn unreadable(shown: &str, err: io::Error) -> Refusal {
+    Refusal::new(Code::LogCreateFailed, format!("{shown}: {err}"))
+}
+
+fn check_location(log: &Path, targets: &[PathBuf]) -> Result<(), Refusal> {
     let shown = crate::ui::shown(log);
-    let chain = log_dir_chain(log).map_err(|err| format!("{shown}: {err}"))?;
+    let chain = log_dir_chain(log).map_err(|err| unreadable(&shown, err))?;
     check_directory_chain(&shown, &chain, targets, |_, path| directory_identity(path))
 }
 
@@ -337,14 +347,17 @@ fn check_directory_chain(
     chain: &[Identity],
     targets: &[PathBuf],
     identify: impl Fn(usize, &Path) -> io::Result<Option<Identity>>,
-) -> Result<(), String> {
+) -> Result<(), Refusal> {
     for (index, target) in targets.iter().enumerate() {
-        let id = identify(index, target)
-            .map_err(|err| format!("{}: {err}", crate::ui::shown(target)))?;
+        let id =
+            identify(index, target).map_err(|err| unreadable(&crate::ui::shown(target), err))?;
         if id.is_some_and(|id| chain.contains(&id)) {
-            return Err(format!(
-                "{shown}: the log would be erased with {}, choose another file",
-                crate::ui::shown(target)
+            return Err(Refusal::new(
+                Code::LogInsideTarget,
+                format!(
+                    "{shown}: the log would be erased with {}, choose another file",
+                    crate::ui::shown(target)
+                ),
             ));
         }
     }

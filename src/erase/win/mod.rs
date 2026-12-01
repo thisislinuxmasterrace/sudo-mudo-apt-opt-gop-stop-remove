@@ -117,10 +117,7 @@ fn erase_kind(
     if file_type.is_file() {
         return erase_file(path, opts).map(|()| false);
     }
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "not a regular file, directory or symbolic link",
-    ))
+    Err(super::special_file())
 }
 
 /// kind of an entry from its metadata, and its size: only regular files have one.
@@ -221,19 +218,11 @@ fn erase_dir_contents(
             Err(err) => {
                 if err.kind() == io::ErrorKind::Interrupted {
                     if !entry_path.is_dir() {
-                        crate::ui::failure!(
-                            "{}: {err}",
-                            crate::ui::shown(&entry_path),
-                            err = crate::ui::error_reason(&err)
-                        );
+                        super::entry_failed(&entry_path, &err);
                     }
                     return Err(err);
                 }
-                crate::ui::failure!(
-                    "{}: {err}",
-                    crate::ui::shown(&entry_path),
-                    err = crate::ui::error_reason(&err)
-                );
+                super::entry_failed(&entry_path, &err);
                 failed += 1;
             }
         }

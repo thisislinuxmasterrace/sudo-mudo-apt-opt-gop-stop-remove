@@ -8,6 +8,11 @@ pub(crate) use crate::storage::VolumeView;
 use crate::storage::{Compression, Encryption, Medium, Protection, SnapshotKind, VolumeEncryption};
 use crate::{json, storage};
 
+pub(crate) mod known_copies;
+pub(crate) mod not_checked;
+pub(crate) mod report;
+pub(crate) mod target;
+pub(crate) mod verdict;
 #[cfg(windows)]
 mod windows;
 
@@ -50,7 +55,8 @@ pub(crate) fn observe_storage(path: &Path) -> StorageObservation {
     }
 }
 
-/// how far an erase can be trusted for an object. an assessment is never better than weak.
+/// how far an erase can be trusted for one entry, in the 0.3 json and log records. it is never
+/// better than weak. the per-target levels in `verdict` keep the same rule: none is positive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verdict {
     /// removing a link changes the name only.

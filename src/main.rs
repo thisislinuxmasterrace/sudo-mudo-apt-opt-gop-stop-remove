@@ -32,6 +32,7 @@ mod cli;
 mod confirm;
 mod copies;
 mod device;
+mod document;
 mod entry;
 mod erase;
 mod explain;
@@ -91,16 +92,35 @@ const EXIT_NOT_CHECKED: u8 = 6;
 /// a second signal: the process exits at once.
 const EXIT_SECOND_SIGNAL: u8 = 130;
 
+// `--json` is looked for before anything else, so even the sudo refusal is a document.
+fn main() -> ExitCode {
+    document::start(document::asked(std::env::args_os()));
+    document::finish(run())
+}
+
 // the order of checks: sudo (1), the five words (2), every other usage error (2), the paths (1). so
 // a run without sudo gets no other answer, and every usage error is found before any change.
-fn main() -> ExitCode {
+fn run() -> ExitCode {
     if let Err(err) = invocation::check() {
-        crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
+        let text = crate::ui::error_reason(&err);
+        crate::ui::failure!("{NAME}: {text}");
+        document::error(err.code, None, text);
         return ExitCode::from(EXIT_STOPPED);
     }
-    let mut cli = cli::parse();
+    let mut cli = match cli::parse() {
+        Ok(cli) => cli,
+        Err(stop) => return stopped(stop),
+    };
     // an explanation changes nothing, so every later step treats it as a dry run.
     cli.dry_run |= cli.explain;
+    let mode = if cli.wipe_free.is_some() {
+        document::Mode::FreeSpace
+    } else {
+        document::Mode::Erase
+    };
+    document::set_mode(mode, cli.dry_run);
+    // without a question, the document carries what the human lines would say.
+    crate::ui::set_errors_only(cli.json && (cli.force || cli.dry_run));
     if let Err(code) = check_usage(&mut cli) {
         return code;
     }
@@ -112,7 +132,8 @@ fn main() -> ExitCode {
         force: cli.force,
         kill_holders: cli.kill_holders,
         allow_protected: cli.allow_protected,
-        quiet: cli.quiet,
+        // the progress line is not an error, so it goes with the rest of stderr.
+        quiet: cli.quiet || crate::ui::errors_only(),
         verify: cli.verify,
     };
 
@@ -129,7 +150,10 @@ fn main() -> ExitCode {
                 given.extend(read);
             }
             Err(err) => {
-                crate::ui::failure!("{NAME}: {err}", err = crate::ui::error_reason(&err));
+                let text = crate::ui::error_reason(&err);
+                crate::ui::failure!("{NAME}: {text}");
+                let list = (source.as_os_str() != "-").then_some(source.as_path());
+                document::error(document::Code::ListUnreadable, list, text);
                 return ExitCode::from(EXIT_STOPPED);
             }
         }
@@ -155,10 +179,53 @@ fn main() -> ExitCode {
         // is input like the paths themselves, so this is a stop (1), not a usage error.
         None if paths.is_empty() => {
             crate::ui::failure!("{NAME}: no paths were given");
+            document::error(document::Code::NoPaths, None, "no paths were given");
             ExitCode::from(EXIT_STOPPED)
         }
         None => run_erase(&paths, &cli, &opts),
     }
+}
+
+/// the arguments gave no run: prints why, as before, and records it for the document. help goes
+/// out as text and ends the process; with `--json` the version is the document itself.
+fn stopped(stop: cli::Stop) -> ExitCode {
+    match stop {
+        cli::Stop::WrongWords => {
+            eprintln!("{NAME}: {}. help: `{}`", cli::WRONG_WORDS, cli::HELP);
+            document::error_with_help(
+                document::Code::WrongWords,
+                None,
+                cli::WRONG_WORDS,
+                cli::HELP,
+            );
+            ExitCode::from(EXIT_USAGE)
+        }
+        cli::Stop::Clap(err) if !err.use_stderr() => {
+            if err.kind() == clap::error::ErrorKind::DisplayVersion && document::wanted() {
+                document::set_mode(document::Mode::Version, false);
+                return ExitCode::from(EXIT_DONE);
+            }
+            err.exit()
+        }
+        cli::Stop::Clap(err) => {
+            let text = cli::usage_text(&err);
+            eprint!("{text}");
+            document::error_with_help(
+                document::Code::Usage,
+                None,
+                cli::usage_message(&text),
+                cli::HELP,
+            );
+            ExitCode::from(u8::try_from(err.exit_code()).unwrap_or(EXIT_USAGE))
+        }
+    }
+}
+
+/// a usage error clap cannot find: printed and recorded, exit code 2.
+fn usage(code: document::Code, message: &str) -> Result<(), ExitCode> {
+    crate::ui::failure!("{NAME}: {message}");
+    document::error(code, None, message);
+    Err(ExitCode::from(EXIT_USAGE))
 }
 
 /// the usage errors that clap cannot find, all before any path is looked at (exit code 2). adds the
@@ -166,30 +233,37 @@ fn main() -> ExitCode {
 fn check_usage(cli: &mut cli::Cli) -> Result<(), ExitCode> {
     if cli.zero {
         let Some(passes) = cli.passes.checked_add(1) else {
-            crate::ui::failure!("{NAME}: --zero needs room for one extra pass; reduce --passes");
-            return Err(ExitCode::from(EXIT_USAGE));
+            return usage(
+                document::Code::Usage,
+                "--zero needs room for one extra pass; reduce --passes",
+            );
         };
         cli.passes = passes;
     }
 
     if !cfg!(windows) && cli.kill_holders {
-        crate::ui::failure!("{NAME}: --kill-holders is only supported on windows");
-        return Err(ExitCode::from(EXIT_USAGE));
+        return usage(
+            document::Code::Usage,
+            "--kill-holders is only supported on windows",
+        );
     }
 
     // the question after the list would read stdin, which the list has already used up.
     if cli.files_from.as_deref() == Some(Path::new("-")) && !cli.force && !cli.dry_run {
-        crate::ui::failure!(
-            "{NAME}: reading the list from stdin needs -f: the answer to the question cannot come from stdin"
+        return usage(
+            document::Code::NeedsYes,
+            "reading the list from stdin needs -f: the answer to the question cannot come from stdin",
         );
-        return Err(ExitCode::from(EXIT_USAGE));
     }
 
     // an answer is never read from a pipe, and a question is never asked where nobody sees it.
     if !cli.force && !cli.dry_run && !prompt::can_ask() {
-        return Err(crate::ui::report(&no_terminal(Help::fix(Message::text(
-            "add -f to erase without a question, or --dry-run to only look",
-        )))));
+        return Err(crate::ui::report(
+            document::Code::NeedsTerminal,
+            &no_terminal(Help::fix(Message::text(
+                "add -f to erase without a question, or --dry-run to only look",
+            ))),
+        ));
     }
     Ok(())
 }

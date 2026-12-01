@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use rand::Rng;
 
+use crate::document::{Code, Refusal};
 use crate::erase::check_interrupted;
 
 pub(crate) const SEED_LEN: usize = 32;
@@ -113,10 +114,11 @@ pub(crate) fn check_ranges(
             "verify failed: contents differ after the last pass",
         )),
         Err(err) if err.kind() == io::ErrorKind::Interrupted => Err(err),
-        Err(err) => Err(io::Error::new(
-            err.kind(),
+        Err(err) => Err(Refusal::new(
+            Code::ReadBackFailed,
             format!("verify could not read the file back: {err}"),
-        )),
+        )
+        .into_io_kind(err.kind())),
     }
 }
 

@@ -6,6 +6,7 @@ mod crypt;
 pub(crate) mod facts;
 mod flash;
 mod fs_name;
+mod layers;
 #[cfg(target_os = "linux")]
 pub(crate) mod mountinfo;
 mod placeholder;
@@ -15,7 +16,10 @@ mod volume;
 
 use std::path::{Path, PathBuf};
 
+use crate::document::Code;
+
 pub(crate) use compression::Compression;
+pub(crate) use compression::compressed_in;
 #[cfg(target_os = "linux")]
 pub(crate) use compression::detect as assessment_compression;
 pub(crate) use crypt::Encryption;
@@ -26,6 +30,8 @@ pub(crate) use crypt::detect_for_mount as encryption_for_mount;
 #[cfg(target_os = "linux")]
 pub(crate) use crypt::encrypted_file;
 pub(crate) use flash::Medium;
+#[cfg(target_os = "linux")]
+pub(crate) use flash::block_dir;
 use flash::is_flash;
 #[cfg(target_os = "linux")]
 pub(crate) use flash::medium as assessment_medium;
@@ -37,7 +43,10 @@ pub(crate) use flash::untrusted_reason as untrusted_medium_reason;
 pub(crate) use fs_name::filesystem_name as assessment_filesystem;
 pub(crate) use fs_name::filesystem_name;
 pub(crate) use fs_name::opened_filesystem_name;
-use fs_name::remote_drive;
+pub(crate) use fs_name::remote_drive;
+pub(crate) use layers::Layers;
+#[cfg(target_os = "linux")]
+pub(crate) use layers::below as layers_below;
 pub(crate) use placeholder::{
     PlaceholderFlags, PlaceholderKind, placeholder_advice, placeholder_kind, placeholder_of,
     placeholder_warning,
@@ -166,15 +175,25 @@ fn wipe_refusal_for(kind: Kind) -> Option<&'static str> {
     }
 }
 
-/// why filling the filesystem behind this directory is refused.
-pub(crate) fn opened_wipe_refusal(file: &std::fs::File, remote: bool) -> Option<&'static str> {
+/// why filling the filesystem behind this directory is refused, with the json code of the reason.
+pub(crate) fn opened_wipe_refusal(
+    file: &std::fs::File,
+    remote: bool,
+) -> Option<(Code, &'static str)> {
     if remote {
-        return Some(REFUSE_NETWORK);
+        return Some((Code::RemoteDrive, REFUSE_NETWORK));
     }
-    match fs_name::opened_filesystem_name(file) {
-        Some(name) => wipe_refusal_for(classify(&name)),
-        None => Some(REFUSE_UNKNOWN),
-    }
+    let Some(name) = fs_name::opened_filesystem_name(file) else {
+        return Some((Code::UnknownFilesystem, REFUSE_UNKNOWN));
+    };
+    let kind = classify(&name);
+    let code = match kind {
+        Kind::Network => Code::NetworkFilesystem,
+        Kind::Memory => Code::MemoryFilesystem,
+        Kind::FuseOrUnknown if name.starts_with("fuse") => Code::FuseFilesystem,
+        _ => Code::UnknownFilesystem,
+    };
+    wipe_refusal_for(kind).map(|reason| (code, reason))
 }
 
 /// the warnings for one path, without the path.

@@ -4,6 +4,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::document::{Code, Refusal};
+
 #[cfg(unix)]
 pub(crate) mod unix;
 #[cfg(windows)]
@@ -20,41 +22,43 @@ pub fn validate_target(
     path: &Path,
     recursive: bool,
     allow_protected: bool,
-) -> Result<bool, String> {
-    let meta =
-        fs::symlink_metadata(path).map_err(|err| format!("{}: {err}", crate::ui::shown(path)))?;
+) -> Result<bool, Refusal> {
+    let refuse = |code, reason: &dyn std::fmt::Display| {
+        Refusal::new(code, format!("{}: {reason}", crate::ui::shown(path)))
+    };
+    let unreadable = |err: io::Error| refuse(Code::of_io(&err, Code::Io), &err);
+    let meta = fs::symlink_metadata(path).map_err(unreadable)?;
     let file_type = meta.file_type();
 
     if path.file_name().is_none() {
-        return Err(format!(
-            "{}: refusing to erase '.', '..' or a filesystem root",
-            crate::ui::shown(path)
+        return Err(refuse(
+            Code::FilesystemRoot,
+            &"refusing to erase '.', '..' or a filesystem root",
         ));
     }
     if file_type.is_dir() && !recursive {
-        return Err(format!(
-            "{}: is a directory (use -r to erase directories)",
-            crate::ui::shown(path)
+        return Err(refuse(
+            Code::IsDirectory,
+            &"is a directory (use -r to erase directories)",
         ));
     }
     if !file_type.is_dir() && !file_type.is_file() && !file_type.is_symlink() {
-        return Err(format!(
-            "{}: not a regular file, directory or symbolic link",
-            crate::ui::shown(path)
+        return Err(refuse(
+            Code::SpecialFile,
+            &"not a regular file, directory or symbolic link",
         ));
     }
 
-    let location = location_of(path, file_type.is_symlink())
-        .map_err(|err| format!("{}: {err}", crate::ui::shown(path)))?;
+    let location = location_of(path, file_type.is_symlink()).map_err(unreadable)?;
     if !is_protected(&location) {
         return Ok(false);
     }
     if allow_protected {
         return Ok(true);
     }
-    Err(format!(
-        "{}: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)",
-        crate::ui::shown(path)
+    Err(refuse(
+        Code::ProtectedPath,
+        &"refusing to erase a protected system path (--i-know-what-i-am-doing allows it)",
     ))
 }
 
@@ -65,14 +69,22 @@ pub fn validate_target(
 /// a symlink to a directory is accepted: only the filesystem behind it is used, nothing is removed.
 /// unix checks the retained directory descriptor instead (`safety::unix::check_wipe`).
 #[cfg(test)]
-pub fn validate_wipe_dir(path: &Path, allow_protected: bool) -> Result<bool, String> {
+pub fn validate_wipe_dir(path: &Path, allow_protected: bool) -> Result<bool, Refusal> {
+    let unreadable = |err: io::Error| {
+        Refusal::new(
+            Code::of_io(&err, Code::Io),
+            format!("{}: {err}", crate::ui::shown(path)),
+        )
+    };
     // follows a symlink on purpose: the filesystem behind the link is the one that gets filled.
-    let meta = fs::metadata(path).map_err(|err| format!("{}: {err}", crate::ui::shown(path)))?;
+    let meta = fs::metadata(path).map_err(unreadable)?;
     if !meta.is_dir() {
-        return Err(format!("{}: not a directory", crate::ui::shown(path)));
+        return Err(Refusal::new(
+            Code::NotADirectory,
+            format!("{}: not a directory", crate::ui::shown(path)),
+        ));
     }
-    let location =
-        fs::canonicalize(path).map_err(|err| format!("{}: {err}", crate::ui::shown(path)))?;
+    let location = fs::canonicalize(path).map_err(unreadable)?;
     validate_wipe_location(path, &location, allow_protected)
 }
 
@@ -81,11 +93,14 @@ pub(crate) fn validate_wipe_location(
     path: &Path,
     location: &Path,
     allow_protected: bool,
-) -> Result<bool, String> {
+) -> Result<bool, Refusal> {
     if location.parent().is_none() {
-        return Err(format!(
-            "{}: refusing to fill a filesystem root",
-            crate::ui::shown(path)
+        return Err(Refusal::new(
+            Code::FilesystemRoot,
+            format!(
+                "{}: refusing to fill a filesystem root",
+                crate::ui::shown(path)
+            ),
         ));
     }
     if !is_system_protected(location) {
@@ -94,9 +109,12 @@ pub(crate) fn validate_wipe_location(
     if allow_protected {
         return Ok(true);
     }
-    Err(format!(
-        "{}: refusing to fill a protected system path (--i-know-what-i-am-doing allows it)",
-        crate::ui::shown(path)
+    Err(Refusal::new(
+        Code::ProtectedPath,
+        format!(
+            "{}: refusing to fill a protected system path (--i-know-what-i-am-doing allows it)",
+            crate::ui::shown(path)
+        ),
     ))
 }
 
@@ -417,9 +435,11 @@ mod tests {
         let err = validate_target(&path, false, true).unwrap_err();
 
         assert!(
-            err.ends_with(": not a regular file, directory or symbolic link"),
+            err.text
+                .ends_with(": not a regular file, directory or symbolic link"),
             "{err}"
         );
+        assert_eq!(err.code, Code::SpecialFile);
         assert!(fs::symlink_metadata(&path).unwrap().file_type().is_socket());
     }
 

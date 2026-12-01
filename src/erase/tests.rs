@@ -305,15 +305,32 @@ fn a_file_with_no_local_data_loses_only_its_name() {
     );
 }
 
+/// runs `action` while every renamed entry reports the dataless flag, which only the kernel sets.
+#[cfg(unix)]
+fn with_dataless_flag<T>(action: impl FnOnce() -> T) -> T {
+    struct Reset;
+
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            super::unix::FLAGGED.set(false);
+        }
+    }
+
+    super::unix::FLAGGED.set(true);
+    let _reset = Reset;
+    action()
+}
+
 /// with materialization off, macos fails the open of a dataless file instead of downloading it.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 #[test]
 fn a_dataless_open_failure_removes_only_the_name() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_file(dir.path(), "data", b"evicted");
     super::take_placeholders();
 
-    let (result, text) = erase_logged_with_failure(&path, "openat", 1, libc::EDEADLK);
+    let (result, text) =
+        with_dataless_flag(|| erase_logged_with_failure(&path, "openat", 1, libc::EDEADLK));
 
     assert!(!result.unwrap());
     assert!(!path.exists());
@@ -321,6 +338,26 @@ fn a_dataless_open_failure_removes_only_the_name() {
     assert_eq!(super::take_placeholders(), 1);
     assert!(text.contains("\"passes\":0,\"result\":\"ok\""), "{text}");
     assert!(text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
+}
+
+/// the same error on an entry without the dataless flag proves nothing: the file is kept.
+#[cfg(unix)]
+#[test]
+fn an_unflagged_deadlock_error_keeps_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = b"local data";
+    let path = write_file(dir.path(), "data", data);
+    super::take_placeholders();
+
+    let (result, text) = erase_logged_with_failure(&path, "openat", 1, libc::EDEADLK);
+
+    let err = result.unwrap_err();
+    assert!(err.to_string().ends_with(", the file is kept"), "{err}");
+    assert_eq!(fs::read(&path).unwrap(), data);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert_eq!(super::take_placeholders(), 0);
+    assert!(text.contains("\"result\":\"error\""), "{text}");
+    assert!(!text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
 }
 
 /// elsewhere the same error is an ordinary failure that keeps the file.

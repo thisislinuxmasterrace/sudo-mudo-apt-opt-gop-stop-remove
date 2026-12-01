@@ -498,8 +498,15 @@ fn erase_file_at(
         )
     });
     let handled = match handled {
-        // with materialization off, the open of a dataless file fails instead of downloading it.
-        Err(err) if !opened && is_no_local_data(&err) => Ok(Handled::NameOnly),
+        // with materialization off, the open of a dataless file fails instead of downloading it. the
+        // error alone proves nothing: the entry must also still report the dataless flag.
+        Err(err)
+            if !opened
+                && err.raw_os_error() == Some(libc::EDEADLK)
+                && is_dataless_at(parent, &hidden, st) =>
+        {
+            Ok(Handled::NameOnly)
+        }
         handled => handled,
     }
     .map_err(|err| keep_partly_overwritten(parent, name, &hidden, shown, err))?;
@@ -525,9 +532,35 @@ fn without_materializing<T>(action: impl FnOnce() -> T) -> T {
     action()
 }
 
-/// the error an open of a dataless file returns while materialization is off.
-fn is_no_local_data(err: &io::Error) -> bool {
-    cfg!(target_os = "macos") && err.raw_os_error() == Some(libc::EDEADLK)
+#[cfg(test)]
+thread_local! {
+    /// only the kernel sets the dataless flag, so tests make every renamed entry report it.
+    pub(super) static FLAGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// whether the renamed entry is still the walked one and reports the macos dataless flag, read again
+/// by name.
+fn is_dataless_at(parent: &File, hidden: &CStr, st: &FileStat) -> bool {
+    #[cfg(test)]
+    if FLAGGED.get() {
+        return true;
+    }
+    dataless_flag_at(parent, hidden, st)
+}
+
+#[cfg(target_os = "macos")]
+fn dataless_flag_at(parent: &File, hidden: &CStr, st: &FileStat) -> bool {
+    matches!(
+        fstatat(parent, hidden, AtFlags::AT_SYMLINK_NOFOLLOW),
+        Ok(now) if now.st_dev == st.st_dev
+            && now.st_ino == st.st_ino
+            && crate::storage::facts::is_dataless(now.st_flags)
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn dataless_flag_at(_parent: &File, _hidden: &CStr, _st: &FileStat) -> bool {
+    false
 }
 
 /// whether the open file reports no local data: the macos dataless flag, read from the descriptor.

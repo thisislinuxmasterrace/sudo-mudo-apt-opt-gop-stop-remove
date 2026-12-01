@@ -2,7 +2,7 @@
 
 publish in order: github release, crates.io, npm, then homebrew and scoop, then winget and the aur. ci creates only the github release; publish the rest manually. replace `X.Y.Z` with the version (for example `0.2.0-rc.1` for a prerelease).
 
-run the tag and publishing commands from a machine authenticated with github, crates.io and npm. every release goes to the first five channels; winget and the aur get stable versions only. release binaries are unsigned; macos notarization and windows authenticode are not configured.
+run the tag and publishing commands from a machine authenticated with github, crates.io and npm. stable versions go to all seven channels; a prerelease goes only to the github release, crates.io and npm (`--tag next`). release binaries are unsigned; macos notarization and windows authenticode are not configured.
 
 ## 0. prerequisites
 
@@ -60,7 +60,7 @@ sudo mudo apt opt gop stop remove --version
 
 ## 6. homebrew and scoop
 
-download the workflow's `packaging` artifact with `gh run download <run-id> -n packaging`, or render it with `.github/scripts/render-packaging.sh vX.Y.Z`.
+download the workflow's `packaging` artifact with `gh run download <run-id> -n packaging -D packaging-out`, or render it with `.github/scripts/render-packaging.sh vX.Y.Z`. both put the files in `packaging-out/`.
 
 copy the `.rb` file to `Formula/` in `archhaze24/homebrew-tap` and the `.json` file to `bucket/` in `archhaze24/scoop-bucket`, commit and push. check with `brew install archhaze24/tap/sudo-mudo-apt-opt-gop-stop-remove` and `scoop bucket add archhaze24 https://github.com/archhaze24/scoop-bucket && scoop install sudo-mudo-apt-opt-gop-stop-remove`. skip this step for a prerelease. the templates are in `packaging/`.
 

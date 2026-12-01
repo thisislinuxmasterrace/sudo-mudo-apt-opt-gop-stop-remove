@@ -29,22 +29,26 @@ usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
 | `-h`, `--help` | | print help (`-h` short, `--help` long) |
 | `-V`, `--version` | | print the version |
 
-combinations that are argument errors (exit code 2): `--json` without `--dry-run`, `--explain` together with `--json`, `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-f` (unless `--dry-run`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--json`, `--log` or `--verify`.
+combinations that are argument errors (exit code 2): `--json` without `--dry-run`, `--explain` together with `--json`, `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-f` (unless `--dry-run`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--json`, `--log` or `--verify`. a run that would ask its question (no `-f`, no `--dry-run`) when stdin or stderr is not a terminal is a usage error too.
 
 ## exit codes
 
+each code has one meaning in every mode. the checks run in this order: sudo (1), the five words (2), every other usage error (2), then the paths (1), so every usage error is found before anything changes. the difference between 1, 2, 3 and 4 is what a script needs most: 1 to 3 leave the data as it was, 4 means something was changed.
+
 | code | meaning |
 | --- | --- |
-| 0 | everything was erased; a dry run (also with `--json` or `--explain`); `--wipe-free` finished; `--help` or `--version`; directories kept because of `--exclude` |
-| 1 | refused or failed before anything was erased: a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--verify` or `-r` on a device, `--wipe-free` on a file or on a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given |
-| 2 | bad command line: an unknown flag, no paths, `-n 0`, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows |
-| 3 | declined: an answer other than `y` or `yes`, no input, a wrong name for a large erase, the same for `--wipe-free`, a device run without a terminal, a wrong device path. also a signal that arrives before anything in the first path is changed (on windows: before the first path starts; `aborted` is printed), `-f` included |
-| 4 | not finished: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, a declined reboot-deletion or lock-holder question, and `-f` leaving a locked file), a log line could not be written, a `--verify` mismatch, a file that changed size during the overwrite (kept under its name), `--wipe-free` wrote nothing, failed or stopped because a pass wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
+| 0 | done: everything was erased; a dry run (also with `--json` or `--explain`); `--wipe-free` finished; `--help` or `--version`; directories kept because of `--exclude` |
+| 1 | stopped, nothing changed: no sudo; a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--verify` or `-r` on a device, `--wipe-free` on a file or on a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given, a log that could not be created after the answer |
+| 2 | bad usage, found before any change: an unknown flag, a wrong command word, no paths, `-n 0`, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows, a question that cannot be asked because stdin or stderr is not a terminal (for a device, also with `-f`) |
+| 3 | not confirmed, nothing changed: an answer other than `y` or `yes`, end of input (`nothing was erased (no answer)`), a wrong name for a large erase or a wrong device path, the same for `--wipe-free`; a signal at the question or before anything is changed, `-f` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
+| 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-f` leaving a locked file), a declined windows question after something was changed, a log line could not be written, a `--verify` mismatch, a file that changed size during the overwrite (kept under its name), `--wipe-free` wrote nothing, failed or stopped because a pass wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
 | 130 | a second ctrl+c, sigterm or sighup: the tool exits at once without restoring the name of the file being erased |
+
+other codes are not used now; treat an unknown code as a failure.
 
 in human output, names with control characters or bidi overrides are shown escaped; json and the log keep the real name.
 
-with `-f` there is no question, so code 3 cannot come from a declined question. signals before erasure use default handling. windows questions during an erase are interruptible; a native sudo wrapper can return its own console-termination status. see [interrupts](usage.md#interrupts).
+with `-f` there is no question, so code 3 comes only from a signal before the first change. the walk that counts the preview keeps the default signal handling; the handlers are installed just before the question. windows questions during an erase are interruptible; a native sudo wrapper can return its own console-termination status. see [interrupts](usage.md#interrupts).
 
 ## exclude globs
 

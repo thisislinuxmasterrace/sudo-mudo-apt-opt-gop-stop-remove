@@ -62,3 +62,4 @@ fifos, sockets and character devices are refused when named, and listed as `othe
 
 - `--i-know-what-i-am-doing` lifts the protected-path refusal (a warning is printed every time), the hard-link rule under root and, for devices, the refusals listed in [devices](devices.md#refusals). it never lifts the filesystem root (`/` on unix), mount-point targets, or the confirmation of a device erase.
 - `-f` skips questions only. it does not lift any refusal.
+- a question is asked only when stdin and stderr are both terminals, so an answer never comes from a pipe and a question never goes where nobody sees it. without them, a run that would ask stops before it looks at the paths (exit code 2). a signal at the question, or later but before anything is changed, ends the run with nothing erased (exit code 3).

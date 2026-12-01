@@ -4,6 +4,14 @@ all notable changes are listed here. the format follows [keep a changelog](https
 
 ## [Unreleased]
 
+### changed
+
+- a question is asked only when stdin and stderr are both terminals, and an answer is never read from a pipe. without them, a run without `-f` or `--dry-run` stops before it looks at the paths: `error: cannot ask the question: stdin or stderr is not a terminal`, exit code 2. a device run without a terminal also ends with 2 instead of 3.
+- the interrupt handlers are installed before the question. ctrl+c, sigterm or sighup there (on windows ctrl+c, ctrl+break or closing the console) prints `nothing was erased` and exits with 3 instead of ending the process at once. a signal that arrives before the first change wins over a typed `y`.
+- a declined question prints `nothing was erased`, end of input `nothing was erased (no answer)` and a wrong name `the name did not match; nothing was erased`, instead of `aborted, nothing was erased.`
+- every exit code has one meaning: 1 stopped with nothing changed, 2 bad usage found before any change, 3 not confirmed with nothing changed, 4 not finished with something changed. every usage error is found before the paths are checked.
+- windows: a declined lock-holder or reboot-deletion question stops the run like an interrupt. the file is kept, nothing after it is touched, and the exit code is 3 when nothing was changed yet, otherwise 4. an interrupt before anything is changed ends with 3 also after the erase has started.
+
 ## [0.3.0] - 2026-12-01
 
 ### added

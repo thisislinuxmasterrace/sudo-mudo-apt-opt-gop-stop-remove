@@ -32,7 +32,7 @@ after checks, the device is opened with `O_EXCL`; a busy device is refused with 
 
 ## confirmation
 
-type the exact device path as named. `-f` cannot skip this question; non-terminal stdin or a wrong answer exits with code 3 before writing. `--dry-run` needs no terminal.
+type the exact device path as named. `-f` cannot skip this question. stdin or stderr that is not a terminal stops the run with code 2, a wrong path (`the device path did not match; nothing was erased`) with code 3, both before writing. `--dry-run` needs no terminal.
 
 ## how it writes
 

@@ -45,14 +45,21 @@ on a terminal, headings are cyan, warnings yellow, errors red and results green.
 
 ## confirmation
 
-without `-f` the tool lists the first 20 paths (then `... and N more`) and asks for `y` or `yes`. anything else, or no input, ends the run with exit code 3 and `aborted, nothing was erased.`
+without `-f` the tool lists the first 20 paths (then `... and N more`) and asks for `y` or `yes`. anything else ends the run with exit code 3 and `nothing was erased`; end of input (ctrl+d) prints `nothing was erased (no answer)`.
+
+the question is asked only when stdin and stderr are both terminals. an answer is never read from a pipe, and a question is never asked where nobody sees it (`2>/dev/null`). without them, a run without `-f` or `--dry-run` stops before it looks at the paths, with exit code 2:
+
+```
+error: cannot ask the question: stdin or stderr is not a terminal
+  help: add -f to erase without a question, or --dry-run to only look
+```
 
 with `-r`, a path over 1000 objects or 10 GiB requires its exact last name component instead of `y`.
 
 - the limits are checked for each path. when only the whole run is above them, the path with the most objects is asked.
 - when not every path is named, `continue?` follows.
 - spaces at both ends of what is typed are removed, so a name that starts or ends with a space cannot be confirmed.
-- end of input or a wrong name: exit code 3.
+- end of input or a wrong name (`the name did not match; nothing was erased`): exit code 3.
 
 `-f` skips every question: this confirmation, the strict one, the windows lock-holder question and the reboot-deletion question. warnings are still printed. `-f` never lifts a refusal: see [safety](safety.md).
 
@@ -78,24 +85,27 @@ for unused volume space, see [wipe-free](wipe-free.md). a [log](reference.md#log
 
 ## in scripts
 
-cron and ci have no terminal, so they need `-f`. `-q` keeps only warnings about the paths and errors. branch on the exit code:
+cron and ci have no terminal, so they need `-f`; without it the run stops with exit code 2 before it looks at the paths. `-q` keeps only warnings about the paths and errors. branch on the exit code:
 
 ```sh
 sudo mudo apt opt gop stop remove -q -f -r /srv/scratch/old-run
 case $? in
   0) echo erased ;;
+  1|2|3) echo "stopped, nothing was changed" ;;
   4) echo "not everything was erased" ;;
-  *) echo "refused or failed" ;;
+  *) echo "failed" ;;
 esac
 ```
 
-codes and formats: [reference](reference.md). when stdin is not a terminal and a question gets no answer, the tool says to use `-f`.
+codes and formats: [reference](reference.md).
 
 ## interrupts
 
-the handlers are installed only while an erase runs, after the initial confirmation. at that initial question, ctrl+c kills the process at once and nothing is erased.
+the handlers are installed just before the question (with `-f`, before the erase). the walk that counts the preview comes earlier: ctrl+c there ends the process at once, and nothing is erased.
 
-during an erase, the first ctrl+c, sigterm or sighup (a closing terminal) stops the write loops at the next write. the file being overwritten gets its name back (on unix only through an exclusive rename, see [safety](safety.md#paths-and-symlinks); on windows when the rename worked), but its contents may already be partly overwritten. closing the console window on windows waits up to four seconds for this stop. `interrupted: ...` is printed, paths not reached are not touched, and the run ends with exit code 4. a signal before anything in the first path is changed ends with `aborted` and exit code 3: on unix that includes the hard-link inventory of a tree under root, on windows only the time before the first path starts; on a later path, that path is reported as not erased.
+at the question, a ctrl+c, sigterm or sighup (on windows ctrl+c, ctrl+break or closing the console) moves to a new line, prints `nothing was erased` and ends the run with exit code 3. the signal is checked after the answer is read, so a signal that arrived before the first change wins over a typed `y`.
+
+during an erase, the first ctrl+c, sigterm or sighup (a closing terminal) stops the write loops at the next write. the file being overwritten gets its name back (on unix only through an exclusive rename, see [safety](safety.md#paths-and-symlinks); on windows when the rename worked), but its contents may already be partly overwritten. closing the console window on windows waits up to four seconds for this stop. `interrupted: ...` is printed, paths not reached are not touched, and the run ends with exit code 4. a signal before anything in the first path is changed ends with `nothing was erased` and exit code 3, on unix also during the hard-link inventory of a tree under root; on a later path, that path is reported as not erased.
 
 a second signal exits at once with code 130 and does not restore the name, so a file can stay under its hidden name. a kill or a power loss has the same result, and a directory can be left partly erased under its original name.
 
@@ -103,9 +113,9 @@ a second signal exits at once with code 130 and does not restore the name, so a 
 
 a file held open by another program is not erased by default.
 
-- `--kill-holders` closes the programs that hold the file. it asks first unless `-f` is given. the tool asks the windows restart manager to shut the holders down and forces it when they do not close (`RmForceShutdown`), so services among them are stopped too. the holders are listed again just before closing: if a program that was not shown in the question holds the file by then (a listed program is matched by its process identity, so a reused process id counts as not shown), nothing is closed (a listed program that has exited meanwhile does not matter), the file is kept and the run ends with exit code 4. that check and the closing are separate steps, so a program that opens the file in between can be closed too. if the question is declined, the file is not erased and the run ends with exit code 4.
+- `--kill-holders` closes the programs that hold the file. it asks first unless `-f` is given. the tool asks the windows restart manager to shut the holders down and forces it when they do not close (`RmForceShutdown`), so services among them are stopped too. the holders are listed again just before closing: if a program that was not shown in the question holds the file by then (a listed program is matched by its process identity, so a reused process id counts as not shown), nothing is closed (a listed program that has exited meanwhile does not matter), the file is kept and the run ends with exit code 4. that check and the closing are separate steps, so a program that opens the file in between can be closed too. if the question is declined or gets no answer, the file is kept and the run stops as on an interrupt: nothing after it is touched, and the exit code is 3 when nothing was changed yet, otherwise 4.
 - after holders close, the overwrite uses the size of the file opened on retry.
 - ctrl+c during either windows question ends the wait for input and stops the operation before closing holders or scheduling reboot deletion. an interrupt observed after an answer also prevents the action; signal delivery and the action are not atomic.
-- if the file still cannot be deleted after its contents are erased, the tool asks whether to delete it at the next reboot. with `-f` nothing is scheduled and the file stays; a declined question leaves it in place too. both end with exit code 4.
+- if the file still cannot be deleted after its contents are erased, the tool asks whether to delete it at the next reboot. with `-f` nothing is scheduled, the file stays and the run goes on. a declined question leaves it in place too and stops the run as on an interrupt. both end with exit code 4, since the contents are already erased.
 
 `--kill-holders` outside windows is an argument error (exit code 2). the lock scenarios run in a windows 11 virtual machine under native sudo; hosted ci runners lack native sudo and skip them. they have not been tested on real windows hardware; see [verification limits](guarantees-and-limits.md#what-is-not-verified).

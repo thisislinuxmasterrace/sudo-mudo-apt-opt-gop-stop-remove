@@ -31,6 +31,8 @@ cargo clippy --all-targets --target aarch64-apple-darwin -- -D warnings
 
 tests erase data. run them in a throwaway container or vm, never against real data. unix integration tests use genuine sudo and the runner above. some tests require unix or linux; root is needed for the root hard-link branch. use an ext4 image, for example through `fuse2fs`, to check in-place overwrites; copy-on-write filesystems cannot prove them.
 
+the tool asks its question only when stdin and stderr are terminals, so a test that answers it runs the binary on a pseudo-terminal: `tests/common/terminal.rs` (unix) types each answer once its question appears and returns what the terminal showed, the echo included.
+
 windows hosted ci runs unit and direct-invocation refusal tests. positive cli integration needs native sudo, which hosted runners lack: run it in a [windows vm](#windows-vm). no tests erase a real block device: ci tests device functions and refusals only.
 
 ### fast linux vm checks
@@ -49,7 +51,7 @@ the runner sets the temp directory after sudo and makes mount setup failures fai
 
 ### golden output
 
-`tests/output_golden/` holds the exact cli output per platform: `linux.json` (checked by `cargo test`), `macos.json` (hosted macos ci) and `windows.json` (the [windows vm](#windows-vm)). the macos and windows corpora store the `--version` number as `<version>`; linux checks the exact version. a change to user-facing output updates every platform whose output changed. set `MUDO_GOLDEN_BLESS=1` to write the actual output instead of comparing, then review the diff:
+`tests/output_golden/` holds the exact cli output per platform: `linux.json` (checked by `cargo test`), `macos.json` (hosted macos ci) and `windows.json` (the [windows vm](#windows-vm)). the macos and windows corpora store the `--version` number as `<version>`; linux checks the exact version. a pipe never answers the question, so the question cases stop with exit code 2 there; linux also runs every case with stdin and stderr on one terminal, and macos runs its question cases that way (`decline-terminal`, `wipe-decline-terminal`). a change to user-facing output updates every platform whose output changed. set `MUDO_GOLDEN_BLESS=1` to write the actual output instead of comparing, then review the diff:
 
 - linux: `cargo --config "target.$host.runner=['sudo','-n','MUDO_GOLDEN_BLESS=1','TMPDIR=/var/tmp']" test --locked --test output_golden`
 - macos: a failed ci comparison uploads the `macos-golden-actual` artifact; `gh run download <run id> -n macos-golden-actual -D tests/output_golden`
@@ -81,7 +83,7 @@ run by hand or by a ci job, outside `cargo test`:
 | `npm/tests.mjs` | offline release archive, package and launcher checks (needs node, python 3, tar and unzip) | `node --test npm/tests.mjs` |
 | `tests/windows/locks.ps1` | locked-file scenarios on windows, including unicode paths, json logging, a holder that shares delete and read-only files (needs pwsh 7+ and native sudo; touches only a fresh temp directory) | `tests/windows/vm/run.sh`, the `windows locks` workflow when the runner has native sudo, or `pwsh -File tests/windows/locks.ps1 -Binary <path>` |
 | `tests/windows/fat32.ps1` | free-space wipe on disposable 128 mib and 5 gib fat32 virtual disks (administrator, vm only) | `tests/windows/vm/run.sh` |
-| `tests/output_golden/macos.py capture\|check [--actual <path>] <binary> <corpus>` | exact macos pipe output through sudo, with and without `-q` | the macos ci job |
+| `tests/output_golden/macos.py capture\|check [--actual <path>] <binary> <corpus>` | exact macos pipe output through sudo, with and without `-q`, and the questions on a terminal | the macos ci job |
 | `tests/output_golden/windows.ps1` | exact windows pipe output through native sudo, with and without `-q` (vm only) | `tests/windows/vm/run.sh` |
 | `tests/windows/vm/run.sh` | every windows check above plus the windows unit tests, in a local windows vm; `MUDO_GOLDEN_BLESS=1` rewrites `windows.json` | see [windows vm](#windows-vm) |
 | `tests/network/network_fs.sh <binary> <mount dir> <nfs\|cifs>` | a file on a network mount gets the warning and is still erased; `--wipe-free` there is refused | the manual `network filesystems` workflow (linux, root) |

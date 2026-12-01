@@ -121,13 +121,15 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         .map(|warning| format!("warning: {warning}"))
         .collect();
 
-    // counting walks the whole tree, so it only happens when someone is going to read it.
+    // counting walks the whole tree, so it only happens when someone is going to read it. only the
+    // json and the advice show the assessment of each entry.
     let counted = if cli.dry_run || !cli.force {
         Some(preview::summarize(
             paths,
             cli.recursive,
             &cli.exclude,
             cli.allow_protected,
+            cli.json || cli.explain,
         ))
     } else {
         None

@@ -1,7 +1,18 @@
 use super::*;
 
 fn count(paths: &[PathBuf], recursive: bool, excludes: &[String]) -> Summary {
-    total(&summarize(paths, recursive, excludes, false))
+    summed(paths, recursive, excludes, false)
+}
+
+/// the assessed summary, after checking that a walk without assessments counts the same.
+fn summed(paths: &[PathBuf], recursive: bool, excludes: &[String], allow: bool) -> Summary {
+    let mut assessed = total(&summarize(paths, recursive, excludes, allow, true));
+    let counted = total(&summarize(paths, recursive, excludes, allow, false));
+    assert!(counted.assessments.is_empty());
+    let assessments = std::mem::take(&mut assessed.assessments);
+    assert_eq!(assessed, counted);
+    assessed.assessments = assessments;
+    assessed
 }
 
 #[test]
@@ -253,13 +264,15 @@ fn mixed_tree_counts_links_hard_links_specials_and_exclusions() {
     let excludes = ["skip".to_owned()];
 
     for allow_protected in [false, true] {
-        let summary = total(&summarize(
+        let summary = summed(
             std::slice::from_ref(&tree),
             true,
             &excludes,
             allow_protected,
-        ));
+        );
 
+        // every visited entry is assessed; the excluded directory is not visited.
+        assert_eq!(summary.assessments.len(), 10);
         assert_eq!(
             (summary.files, summary.dirs, summary.links, summary.other),
             (4, 3, 2, 1)

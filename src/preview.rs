@@ -22,6 +22,7 @@ pub struct EntryAssessment {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     /// each visited entry has its own facts; a directory never supplies facts for its children.
+    /// empty when `summarize` was not asked for them.
     pub assessments: Vec<EntryAssessment>,
     /// the root hard-link rule can refuse files otherwise counted by the preview.
     pub coverage_limited: bool,
@@ -57,6 +58,9 @@ type DataId = crate::platform::windows::FileId;
 struct Walk<'a> {
     recursive: bool,
     refuse_hard_links: bool,
+    /// whether each entry is assessed. only json and the advice show the assessments, and they
+    /// cost dozens of sysfs lookups per entry.
+    assess: bool,
     excludes: &'a [String],
     /// data already counted, so hard links add their size once, also across paths.
     seen: HashSet<DataId>,
@@ -66,17 +70,20 @@ struct Walk<'a> {
 
 /// counts each path the way the erase walks it, one summary per path in the same order. symlinks are
 /// counted as links and never followed, mount points inside a tree are skipped, entries matching
-/// `excludes` are not walked, and a target that is a mount point is refused.
+/// `excludes` are not walked, and a target that is a mount point is refused. `assess` fills
+/// `assessments`; the counts are the same without it.
 /// the paths must be normalized and validated by the caller (`main::normalize`, `safety::validate_target`).
 pub fn summarize(
     paths: &[PathBuf],
     recursive: bool,
     excludes: &[String],
     allow_protected: bool,
+    assess: bool,
 ) -> Vec<Summary> {
     let mut walk = Walk {
         recursive,
         refuse_hard_links: erase::running_as_root() && !allow_protected,
+        assess,
         excludes,
         seen: HashSet::new(),
         mounts: MountTable::read(),
@@ -148,7 +155,7 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
         summary.unreadable += 1;
         return;
     }
-    let (meta, mut assessment) = match Assessment::capture(path) {
+    let (meta, mut assessment) = match inspect(path, walk.assess) {
         Ok(result) => result,
         Err(_) => {
             summary.unreadable += 1;
@@ -159,12 +166,14 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
     // refuse_hard_links is unix-only (root): on windows the link count is not read for it.
     if walk.refuse_hard_links && meta.is_file() && erase::link_count(path, &meta) > 1 {
         summary.coverage_limited = true;
-        assessment = assessment.unattempted();
+        assessment = assessment.map(|assessment| assessment.unattempted());
     }
-    summary.assessments.push(EntryAssessment {
-        path: path.to_path_buf(),
-        assessment,
-    });
+    if let Some(assessment) = assessment {
+        summary.assessments.push(EntryAssessment {
+            path: path.to_path_buf(),
+            assessment,
+        });
+    }
     let file_type = meta.file_type();
     if file_type.is_symlink() {
         summary.links += 1;
@@ -192,6 +201,17 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
     } else {
         summary.other += 1;
     }
+}
+
+/// the metadata the entry is counted by, and its assessment when `assess` is set. unix counts by
+/// `symlink_metadata` either way. windows counts by the metadata of the handle that its facts
+/// come from, so it always captures.
+fn inspect(path: &Path, assess: bool) -> io::Result<(fs::Metadata, Option<Assessment>)> {
+    if cfg!(unix) && !assess {
+        return Ok((fs::symlink_metadata(path)?, None));
+    }
+    let (meta, assessment) = Assessment::capture(path)?;
+    Ok((meta, assess.then_some(assessment)))
 }
 
 /// identity of the data behind a file.

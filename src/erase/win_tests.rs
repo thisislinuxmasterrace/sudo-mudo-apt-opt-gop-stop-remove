@@ -261,7 +261,7 @@ fn hard_links_are_counted_and_never_refuse_an_erase() {
     fs::hard_link(&a, &b).unwrap();
     assert_eq!(link_count(&a, &fs::metadata(&a).unwrap()), 2);
 
-    let sums = crate::preview::summarize(&[a.clone(), b.clone()], false, &[], false);
+    let sums = crate::preview::summarize(&[a.clone(), b.clone()], false, &[], false, true);
     assert_eq!(sums.iter().map(|sum| sum.hard_linked).sum::<u64>(), 2);
     assert_eq!(sums.iter().map(|sum| sum.bytes).sum::<u64>(), 100);
 

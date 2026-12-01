@@ -51,7 +51,7 @@ installs the windows x64 executable.
 winget install thisislinuxmasterrace.mudo
 ```
 
-installs the windows x64 executable as `mudo`; native sudo needs windows 11 24h2 or later. stable versions only.
+installs the windows x64 executable as `mudo`; native sudo needs windows 11 24h2 or later. stable versions only; it works once the first winget-pkgs submission is merged.
 
 ## aur
 

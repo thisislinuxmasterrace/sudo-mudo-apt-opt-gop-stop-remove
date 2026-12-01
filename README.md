@@ -23,8 +23,6 @@ on windows (🤮🤮🤮):
 ```powershell
 scoop bucket add archhaze24 https://github.com/archhaze24/scoop-bucket
 scoop install sudo-mudo-apt-opt-gop-stop-remove
-# or
-winget install thisislinuxmasterrace.mudo
 ```
 
 on arch linux: `yay -S sudo-mudo-apt-opt-gop-stop-remove-bin` (or any aur helper).

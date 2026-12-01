@@ -103,6 +103,8 @@ gh pr create --repo microsoft/winget-pkgs --head archhaze24:mudo-X.Y.Z --title "
 
 the first submission uses `New package:` instead of `New version:` in both messages. the winget-pkgs checks validate the pr; after it is merged, check with `winget install thisislinuxmasterrace.mudo`. check the aur with `yay -S sudo-mudo-apt-opt-gop-stop-remove-bin`.
 
+`winget install` works only after the first winget-pkgs submission is merged; add the winget line to the install section of `README.md` then.
+
 ## notes
 
 - the macos binaries are not signed or notarized: a downloaded archive may need `xattr -d com.apple.quarantine mudo`. installing through npm, cargo or homebrew does not trigger gatekeeper.

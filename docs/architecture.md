@@ -19,9 +19,10 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 | `src/preview/`, `preview.rs`, `assessment.rs`, `assessment/` | summaries and per-entry assessments |
 | `src/assessment/target.rs`, `verdict.rs`, `not_checked.rs`, `report.rs`, `known_copies.rs` | the per-target model, in the json document so far: volume facts read once per target (`target`), the verdict level and its causes, worst row first (`verdict`), the `not checked` and `could not check` items with their codes (`not_checked`), the copies of known kinds from the 0.3 copy search, the walk's placeholder count and the volume's snapshots (`known_copies`), and `TargetReport`, which joins them for the card, json and log; `storage/layers.rs` reads the lvm, other device-mapper, loop and luks layers below a linux filesystem |
 | `src/explain.rs`, `copies.rs` | advice and possible copies |
-| `src/advisory.rs`, `copies/git.rs`, `snapshots.rs` | bounded read-only tool lookups for explicit explanations |
+| `src/advisory.rs`, `copies/git.rs`, `snapshots.rs`, `snapshots/tools.rs` | bounded read-only tool lookups: two seconds and 64 kib by default, with a timeout told apart from a missing or failed tool and from output over the cap; the explanation lines for snapshots, and the btrfs and zfs snapshot counts |
+| `src/probes.rs` | the volume probes of a file or tree erase: started once per target volume before the walk, on a pool of at most four threads, and joined before the output. `storage/facts/cache.rs` holds each volume's answers for the run; a reader that asks for an answer still being probed waits for it instead of probing again |
 | `src/safety.rs`, `safety/unix.rs`, `safety/windows.rs`, `storage/`, `entry.rs` | path and opened-ancestor protection, windows protected directory identities, storage facts (medium and verdict are enums; `storage/mountinfo.rs` is the shared byte-based mountinfo parser) and windows reparse classification |
-| `src/storage/facts/` | read-only per-platform observations with their source (`linux.rs` discard, `macos/` diskutil and tmutil, `windows/` disk descriptors, vss and bitlocker; cloud placeholder flags on macos and windows); unknown stays unknown |
+| `src/storage/facts/` | read-only per-platform observations with their source (`linux.rs` discard, `tool_snapshots.rs` btrfs and zfs snapshot counts per subvolume or dataset, `macos/` diskutil and tmutil, `windows/` disk descriptors, vss and bitlocker in one powershell process whose output `volume_query.rs` parses on every platform; cloud placeholder flags on macos and windows); unknown stays unknown |
 | `src/erase/`, `verify.rs` | file and tree erasure, read-back verification |
 | `src/wipe/`, `device/` | free-space and linux device erasure; wipe is `mod.rs` (passes), `fill.rs` (fill loop and size bound), `release.rs` (wait until a pass's space is freed), `temp.rs` (unnamed fill files, or named ones in a private `.fill-*` directory), `facts.rs` (observations of the volume a wipe would fill), `windows.rs` (fill files and free space through the opened directory) |
 | `src/device/linux/topology/` | internal model of block devices, holders and mounted filesystems; no caller yet |
@@ -43,8 +44,8 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 
 1. a block device among the paths hands the whole run to `device::run`.
 2. validate every path (`safety`, hard link rule, mount-point target) and retain unix parents and entry identities (`erase/selected.rs`); any failure ends with exit code 1 before anything is touched.
-3. check the `--log` location, print storage warnings.
-4. count the tree (`preview`), unless `-f`, no dry run and no `--json`. with `--json`, build the document's targets from the counts.
+3. check the `--log` location, start the volume probes (`probes::start`), print storage warnings.
+4. count the tree (`preview`), unless `-f`, no dry run and no `--json`, then join the probes. with `--json`, build the document's targets from the counts and the probe answers.
 5. dry run: print the summary, or with `--json` leave it to the document, and return.
 6. install the interrupt handlers, print the notes, ask the confirmation (strict where needed), create the log.
 7. erase each selection (`erase::erase_selected` on unix, `erase::erase_path` on windows), collecting each entry's advisory facts before rename or deletion for the json log and counting what happened to each entry for the document's `result` (`erase/report.rs`); map the outcome to an exit code. text prints risks once and keeps per-entry errors. unix root runs inventory internal hard links (`erase/tree_links.rs`) through checked directory descriptors, unlink redundant selected names, then overwrite the last name only after a fresh handle link-count check.
@@ -61,6 +62,7 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 - anything that cannot be read fails closed: the mount table, sysfs for devices, the filesystem type for `--wipe-free`.
 - walk entries are checked by identity against the protected identities; each command-line target also gets the full ancestor check.
 - advisory `git` runs as the invoking user (`run_as_sudo_user`).
+- the volume probes are read-only and bounded, get paths as arguments or through the environment and never through a shell, and are joined before the output, so no probe starts between writes.
 - a protected-path comparison on unix is by `(dev, ino)`, not by spelling. `is_system_protected` reads no environment variable on unix.
 - `--log` is created with `create_new`, flushed per line, and a failed write stops the erase.
 - the requested pass sequence ends with random data; `--zero` adds one final zero pass. `--verify` reproduces the final bytes from a seed held in memory or checks zeros.

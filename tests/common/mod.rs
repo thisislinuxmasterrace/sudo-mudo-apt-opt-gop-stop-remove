@@ -87,6 +87,34 @@ pub fn make_tree(root: &Path, name: &str, files: usize) -> PathBuf {
     tree
 }
 
+/// runs git in `dir` with no system or user configuration and a fixed identity, and checks that it
+/// worked. the binary asks git as the user who invoked sudo; the tests create their repositories
+/// as that user, so its ownership check passes.
+pub fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgSign=false",
+        ])
+        .args(args)
+        .output()
+        .expect("failed to start git");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// runs the binary with a file size limit of one block, so a log that grows past it cannot be written.
 /// SIGXFSZ is ignored first, so the failed write is an error and does not end the process.
 #[cfg(unix)]

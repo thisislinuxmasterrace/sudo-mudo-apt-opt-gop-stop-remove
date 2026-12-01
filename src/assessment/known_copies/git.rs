@@ -1,0 +1,193 @@
+//! the git part of the copies pass: which repositories hold a target's data, which go with it, and
+//! what their index and history say. each repository is opened once per run and keeps one time
+//! budget for all the targets in it.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use super::{GitCopy, GitScope, KnownCopies, KnownCopy, Resolved};
+use crate::advisory::Failure;
+use crate::assessment::not_checked::CouldNotCheck;
+use crate::assessment::target::TargetKind;
+use crate::copies::git::{Answer, Repository};
+use crate::preview::Summary;
+
+/// how many repositories inside one tree that keep their history (a linked work tree, a submodule,
+/// an excluded `.git`) are asked; more is a check that could not run.
+pub(super) const NESTED_QUERIES: usize = 4;
+
+/// the state of one run's copies pass.
+#[derive(Debug, Default)]
+pub(crate) struct Pass {
+    repositories: HashMap<PathBuf, Result<Repository, Failure>>,
+}
+
+impl Pass {
+    /// the git copies of a target whose nearest work tree root is `above`.
+    pub(super) fn add_git(
+        &mut self,
+        resolved: &Resolved,
+        kind: TargetKind,
+        above: Option<&Path>,
+        summary: &Summary,
+        known: &mut KnownCopies,
+    ) {
+        let target = resolved.real.as_path();
+        let tree = GitScope::Tree { files: None };
+        // the target is the `.git` of a work tree: its repository's history goes with it.
+        if kind == TargetKind::Dir
+            && target.file_name().is_some_and(|name| name == ".git")
+            && let Some(root) = target.parent()
+        {
+            known
+                .copies
+                .push(KnownCopy::Git(GitCopy::erased(root.to_path_buf(), tree)));
+            known.ran.git = true;
+            return;
+        }
+        let nested = nested(summary, resolved);
+        let mut ran = true;
+        if let Some(root) = above {
+            let relative = target.strip_prefix(root).unwrap_or(Path::new(""));
+            if kind == TargetKind::File {
+                ran &= self.ask(root, relative, GitScope::File, known);
+            } else if relative.as_os_str().is_empty() {
+                // the work tree itself: its `.git` goes with it unless the walk kept it.
+                let erased = nested
+                    .iter()
+                    .find(|(nested, _)| nested == root)
+                    .map_or_else(|| root.join(".git").is_dir(), |(_, erased)| *erased);
+                if erased {
+                    known
+                        .copies
+                        .push(KnownCopy::Git(GitCopy::erased(root.to_path_buf(), tree)));
+                } else {
+                    ran &= self.ask(root, Path::new("."), tree, known);
+                }
+            } else {
+                ran &= self.ask(root, relative, tree, known);
+            }
+        }
+        let mut asked = 0;
+        for (root, erased) in nested
+            .iter()
+            .filter(|(nested, _)| Some(nested.as_path()) != above)
+        {
+            if *erased {
+                known
+                    .copies
+                    .push(KnownCopy::Git(GitCopy::erased(root.clone(), tree)));
+            } else if asked < NESTED_QUERIES {
+                asked += 1;
+                ran &= self.ask(root, Path::new("."), tree, known);
+            } else {
+                ran = false;
+                known.could_not(CouldNotCheck::Git);
+            }
+        }
+        known.ran.git = ran;
+    }
+
+    /// asks the repository at `root` about `relative`, and adds a copy when git has it. true when
+    /// the answer is complete.
+    fn ask(
+        &mut self,
+        root: &Path,
+        relative: &Path,
+        scope: GitScope,
+        known: &mut KnownCopies,
+    ) -> bool {
+        let repository = match self
+            .repositories
+            .entry(root.to_path_buf())
+            .or_insert_with(|| Repository::open(root))
+        {
+            Ok(repository) => repository,
+            Err(failure) => {
+                unanswered(*failure, known);
+                return false;
+            }
+        };
+        let answer = match scope {
+            GitScope::File => repository.file(relative),
+            GitScope::Tree { .. } => repository.tree(relative),
+        };
+        let shallow = repository.is_shallow();
+        if shallow {
+            known.could_not(CouldNotCheck::GitHistoryShallow);
+        }
+        match answer {
+            Ok(answer) => {
+                if let Some(failure) = answer.stopped {
+                    unanswered(failure, known);
+                }
+                if answer.is_copy() {
+                    known
+                        .copies
+                        .push(KnownCopy::Git(copy(root.to_path_buf(), &answer, scope)));
+                }
+                answer.stopped.is_none() && !shallow
+            }
+            Err(failure) => {
+                unanswered(failure, known);
+                false
+            }
+        }
+    }
+}
+
+/// the repositories the walk met inside a tree, at the target's resolved path, and whether each
+/// goes with the tree. a `.git` file whose history lives inside a `.git` directory that the erase
+/// removes, as for a linked work tree of a repository in the tree or a submodule kept in its
+/// `.git/modules`, goes with it too.
+fn nested(summary: &Summary, resolved: &Resolved) -> Vec<(PathBuf, bool)> {
+    let roots: Vec<(PathBuf, bool)> = summary
+        .repositories
+        .iter()
+        .map(|repository| (resolved.walked(&repository.root), repository.history_erased))
+        .collect();
+    let erased: Vec<PathBuf> = roots
+        .iter()
+        .filter(|(_, erased)| *erased)
+        .filter_map(|(root, _)| std::fs::canonicalize(root.join(".git")).ok())
+        .collect();
+    if erased.is_empty() {
+        return roots;
+    }
+    roots
+        .into_iter()
+        .map(|(root, history_erased)| {
+            let erased = history_erased
+                || crate::copies::git::history_dir(&root)
+                    .is_some_and(|history| erased.iter().any(|dir| history.starts_with(dir)));
+            (root, erased)
+        })
+        .collect()
+}
+
+fn copy(root: PathBuf, answer: &Answer, scope: GitScope) -> GitCopy {
+    GitCopy {
+        root,
+        erased_with_target: false,
+        tracked: Some(answer.tracked),
+        staged: answer.staged,
+        in_history: answer.in_history,
+        remote: answer.remote,
+        scope: match scope {
+            GitScope::File => GitScope::File,
+            GitScope::Tree { .. } => GitScope::Tree {
+                files: answer.files,
+            },
+        },
+    }
+}
+
+/// git that ran out of time or printed more than its limits could not check. a missing or failing
+/// git, or a work tree whose repository the invoking user may not read, gave no answer for a
+/// repository that is there: that is a check apart, so it is never read as none found.
+pub(super) fn unanswered(failure: Failure, known: &mut KnownCopies) {
+    known.could_not(match failure {
+        Failure::Unavailable => CouldNotCheck::GitUnavailable,
+        Failure::Timeout | Failure::TooLarge => CouldNotCheck::Git,
+    });
+}

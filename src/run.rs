@@ -59,14 +59,16 @@ fn target_is_mount_point(_path: &Path) -> bool {
     false
 }
 
-/// the document's targets, from the counts of each target's walk and one read of its facts.
+/// the document's targets, from the counts of each target's walk, one read of its facts and one
+/// copies pass over all of them, so each repository keeps one git time budget for the run.
 fn document_targets(paths: &[PathBuf], parts: &[preview::Summary]) -> Vec<document::Target> {
+    let mut copies = known_copies::Pass::default();
     paths
         .iter()
         .zip(parts)
         .map(|(path, summary)| {
             let facts = crate::assessment::target::observe(path);
-            let known = known_copies::find(path, facts.kind, summary);
+            let known = copies.find(path, facts.kind, summary);
             let report = TargetReport::from_facts(
                 path,
                 facts,

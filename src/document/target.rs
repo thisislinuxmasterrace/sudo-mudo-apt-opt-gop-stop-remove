@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::assessment::known_copies::{KnownCopies, KnownCopy};
+use crate::assessment::known_copies::{GitCopy, GitScope, KnownCopies, KnownCopy};
 use crate::assessment::report::TargetReport;
 use crate::assessment::target::{TargetFacts, TargetKind};
 use crate::json;
@@ -309,24 +309,22 @@ fn trim_code(_path: &Path, _facts: &TargetFacts) -> Option<&'static str> {
     None
 }
 
-fn push_copy(out: &mut String, copy: &KnownCopy) {
+pub(super) fn push_copy(out: &mut String, copy: &KnownCopy) {
     out.push_str("{\"kind\":");
     json::push_str(out, copy.kind());
     match copy {
-        KnownCopy::Git {
-            root,
-            erased_with_target,
-        } => {
-            out.push(',');
-            json::push_named_path(out, "root", root);
-            out.push_str(",\"erased_with_target\":");
-            out.push_str(json::bool_str(*erased_with_target));
-        }
+        KnownCopy::Git(git) => push_git(out, git),
         KnownCopy::EditorBackup { path } => {
             out.push(',');
             json::push_path_fields(out, path);
         }
-        KnownCopy::Sync { root } | KnownCopy::Trash { root } => {
+        KnownCopy::Sync { root, provider } => {
+            out.push(',');
+            json::push_named_path(out, "root", root);
+            out.push_str(",\"provider\":");
+            json::push_str(out, provider.code());
+        }
+        KnownCopy::Trash { root } => {
             out.push(',');
             json::push_named_path(out, "root", root);
         }
@@ -348,4 +346,31 @@ fn push_copy(out: &mut String, copy: &KnownCopy) {
     out.push_str(",\"fails\":");
     out.push_str(json::bool_str(copy.fails()));
     out.push('}');
+}
+
+/// a git copy: what git said, `null` where it was not asked or could not tell, and for a tree the
+/// number of its paths that are tracked or in the history.
+fn push_git(out: &mut String, git: &GitCopy) {
+    out.push(',');
+    json::push_named_path(out, "root", &git.root);
+    for (key, value) in [
+        ("tracked", git.tracked),
+        ("staged", git.staged),
+        ("in_history", git.in_history),
+        ("erased_with_target", Some(git.erased_with_target)),
+    ] {
+        out.push_str(",\"");
+        out.push_str(key);
+        out.push_str("\":");
+        out.push_str(value.map_or("null", json::bool_str));
+    }
+    if let GitScope::Tree { files } = git.scope {
+        out.push_str(",\"files\":");
+        match files {
+            Some(files) => json::push_u64(out, files),
+            None => out.push_str("null"),
+        }
+    }
+    out.push_str(",\"remote\":");
+    json::push_str(out, git.remote.code());
 }

@@ -20,8 +20,11 @@ pub(crate) enum CouldNotCheck {
     ShadowCopies,
     BtrfsSnapshots,
     ZfsSnapshots,
-    /// git did not answer in time.
+    /// git did not answer in time, or its answer was over the limits.
     Git,
+    /// a work tree is there, but git is missing, failed or may not read its repository as the
+    /// invoking user (one owned by someone else, such as root's `/etc/.git`).
+    GitUnavailable,
     /// a shallow clone has no full history to look in.
     GitHistoryShallow,
 }
@@ -34,6 +37,7 @@ impl CouldNotCheck {
             Self::BtrfsSnapshots => "btrfs_snapshots",
             Self::ZfsSnapshots => "zfs_snapshots",
             Self::Git => "git",
+            Self::GitUnavailable => "git_unavailable",
             Self::GitHistoryShallow => "git_history_shallow",
         }
     }
@@ -45,6 +49,7 @@ impl CouldNotCheck {
             Self::BtrfsSnapshots => "btrfs snapshots (could not count)",
             Self::ZfsSnapshots => "zfs snapshots (could not count)",
             Self::Git => "git (timed out)",
+            Self::GitUnavailable => "git (no answer)",
             Self::GitHistoryShallow => "git history (shallow clone)",
         }
     }
@@ -414,6 +419,7 @@ mod tests {
             CouldNotCheck::BtrfsSnapshots,
             CouldNotCheck::ZfsSnapshots,
             CouldNotCheck::Git,
+            CouldNotCheck::GitUnavailable,
             CouldNotCheck::GitHistoryShallow,
         ];
         for codes in [

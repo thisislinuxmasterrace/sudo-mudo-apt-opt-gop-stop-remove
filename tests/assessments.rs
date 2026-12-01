@@ -75,12 +75,16 @@ fn dry_run_and_completed_log_keep_the_same_file_facts() {
 #[test]
 fn other_copies_are_reported_in_dry_run_and_log_and_never_change_the_verdict() {
     let dir = tempfile::tempdir().unwrap();
-    fs::create_dir(dir.path().join(".git")).unwrap();
+    git(dir.path(), &["init", "-q"]);
     let file = write_file(dir.path(), "data");
+    git(dir.path(), &["add", "data"]);
     let backup = dir
         .path()
         .join(format!("{}~", file.file_name().unwrap().to_string_lossy()));
     fs::write(&backup, b"older").unwrap();
+    // an empty swap file and an emacs lock hold no older content: they are not copies.
+    fs::write(dir.path().join(".data.swp"), b"").unwrap();
+    fs::write(dir.path().join(".#data"), b"ann@host.1:2").unwrap();
     let target = dry_run_target(&["--dry-run", "--json", path_str(&file)]);
     assert_eq!(copy_kinds(&target), ["git", "editor_backup"], "{target}");
     let copies = nearby_copies(&target);

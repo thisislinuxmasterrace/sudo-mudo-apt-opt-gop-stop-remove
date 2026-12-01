@@ -1,10 +1,12 @@
 use super::*;
-use crate::assessment::known_copies::{CloudState, KnownCopies, KnownCopy};
+use crate::assessment::known_copies::{CloudState, GitCopy, GitScope, KnownCopies, KnownCopy};
 use crate::assessment::report::TargetReport;
 use crate::assessment::target::{Journal, Os, TargetFacts, TargetKind, TargetVolume};
+use crate::copies::git::Remote;
 use crate::preview::Summary;
 use crate::storage::{Layers, Medium};
 use crate::wipe::facts::JournalMode;
+use target::push_copy;
 
 fn args(list: &[&str]) -> Vec<OsString> {
     std::iter::once("mudo")
@@ -115,16 +117,21 @@ fn a_target_has_every_field_of_the_schema_in_order() {
     };
     let known = KnownCopies {
         copies: vec![
-            KnownCopy::Git {
+            KnownCopy::Git(GitCopy {
                 root: PathBuf::from("/srv"),
                 erased_with_target: false,
-            },
+                tracked: Some(true),
+                staged: Some(false),
+                in_history: None,
+                remote: Remote::Unknown,
+                scope: GitScope::Tree { files: Some(37) },
+            }),
             KnownCopy::Cloud {
                 count: 2,
                 state: CloudState::MayRecall,
             },
         ],
-        could_not_check: Vec::new(),
+        ..KnownCopies::default()
     };
     let report = TargetReport::from_facts(
         Path::new("/srv/keys"),
@@ -144,7 +151,7 @@ fn a_target_has_every_field_of_the_schema_in_order() {
         ",\"verdict\":{\"level\":\"in_place\",\"causes\":[\"rotational\"]}",
         ",\"facts\":{\"filesystem\":\"ext4\",\"mount\":\"/srv\",\"medium\":\"rotational\",\"compression\":\"unknown\",\"encryption\":\"not_checked\",\"protection\":null,",
         "\"journal\":\"ordered\",\"lvm\":false}",
-        ",\"copies\":[{\"kind\":\"git\",\"root\":\"/srv\",\"erased_with_target\":false,\"fails\":true},{\"kind\":\"cloud\",\"count\":2,\"state\":\"may_recall\",\"fails\":true}]",
+        ",\"copies\":[{\"kind\":\"git\",\"root\":\"/srv\",\"tracked\":true,\"staged\":false,\"in_history\":null,\"erased_with_target\":false,\"files\":37,\"remote\":\"unknown\",\"fails\":true},{\"kind\":\"cloud\",\"count\":2,\"state\":\"may_recall\",\"fails\":true}]",
         ",\"not_checked\":[\"excluded_entries\",\"git_clones_and_forks\",\"earlier_versions_in_free_space\",\"backup_tools\",\"swap\"]",
         ",\"could_not_check\":[],\"result\":null}",
     ];
@@ -215,8 +222,9 @@ fn paths_that_are_not_utf8_keep_their_bytes_everywhere() {
     let known = KnownCopies {
         copies: vec![KnownCopy::Sync {
             root: odd.to_path_buf(),
+            provider: crate::copies::sync::Provider::Syncthing,
         }],
-        could_not_check: Vec::new(),
+        ..KnownCopies::default()
     };
     let report = TargetReport::from_facts(
         odd,
@@ -228,5 +236,40 @@ fn paths_that_are_not_utf8_keep_their_bytes_everywhere() {
     let mut out = String::new();
     Target::erase(&report, &Summary::default(), &known).write(&mut out);
     assert!(out.starts_with("{\"path\":\"/a\u{fffd}b\",\"path_bytes\":\"2f61ff62\""));
-    assert!(out.contains("\"root\":\"/a\u{fffd}b\",\"root_bytes\":\"2f61ff62\""));
+    assert!(out.contains(
+        "\"root\":\"/a\u{fffd}b\",\"root_bytes\":\"2f61ff62\",\"provider\":\"syncthing\""
+    ));
+}
+
+#[test]
+fn a_git_copy_of_a_file_has_no_files_count_and_an_erased_repository_says_little() {
+    let mut out = String::new();
+    push_copy(
+        &mut out,
+        &KnownCopy::Git(GitCopy {
+            root: PathBuf::from("/home/ann/proj"),
+            erased_with_target: false,
+            tracked: Some(true),
+            staged: Some(false),
+            in_history: Some(true),
+            remote: Remote::Seen,
+            scope: GitScope::File,
+        }),
+    );
+    assert_eq!(
+        out,
+        "{\"kind\":\"git\",\"root\":\"/home/ann/proj\",\"tracked\":true,\"staged\":false,\"in_history\":true,\"erased_with_target\":false,\"remote\":\"seen\",\"fails\":true}"
+    );
+    out.clear();
+    push_copy(
+        &mut out,
+        &KnownCopy::Git(GitCopy::erased(
+            PathBuf::from("/home/ann/proj"),
+            GitScope::Tree { files: None },
+        )),
+    );
+    assert_eq!(
+        out,
+        "{\"kind\":\"git\",\"root\":\"/home/ann/proj\",\"tracked\":null,\"staged\":null,\"in_history\":null,\"erased_with_target\":true,\"files\":null,\"remote\":\"unknown\",\"fails\":false}"
+    );
 }

@@ -89,6 +89,114 @@ pub(crate) fn output_with_timeout(
     result
 }
 
+/// what the reader of a streamed tool sends.
+enum Piece {
+    Bytes(Vec<u8>),
+    End,
+    Failed,
+}
+
+/// how much the reader takes from the pipe at once.
+const PIECE: usize = 64 * 1024;
+
+/// runs a read-only tool and hands its output to `sink` as it arrives, so a long listing never has
+/// to fit in memory. the tool is stopped when `deadline` passes (a timeout), when more than `limit`
+/// bytes arrive or `sink` returns false (too large), and always reaped before this returns.
+pub(crate) fn stream(
+    command: &mut Command,
+    deadline: Instant,
+    limit: u64,
+    mut sink: impl FnMut(&[u8]) -> bool,
+) -> Result<ExitStatus, Failure> {
+    if Instant::now() >= deadline {
+        return Err(Failure::Timeout);
+    }
+    // the tool leads a process group of its own, so whatever it starts is stopped with it.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Failure::Unavailable)?;
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Failure::Unavailable);
+    };
+    // a small bounded queue: the reader waits for the sink instead of buffering the whole output.
+    let (sender, receiver) = mpsc::sync_channel(4);
+    std::thread::spawn(move || {
+        loop {
+            let mut buffer = vec![0; PIECE];
+            let piece = match stdout.read(&mut buffer) {
+                Ok(0) => Piece::End,
+                Ok(read) => {
+                    buffer.truncate(read);
+                    Piece::Bytes(buffer)
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => Piece::Failed,
+            };
+            let last = !matches!(piece, Piece::Bytes(_));
+            // a closed receiver means the run already ended; the reader just stops.
+            if sender.send(piece).is_err() || last {
+                break;
+            }
+        }
+    });
+    let mut total: u64 = 0;
+    let result = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(left) {
+            Ok(Piece::Bytes(bytes)) => {
+                total = total.saturating_add(bytes.len() as u64);
+                if total > limit || !sink(&bytes) {
+                    break Err(Failure::TooLarge);
+                }
+            }
+            Ok(Piece::End) => break wait_until(&mut child, deadline),
+            Ok(Piece::Failed) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Err(Failure::Unavailable);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => break Err(Failure::Timeout),
+        }
+    };
+    drop(receiver);
+    stop_group(&child);
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+/// stops the processes the tool started, which may still hold its output pipe open. this runs
+/// before the tool is reaped: until then its pid, and so the group id, cannot be reused.
+#[cfg(unix)]
+fn stop_group(child: &std::process::Child) {
+    use nix::sys::signal::{Signal, killpg};
+    use nix::unistd::Pid;
+
+    if let Ok(pid) = i32::try_from(child.id()) {
+        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+    }
+}
+
+#[cfg(not(unix))]
+fn stop_group(_child: &std::process::Child) {}
+
+/// the exit status of a tool whose output has ended, or a timeout.
+fn wait_until(child: &mut std::process::Child, deadline: Instant) -> Result<ExitStatus, Failure> {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if Instant::now() >= deadline => return Err(Failure::Timeout),
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => return Err(Failure::Unavailable),
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -151,5 +259,111 @@ mod tests {
             Failure::TooLarge
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_stream_hands_over_every_byte_and_the_exit_status() {
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = stream(
+            Command::new("sh").args(["-c", "head -c 200000 /dev/zero; exit 3"]),
+            deadline,
+            u64::MAX,
+            |bytes| {
+                seen.extend_from_slice(bytes);
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(status.code(), Some(3));
+        assert_eq!(seen.len(), 200_000);
+        assert_eq!(
+            stream(
+                &mut Command::new("mudo-missing-advisory-tool"),
+                deadline,
+                u64::MAX,
+                |_| true
+            )
+            .unwrap_err(),
+            Failure::Unavailable
+        );
+    }
+
+    #[test]
+    fn a_stream_stops_at_its_deadline_its_byte_limit_or_when_the_sink_is_full() {
+        let started = Instant::now();
+        let soon = || Instant::now() + Duration::from_millis(100);
+        assert_eq!(
+            stream(Command::new("sleep").arg("5"), soon(), u64::MAX, |_| true).unwrap_err(),
+            Failure::Timeout
+        );
+        // output that ended while something the tool started still runs is not a finished answer.
+        assert_eq!(
+            stream(
+                Command::new("sh").args(["-c", "printf x; exec >&-; sleep 5"]),
+                soon(),
+                u64::MAX,
+                |_| true
+            )
+            .unwrap_err(),
+            Failure::Timeout
+        );
+        assert_eq!(
+            stream(&mut Command::new("true"), Instant::now(), u64::MAX, |_| {
+                true
+            })
+            .unwrap_err(),
+            Failure::Timeout
+        );
+        let forever = || Instant::now() + Duration::from_secs(20);
+        let endless = || {
+            let mut command = Command::new("sh");
+            command.args(["-c", "while :; do printf 'path\\0'; done"]);
+            command
+        };
+        assert_eq!(
+            stream(&mut endless(), forever(), 1 << 20, |_| true).unwrap_err(),
+            Failure::TooLarge
+        );
+        let mut pieces = 0;
+        assert_eq!(
+            stream(&mut endless(), forever(), u64::MAX, |_| {
+                pieces += 1;
+                pieces < 3
+            })
+            .unwrap_err(),
+            Failure::TooLarge
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_stream_that_runs_out_of_time_also_stops_what_the_tool_started() {
+        use nix::sys::signal::kill;
+        use nix::unistd::Pid;
+
+        let mut printed = Vec::new();
+        assert_eq!(
+            stream(
+                Command::new("sh").args(["-c", "sleep 30 & printf '%s\\n' \"$!\"; wait"]),
+                Instant::now() + Duration::from_millis(500),
+                u64::MAX,
+                |bytes| {
+                    printed.extend_from_slice(bytes);
+                    true
+                }
+            )
+            .unwrap_err(),
+            Failure::Timeout
+        );
+        let pid: i32 = String::from_utf8(printed).unwrap().trim().parse().unwrap();
+        let started = Instant::now();
+        while kill(Pid::from_raw(pid), None).is_ok() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the background sleep {pid} still runs"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

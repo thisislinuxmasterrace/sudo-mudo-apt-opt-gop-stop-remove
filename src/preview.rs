@@ -50,6 +50,22 @@ pub struct Summary {
     /// regular files whose metadata marks them compressed (the ntfs attribute, macos
     /// `UF_COMPRESSED`), for the verdict.
     pub compressed: u64,
+    /// the work tree roots inside the tree, its own root included: directories that hold a
+    /// `.git`, for the copies pass. per target; `total` leaves them out.
+    pub repositories: Vec<NestedRepository>,
+    /// directories inside the tree that hold a syncthing `.stfolder` marker. per target.
+    pub sync_markers: Vec<PathBuf>,
+}
+
+/// a `.git` the walk met inside a tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NestedRepository {
+    /// the directory that holds the `.git`.
+    pub root: PathBuf,
+    /// the `.git` is a directory that the erase walks and removes: the repository goes with the
+    /// tree. a `.git` file (a linked work tree or a submodule) keeps its history elsewhere, and an
+    /// excluded or skipped `.git` stays.
+    pub history_erased: bool,
 }
 
 #[cfg(unix)]
@@ -268,18 +284,49 @@ fn add_children(
             }
         };
         let child = entry.path();
-        let child_rel = rel.join(entry.file_name());
-        if erase::is_excluded(walk.excludes, &child_rel) {
+        let name = entry.file_name();
+        let child_rel = rel.join(&name);
+        let excluded = erase::is_excluded(walk.excludes, &child_rel);
+        let walked = !excluded
+            && match erase::is_mount_boundary_in(&child, parent_dev, &walk.mounts) {
+                Ok(true) => {
+                    summary.skipped += 1;
+                    false
+                }
+                Ok(false) => {
+                    add(walk, summary, &child, &child_rel);
+                    true
+                }
+                Err(_) => {
+                    summary.unreadable += 1;
+                    false
+                }
+            };
+        if excluded {
             summary.excluded += 1;
-            continue;
         }
-        match erase::is_mount_boundary_in(&child, parent_dev, &walk.mounts) {
-            Ok(true) => summary.skipped += 1,
-            Ok(false) => add(walk, summary, &child, &child_rel),
-            Err(_) => summary.unreadable += 1,
-        }
+        note_marker(summary, dir, &name, entry.file_type().ok(), walked);
     }
     summary.excluded > excluded_before
+}
+
+/// remembers a `.git` or a syncthing marker among the entries of `dir`, from the type the
+/// directory listing gave, so the copies pass needs no walk of its own. links are not followed.
+fn note_marker(
+    summary: &mut Summary,
+    dir: &Path,
+    name: &std::ffi::OsStr,
+    file_type: Option<fs::FileType>,
+    walked: bool,
+) {
+    if name == ".git" {
+        summary.repositories.push(NestedRepository {
+            root: dir.to_path_buf(),
+            history_erased: walked && file_type.is_some_and(|kind| kind.is_dir()),
+        });
+    } else if name == crate::copies::STFOLDER && file_type.is_some_and(|kind| kind.is_dir()) {
+        summary.sync_markers.push(dir.to_path_buf());
+    }
 }
 
 impl Summary {

@@ -1,15 +1,22 @@
-//! the copies of known kinds found for one command-line target, from what the 0.3 search already
-//! reports: a git work tree, a sync folder or a trash folder above it, editor backups next to a named
-//! file, the cloud placeholders its walk counted, and the volume's local snapshots or shadow copies,
-//! or the snapshots of its btrfs subvolume or zfs dataset.
+//! the copies pass: the copies of known kinds of each command-line target, found once per target
+//! before anything is printed. the ancestors of the target are read once (a git work tree, a sync
+//! folder, a trash folder), editor backups are looked for next to a named file, the walk of a tree
+//! gives the repositories and syncthing folders inside it and its cloud placeholders, git answers
+//! for the index and the history, and the volume probes give the snapshots.
 //! a copy that is found is a hint; finding none is not proof that there is none.
 
 use std::path::{Path, PathBuf};
 
 use super::not_checked::{CouldNotCheck, Found};
 use super::target::TargetKind;
+use crate::copies::git::Remote;
+use crate::copies::sync::Provider;
 use crate::preview::Summary;
 use crate::storage::PlaceholderKind;
+
+mod git;
+
+pub(crate) use git::Pass;
 
 /// what placeholder files mean for their data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,18 +38,14 @@ impl CloudState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum KnownCopy {
-    /// the target is inside a git work tree, or is one.
-    Git {
-        root: PathBuf,
-        /// the target is the work tree itself, so its `.git` goes with it.
-        erased_with_target: bool,
-    },
-    /// an editor backup, swap or lock file next to a named file.
+    Git(GitCopy),
+    /// a non-empty editor backup, swap or auto-save file next to a named file.
     EditorBackup {
         path: PathBuf,
     },
     Sync {
         root: PathBuf,
+        provider: Provider,
     },
     /// the target is inside a trash folder; other trash folders may hold more.
     Trash {
@@ -59,6 +62,57 @@ pub(crate) enum KnownCopy {
         scope: SnapshotScope,
         count: usize,
     },
+}
+
+/// a repository that holds the target's data, or one that is erased with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GitCopy {
+    /// the work tree root, absolute.
+    pub(crate) root: PathBuf,
+    /// the target is the work tree or its `.git`, or holds the repository: the history goes with
+    /// it, and only clones and remotes keep theirs. git is not asked then.
+    pub(crate) erased_with_target: bool,
+    /// in the index. `None` when git was not asked or could not tell, here and below.
+    pub(crate) tracked: Option<bool>,
+    /// only in the index: added, never committed.
+    pub(crate) staged: Option<bool>,
+    pub(crate) in_history: Option<bool>,
+    pub(crate) remote: Remote,
+    pub(crate) scope: GitScope,
+}
+
+/// what the git answer covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GitScope {
+    File,
+    /// a tree: the distinct paths under it that are tracked or in the history, `None` when unknown.
+    Tree {
+        files: Option<u64>,
+    },
+}
+
+impl GitCopy {
+    /// a repository that the erase removes with its history.
+    pub(crate) fn erased(root: PathBuf, scope: GitScope) -> Self {
+        Self {
+            root,
+            erased_with_target: true,
+            tracked: None,
+            staged: None,
+            in_history: None,
+            remote: Remote::Unknown,
+            scope,
+        }
+    }
+
+    fn fails(&self) -> bool {
+        let files = matches!(self.scope, GitScope::Tree { files: Some(files) } if files > 0);
+        !self.erased_with_target
+            && (self.tracked == Some(true)
+                || self.staged == Some(true)
+                || self.in_history == Some(true)
+                || files)
+    }
 }
 
 /// what a snapshot count covers.
@@ -99,7 +153,7 @@ impl KnownCopy {
     /// the json `copies[].kind`, the same names `check --fail-on` will take.
     pub(crate) fn kind(&self) -> &'static str {
         match self {
-            Self::Git { .. } => "git",
+            Self::Git(_) => "git",
             Self::EditorBackup { .. } => "editor_backup",
             Self::Sync { .. } => "sync",
             Self::Trash { .. } => "trash",
@@ -112,12 +166,42 @@ impl KnownCopy {
     /// repository erased with its history, snapshots of the volume and the trash are not.
     pub(crate) fn fails(&self) -> bool {
         match self {
-            Self::Git {
-                erased_with_target, ..
-            } => !erased_with_target,
+            Self::Git(git) => git.fails(),
             Self::EditorBackup { .. } | Self::Sync { .. } | Self::Cloud { .. } => true,
             Self::Trash { .. } | Self::Snapshots { .. } => false,
         }
+    }
+}
+
+/// the detectors that gave a full answer for a target, for `no copies of known kinds found
+/// (<these>)`. the trash and the snapshots are not detectors of copies tied to the target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Detectors {
+    /// no work tree above the target, or git answered for every repository in question.
+    pub(crate) git: bool,
+    /// named files only.
+    pub(crate) editor_backups: bool,
+    pub(crate) sync: bool,
+    /// the walk reads placeholder flags (macos and windows).
+    pub(crate) placeholders: bool,
+}
+
+impl Detectors {
+    /// the names of the detectors that ran, in the card's order.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the card shows the detectors next")
+    )]
+    pub(crate) fn names(self) -> Vec<&'static str> {
+        [
+            (self.git, "git"),
+            (self.editor_backups, "editor backups"),
+            (self.sync, "sync"),
+            (self.placeholders, "placeholders"),
+        ]
+        .into_iter()
+        .filter_map(|(ran, name)| ran.then_some(name))
+        .collect()
     }
 }
 
@@ -126,6 +210,11 @@ impl KnownCopy {
 pub(crate) struct KnownCopies {
     pub(crate) copies: Vec<KnownCopy>,
     pub(crate) could_not_check: Vec<CouldNotCheck>,
+    /// emacs locks next to a named file: the file is open in an editor. they hold no data, so they
+    /// are not copies and never change the question; the card shows them only with `-v`, and the
+    /// json document leaves them out.
+    pub(crate) open_in_editor: Vec<PathBuf>,
+    pub(crate) ran: Detectors,
 }
 
 impl KnownCopies {
@@ -135,55 +224,163 @@ impl KnownCopies {
             git: self
                 .copies
                 .iter()
-                .any(|copy| matches!(copy, KnownCopy::Git { .. })),
+                .any(|copy| matches!(copy, KnownCopy::Git(_))),
             sync: self
                 .copies
                 .iter()
                 .any(|copy| matches!(copy, KnownCopy::Sync { .. })),
         }
     }
+
+    fn could_not(&mut self, item: CouldNotCheck) {
+        if !self.could_not_check.contains(&item) {
+            self.could_not_check.push(item);
+        }
+    }
 }
 
-/// looks for the copies of a validated target. a link is erased as a link: nothing is looked for
-/// behind it, and the volume it lives on is not probed.
+/// the copies of one validated target, with a pass of its own. a run looks at all its targets
+/// with one `Pass`, so each repository has one time budget.
+#[cfg(test)]
 pub(crate) fn find(path: &Path, kind: TargetKind, summary: &Summary) -> KnownCopies {
-    let mut known = KnownCopies::default();
-    if !matches!(kind, TargetKind::File | TargetKind::Dir) {
-        return known;
-    }
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        known.copies.extend(
-            crate::copies::find(path, &meta)
-                .into_iter()
-                .map(|found| from_search(found, &absolute, kind)),
-        );
-    }
-    if summary.placeholders > 0 {
-        known.copies.push(KnownCopy::Cloud {
-            count: summary.placeholders,
-            state: match crate::storage::placeholder_kind() {
-                PlaceholderKind::NoLocalData => CloudState::NoLocalData,
-                PlaceholderKind::MayRecall => CloudState::MayRecall,
-            },
-        });
-    }
-    add_volume_snapshots(path, &mut known);
-    known
+    Pass::default().find(path, kind, summary)
 }
 
-fn from_search(found: crate::copies::Found, target: &Path, kind: TargetKind) -> KnownCopy {
-    use crate::copies::Kind;
-
-    match found.kind {
-        Kind::GitWorkTree => KnownCopy::Git {
-            erased_with_target: kind == TargetKind::Dir && found.path == target,
-            root: found.path,
-        },
-        Kind::EditorBackup => KnownCopy::EditorBackup { path: found.path },
-        Kind::SyncFolder => KnownCopy::Sync { root: found.path },
-        Kind::Trash => KnownCopy::Trash { root: found.path },
+impl Pass {
+    /// looks for the copies of a validated target. a link is erased as a link: nothing is looked
+    /// for behind it, and the volume it lives on is not probed.
+    pub(crate) fn find(&mut self, path: &Path, kind: TargetKind, summary: &Summary) -> KnownCopies {
+        let mut known = KnownCopies::default();
+        if !matches!(kind, TargetKind::File | TargetKind::Dir) {
+            return known;
+        }
+        let target = absolute(path);
+        let dir = if kind == TargetKind::Dir {
+            Some(target.as_path())
+        } else {
+            target.parent()
+        };
+        let resolved = Resolved::of(&target, kind);
+        let real_dir = if kind == TargetKind::Dir {
+            Some(resolved.real.as_path())
+        } else {
+            resolved.real.parent()
+        };
+        let ancestry = real_dir.map(crate::copies::ancestry).unwrap_or_default();
+        self.add_git(
+            &resolved,
+            kind,
+            ancestry.git.as_deref(),
+            summary,
+            &mut known,
+        );
+        add_sync(ancestry.sync, summary, &resolved, &mut known);
+        if let Some(root) = ancestry.trash {
+            known.copies.push(KnownCopy::Trash { root });
+        }
+        if kind == TargetKind::File
+            && let (Some(dir), Some(name)) = (dir, target.file_name())
+        {
+            let files = crate::copies::editor_files(dir, name);
+            known.copies.extend(
+                files
+                    .backups
+                    .into_iter()
+                    .map(|path| KnownCopy::EditorBackup { path }),
+            );
+            known.open_in_editor = files.locks;
+            known.ran.editor_backups = true;
+        }
+        if summary.placeholders > 0 {
+            known.copies.push(KnownCopy::Cloud {
+                count: summary.placeholders,
+                state: match crate::storage::placeholder_kind() {
+                    PlaceholderKind::NoLocalData => CloudState::NoLocalData,
+                    PlaceholderKind::MayRecall => CloudState::MayRecall,
+                },
+            });
+        }
+        known.ran.placeholders = cfg!(any(target_os = "macos", windows));
+        add_volume_snapshots(path, &mut known);
+        known
     }
+}
+
+/// the sync folder above the target, and the syncthing folders inside a tree.
+fn add_sync(
+    above: Option<(PathBuf, Provider)>,
+    summary: &Summary,
+    resolved: &Resolved,
+    known: &mut KnownCopies,
+) {
+    let mut roots = Vec::new();
+    if let Some((root, provider)) = above {
+        roots.push(root.clone());
+        known.copies.push(KnownCopy::Sync { root, provider });
+    }
+    for marker in &summary.sync_markers {
+        let root = resolved.walked(marker);
+        if !roots.contains(&root) {
+            roots.push(root.clone());
+            known.copies.push(KnownCopy::Sync {
+                root,
+                provider: Provider::Syncthing,
+            });
+        }
+    }
+    known.ran.sync = true;
+}
+
+/// a relative path has no ancestors above the current directory, so a sync folder or git root
+/// above it would be missed.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// a target at its real place: the git work tree, sync folder or trash it is in are found from
+/// the real ancestors, so a link or `..` among the ancestors as given cannot hide them, and the
+/// roots are named by their real path. a named file's own name is never followed.
+#[derive(Debug)]
+pub(super) struct Resolved {
+    /// the absolute target as given.
+    lexical: PathBuf,
+    pub(super) real: PathBuf,
+}
+
+impl Resolved {
+    fn of(target: &Path, kind: TargetKind) -> Self {
+        let real = match (kind, target.parent(), target.file_name()) {
+            (TargetKind::Dir, _, _) => real_dir(target),
+            (_, Some(dir), Some(name)) => real_dir(dir).join(name),
+            _ => target.to_path_buf(),
+        };
+        Self {
+            lexical: target.to_path_buf(),
+            real,
+        }
+    }
+
+    /// a path the walk of the target met, moved onto the target's real path.
+    pub(super) fn walked(&self, path: &Path) -> PathBuf {
+        let path = absolute(path);
+        match path.strip_prefix(&self.lexical) {
+            Ok(rest) if rest.as_os_str().is_empty() => self.real.clone(),
+            Ok(rest) => self.real.join(rest),
+            Err(_) => path,
+        }
+    }
+}
+
+/// links resolved on unix. windows `absolute` already removes `..`; its resolved form would be a
+/// `\\?\` path, so a link among the ancestors there is taken as given.
+#[cfg(unix)]
+fn real_dir(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+#[cfg(not(unix))]
+fn real_dir(dir: &Path) -> PathBuf {
+    dir.to_path_buf()
 }
 
 /// the volume's snapshot count, read with the volume details that every erase run turns on. an
@@ -205,7 +402,7 @@ fn add_volume_snapshots(path: &Path, known: &mut KnownCopies) {
             scope: SnapshotScope::Volume,
             count,
         }),
-        None => known.could_not_check.push(unanswered),
+        None => known.could_not(unanswered),
     }
 }
 
@@ -253,7 +450,7 @@ fn add_tool_snapshots(
             },
             count: count.count(),
         }),
-        Err(_) => known.could_not_check.push(match tool {
+        Err(_) => known.could_not(match tool {
             Tool::Btrfs => CouldNotCheck::BtrfsSnapshots,
             Tool::Zfs => CouldNotCheck::ZfsSnapshots,
         }),
@@ -261,123 +458,4 @@ fn add_tool_snapshots(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_in_a_work_tree_with_a_backup_finds_both() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join(".git")).unwrap();
-        let file = dir.path().join("secret.txt");
-        std::fs::write(&file, b"x").unwrap();
-        std::fs::write(dir.path().join("secret.txt~"), b"older").unwrap();
-        let known = find(&file, TargetKind::File, &Summary::default());
-        let root = std::path::absolute(dir.path()).unwrap();
-        assert!(known.copies.contains(&KnownCopy::Git {
-            root: root.clone(),
-            erased_with_target: false,
-        }));
-        assert!(known.copies.contains(&KnownCopy::EditorBackup {
-            path: root.join("secret.txt~"),
-        }));
-        assert!(known.copies.iter().all(KnownCopy::fails));
-        assert_eq!(
-            known.found(),
-            Found {
-                git: true,
-                sync: false
-            }
-        );
-    }
-
-    #[test]
-    fn a_work_tree_erased_whole_takes_its_history_and_does_not_fail() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join(".git")).unwrap();
-        let known = find(dir.path(), TargetKind::Dir, &Summary::default());
-        let git = known
-            .copies
-            .iter()
-            .find(|copy| copy.kind() == "git")
-            .unwrap();
-        assert!(matches!(
-            git,
-            KnownCopy::Git {
-                erased_with_target: true,
-                ..
-            }
-        ));
-        assert!(!git.fails());
-    }
-
-    #[test]
-    fn a_snapshot_probe_that_times_out_or_overflows_could_not_check() {
-        use crate::advisory::Failure;
-        use crate::snapshots::tools::{Count, Tool};
-
-        for failure in [Failure::Timeout, Failure::TooLarge, Failure::Unavailable] {
-            for (tool, unanswered) in [
-                (Tool::Btrfs, CouldNotCheck::BtrfsSnapshots),
-                (Tool::Zfs, CouldNotCheck::ZfsSnapshots),
-            ] {
-                let mut known = KnownCopies::default();
-                add_tool_snapshots(tool, &Err(failure), &mut known);
-                assert_eq!(
-                    known,
-                    KnownCopies {
-                        copies: Vec::new(),
-                        could_not_check: vec![unanswered],
-                    }
-                );
-            }
-        }
-        let mut known = KnownCopies::default();
-        add_tool_snapshots(Tool::Btrfs, &Ok(Count::Btrfs(0)), &mut known);
-        assert_eq!(known, KnownCopies::default());
-        let zfs = Count::Zfs {
-            dataset: "tank/home".to_owned(),
-            count: 3,
-        };
-        add_tool_snapshots(Tool::Btrfs, &Ok(Count::Btrfs(2)), &mut known);
-        add_tool_snapshots(Tool::Zfs, &Ok(zfs), &mut known);
-        assert_eq!(
-            known.copies,
-            [
-                KnownCopy::Snapshots {
-                    tool: "btrfs",
-                    scope: SnapshotScope::Subvolume,
-                    count: 2,
-                },
-                KnownCopy::Snapshots {
-                    tool: "zfs",
-                    scope: SnapshotScope::Dataset,
-                    count: 3,
-                },
-            ]
-        );
-        // snapshots are not tied to the target: they never fail a check by default.
-        assert!(known.copies.iter().all(|copy| !copy.fails()));
-        assert!(known.could_not_check.is_empty());
-    }
-
-    #[test]
-    fn counted_placeholders_are_a_cloud_copy_and_links_get_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let summary = Summary {
-            files: 3,
-            placeholders: 2,
-            ..Summary::default()
-        };
-        let known = find(dir.path(), TargetKind::Dir, &summary);
-        assert!(
-            known
-                .copies
-                .iter()
-                .any(|copy| matches!(copy, KnownCopy::Cloud { count: 2, .. }))
-        );
-        assert_eq!(
-            find(dir.path(), TargetKind::Link, &summary),
-            KnownCopies::default()
-        );
-    }
-}
+mod tests;

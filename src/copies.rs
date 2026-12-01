@@ -9,6 +9,9 @@ use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 
 pub(crate) mod git;
+pub(crate) mod sync;
+
+use sync::Provider;
 
 /// how many ancestors of a path are looked at.
 const MAX_DEPTH: usize = 64;
@@ -54,11 +57,13 @@ pub(crate) struct Found {
 
 /// what the ancestors of one directory say. cached, because the walk visits the entries of a
 /// directory one after another and each lookup costs a few stats per ancestor.
-#[derive(Debug, Clone, Default)]
-struct Ancestry {
-    git: Option<PathBuf>,
-    sync: Option<PathBuf>,
-    trash: Option<PathBuf>,
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Ancestry {
+    /// the nearest work tree root at or above the directory, unless the directory is inside a
+    /// `.git` directory.
+    pub(crate) git: Option<PathBuf>,
+    pub(crate) sync: Option<(PathBuf, Provider)>,
+    pub(crate) trash: Option<PathBuf>,
 }
 
 /// how many directories the cache holds.
@@ -87,7 +92,7 @@ pub(crate) fn find(path: &Path, meta: &Metadata) -> Vec<Found> {
         let ancestry = ancestry(dir);
         let places = [
             (Kind::GitWorkTree, ancestry.git),
-            (Kind::SyncFolder, ancestry.sync),
+            (Kind::SyncFolder, ancestry.sync.map(|(root, _)| root)),
             (Kind::Trash, ancestry.trash),
         ];
         for (kind, place) in places {
@@ -112,7 +117,8 @@ pub(crate) fn find(path: &Path, meta: &Metadata) -> Vec<Found> {
     found
 }
 
-fn ancestry(dir: &Path) -> Ancestry {
+/// the git work tree, sync folder and trash folder at or above `dir`, which must be absolute.
+pub(crate) fn ancestry(dir: &Path) -> Ancestry {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(ancestry) = cache.get(dir) {
@@ -144,8 +150,10 @@ fn scan(dir: &Path) -> Ancestry {
         if ancestry.git.is_none() && fs::symlink_metadata(ancestor.join(".git")).is_ok() {
             ancestry.git = Some(ancestor.to_path_buf());
         }
-        if ancestry.sync.is_none() && is_sync_root(ancestor, &name) {
-            ancestry.sync = Some(ancestor.to_path_buf());
+        if ancestry.sync.is_none()
+            && let Some(provider) = sync_root(ancestor)
+        {
+            ancestry.sync = Some((ancestor.to_path_buf(), provider));
         }
         if ancestry.trash.is_none() && is_trash(ancestor, &name) {
             ancestry.trash = Some(ancestor.to_path_buf());
@@ -157,19 +165,54 @@ fn scan(dir: &Path) -> Ancestry {
     ancestry
 }
 
-/// folders that common sync clients create: dropbox, onedrive, google drive, icloud, nextcloud,
-/// owncloud, and any folder that holds a syncthing marker.
-fn is_sync_root(path: &Path, lower_name: &str) -> bool {
-    lower_name == "dropbox"
-        || lower_name.starts_with("dropbox (")
-        || lower_name == "onedrive"
-        || lower_name.starts_with("onedrive - ")
-        || lower_name == "google drive"
-        || lower_name == "icloud drive"
-        || lower_name == "com~apple~clouddocs"
-        || lower_name == "nextcloud"
-        || lower_name == "owncloud"
-        || fs::symlink_metadata(path.join(".stfolder")).is_ok_and(|meta| meta.is_dir())
+/// the provider of a folder that a sync client created (by its name, see `sync`), or of any
+/// folder that holds a syncthing marker.
+fn sync_root(path: &Path) -> Option<Provider> {
+    let name = path.file_name()?;
+    let parent = path.parent();
+    let grandparent = parent.and_then(Path::parent).and_then(Path::file_name);
+    sync::provider(name, parent.and_then(Path::file_name), grandparent).or_else(|| {
+        fs::symlink_metadata(path.join(STFOLDER))
+            .is_ok_and(|meta| meta.is_dir())
+            .then_some(Provider::Syncthing)
+    })
+}
+
+/// the marker directory that syncthing keeps at the root of each synced folder.
+pub(crate) const STFOLDER: &str = ".stfolder";
+
+/// the editor files next to a named file.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct EditorFiles {
+    /// backups, swap and auto-save files that hold data: non-empty regular files.
+    pub(crate) backups: Vec<PathBuf>,
+    /// emacs lock links (`.#name`): the file is open in an editor; they hold no data.
+    pub(crate) locks: Vec<PathBuf>,
+}
+
+/// the editor backups and locks of the file `name` in `dir`. nothing is followed: a link or an
+/// empty file under a backup name holds no older content.
+pub(crate) fn editor_files(dir: &Path, name: &OsStr) -> EditorFiles {
+    let mut files = EditorFiles::default();
+    for backup in backup_names(name) {
+        let candidate = dir.join(&backup);
+        let Ok(meta) = fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if is_lock_name(&backup, name) {
+            files.locks.push(candidate);
+        } else if meta.is_file() && meta.len() > 0 {
+            files.backups.push(candidate);
+        }
+    }
+    files
+}
+
+/// emacs names its lock of `name` `.#name`: a link on unix, a small file on windows, never data.
+fn is_lock_name(candidate: &OsStr, name: &OsStr) -> bool {
+    let mut lock = OsString::from(".#");
+    lock.push(name);
+    candidate == lock
 }
 
 /// the trash folders of freedesktop (`share/Trash`, `.Trash-<uid>`), macos (`.Trash`) and windows (`$Recycle.Bin`).
@@ -281,6 +324,70 @@ mod tests {
         let file = file_in(&root.path().join("share/sub"), "a");
 
         assert!(kinds(&file).contains(&Kind::SyncFolder));
+    }
+
+    #[test]
+    fn only_non_empty_regular_files_are_editor_backups_and_a_lock_is_apart() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        file_in(dir, "notes.txt");
+        fs::write(dir.join("notes.txt~"), b"older").unwrap();
+        fs::write(dir.join("#notes.txt#"), b"auto-saved").unwrap();
+        fs::write(dir.join("notes.txt.bak"), b"").unwrap();
+        fs::create_dir(dir.join("notes.txt.orig")).unwrap();
+        fs::write(dir.join(".#notes.txt"), b"ann@host.1234:1700000000").unwrap();
+
+        let files = editor_files(dir, OsStr::new("notes.txt"));
+
+        assert_eq!(
+            files.backups,
+            [dir.join("notes.txt~"), dir.join("#notes.txt#")]
+        );
+        assert_eq!(files.locks, [dir.join(".#notes.txt")]);
+        assert_eq!(
+            editor_files(dir, OsStr::new("other")),
+            EditorFiles::default()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_under_a_backup_name_is_not_a_backup_and_the_emacs_lock_link_is_a_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let file = file_in(dir, "notes.txt");
+        std::os::unix::fs::symlink(&file, dir.join("notes.txt~")).unwrap();
+        std::os::unix::fs::symlink("ann@host.1234:1700000000", dir.join(".#notes.txt")).unwrap();
+
+        let files = editor_files(dir, OsStr::new("notes.txt"));
+
+        assert!(files.backups.is_empty(), "{files:?}");
+        assert_eq!(files.locks, [dir.join(".#notes.txt")]);
+    }
+
+    #[test]
+    fn macos_cloud_storage_roots_carry_their_provider() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = root.path().join("Library/CloudStorage");
+        let onedrive = file_in(&storage.join("OneDrive-Personal/docs"), "a");
+        let google = file_in(&storage.join("GoogleDrive-ann@example.com/My Drive/x"), "a");
+        let plain = file_in(&root.path().join("docs"), "a");
+        let look_alike = file_in(&root.path().join("code/cloudstorage/src"), "lib.rs");
+        let sync_of = |file: &Path| ancestry(file.parent().unwrap()).sync;
+
+        assert_eq!(
+            sync_of(&onedrive),
+            Some((storage.join("OneDrive-Personal"), Provider::Onedrive))
+        );
+        assert_eq!(
+            sync_of(&google),
+            Some((
+                storage.join("GoogleDrive-ann@example.com/My Drive"),
+                Provider::GoogleDrive
+            ))
+        );
+        assert_eq!(sync_of(&plain), None);
+        assert_eq!(sync_of(&look_alike), None);
     }
 
     #[cfg(unix)]

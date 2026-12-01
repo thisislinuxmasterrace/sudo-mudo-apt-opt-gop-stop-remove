@@ -118,3 +118,57 @@ pub(crate) fn run_as_sudo_user(command: &mut Command) -> bool {
 pub(crate) fn sudo_home() -> Option<PathBuf> {
     SUDO_HOME.get().cloned()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    /// the ids `id <flag>` prints for a command that runs as the sudo user.
+    fn ids_of_sudo_user(flag: &str) -> BTreeSet<u32> {
+        let mut command = Command::new("id");
+        command.arg(flag);
+        assert!(run_as_sudo_user(&mut command));
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .split_whitespace()
+            .map(|id| id.parse().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn sudo_user_commands_run_with_its_ids_or_not_at_all() {
+        // the check fills process-wide state that other tests read, so it runs in a child process.
+        const CHILD: &str = "MUDO_TEST_SUDO_USER_IDS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "invocation::unix::tests::sudo_user_commands_run_with_its_ids_or_not_at_all",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}{stderr}");
+            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{stderr}");
+            return;
+        }
+
+        let _ = check();
+        let Some(ids) = SUDO_IDS.get() else {
+            // without a checked sudo invocation the command would run as the current user, maybe root.
+            assert!(!run_as_sudo_user(&mut Command::new("id")));
+            return;
+        };
+        let mut groups: BTreeSet<u32> = ids.groups.iter().copied().collect();
+        groups.insert(ids.gid);
+        assert_eq!(ids_of_sudo_user("-u"), BTreeSet::from([ids.uid]));
+        assert_eq!(ids_of_sudo_user("-g"), BTreeSet::from([ids.gid]));
+        assert_eq!(ids_of_sudo_user("-G"), groups);
+    }
+}

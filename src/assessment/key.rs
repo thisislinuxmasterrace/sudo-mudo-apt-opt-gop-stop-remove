@@ -163,9 +163,13 @@ impl FscryptFolder {
             KeyState::Unknown => "",
         };
         let folder = crate::ui::shown(&self.folder);
-        // the folder has its links resolved; the target is as given.
-        let resolved = std::fs::canonicalize(target).or_else(|_| std::path::absolute(target));
-        if resolved.is_ok_and(|target| target == self.folder) {
+        // the folder has its links resolved; the target is as given. a target that already names
+        // the folder is compared as it is: on windows `absolute` adds a drive to a rooted path.
+        let names_folder = target == self.folder
+            || std::fs::canonicalize(target)
+                .or_else(|_| std::path::absolute(target))
+                .is_ok_and(|target| target == self.folder);
+        if names_folder {
             format!("fscrypt folder {folder}{state}: erasing it does not destroy its key")
         } else {
             format!(

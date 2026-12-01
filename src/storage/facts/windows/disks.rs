@@ -6,7 +6,7 @@ use std::os::windows::io::AsRawHandle;
 use std::ptr;
 
 use windows_sys::Win32::Storage::FileSystem::{
-    BusTypeNvme, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    BusTypeFileBackedVirtual, BusTypeNvme, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
@@ -28,22 +28,53 @@ struct Extents {
     extents: [DISK_EXTENT; MAX_EXTENTS],
 }
 
-pub(super) fn facts(guid: &str) -> Option<(Evidence<()>, Evidence<bool>)> {
+/// what the disks under one volume report.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct DiskFacts {
+    pub(super) solid_state: Evidence<()>,
+    pub(super) seek_penalty: Evidence<bool>,
+    /// every disk is a mounted virtual disk file (vhd or vhdx).
+    pub(super) file_backed: bool,
+}
+
+pub(super) fn facts(guid: &str) -> Option<DiskFacts> {
     let volume = open_query_only(guid)?;
     let disks = volume_disks(&volume)?;
-    let reports = disks.into_iter().map(|disk| {
-        let Some(file) = open_query_only(&format!(r"\\.\PhysicalDrive{disk}")) else {
-            return (None, None);
-        };
-        let bus = storage_property(&file, StorageDeviceProperty)
-            .as_deref()
-            .and_then(bus_type);
-        let seek = storage_property(&file, StorageDeviceSeekPenaltyProperty)
-            .as_deref()
-            .and_then(seek_penalty);
-        (bus, seek)
-    });
-    Some(agreed_facts(reports))
+    let reports: Vec<_> = disks
+        .into_iter()
+        .map(|disk| {
+            let Some(file) = open_query_only(&format!(r"\\.\PhysicalDrive{disk}")) else {
+                return (None, None);
+            };
+            let bus = storage_property(&file, StorageDeviceProperty)
+                .as_deref()
+                .and_then(bus_type);
+            let seek = storage_property(&file, StorageDeviceSeekPenaltyProperty)
+                .as_deref()
+                .and_then(seek_penalty);
+            (bus, seek)
+        })
+        .collect();
+    let file_backed = all_file_backed(reports.iter().map(|(bus, _)| *bus));
+    let (solid_state, seek_penalty) = agreed_facts(reports.into_iter());
+    Some(DiskFacts {
+        solid_state,
+        seek_penalty,
+        file_backed,
+    })
+}
+
+/// true when there is a disk and every disk reports the file-backed virtual bus; an unread bus
+/// is not one.
+fn all_file_backed(buses: impl Iterator<Item = Option<i32>>) -> bool {
+    let mut any = false;
+    for bus in buses {
+        if bus != Some(BusTypeFileBackedVirtual) {
+            return false;
+        }
+        any = true;
+    }
+    any
 }
 
 fn open_query_only(path: &str) -> Option<File> {

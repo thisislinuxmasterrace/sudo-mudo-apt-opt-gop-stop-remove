@@ -75,3 +75,15 @@ fn all_extents_need_to_agree_and_seek_remains_a_hint() {
         (Evidence::Unknown, Evidence::Unknown)
     );
 }
+
+#[test]
+fn a_virtual_disk_file_needs_every_disk_on_the_file_backed_bus() {
+    let virtual_bus = Some(BusTypeFileBackedVirtual);
+    assert!(all_file_backed([virtual_bus].into_iter()));
+    assert!(all_file_backed([virtual_bus, virtual_bus].into_iter()));
+    assert!(!all_file_backed(
+        [virtual_bus, Some(BusTypeNvme)].into_iter()
+    ));
+    assert!(!all_file_backed([virtual_bus, None].into_iter()));
+    assert!(!all_file_backed(std::iter::empty()));
+}

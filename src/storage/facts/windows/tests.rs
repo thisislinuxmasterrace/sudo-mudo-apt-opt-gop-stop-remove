@@ -127,9 +127,10 @@ fn native_queries_use_the_temporary_files_volume() {
     let facts = volume_at(&file).unwrap();
     assert_eq!(facts.volume, Some(VolumeId::WindowsGuid(guid.clone())));
     // the cached medium agrees with the disk ioctl, and a second read comes from the cache.
-    let (solid_state, _) = disks::facts(&guid).unwrap_or_default();
-    assert_eq!(medium_at(&file), Some(solid_state.clone()));
-    assert_eq!(facts.solid_state, solid_state);
+    let disk = disks::facts(&guid).unwrap_or_default();
+    assert_eq!(medium_at(&file), Some(disk.solid_state.clone()));
+    assert_eq!(facts.solid_state, disk.solid_state);
+    assert_eq!(file_backed_at(&file), Some(disk.file_backed));
     assert_eq!(volume_at(&file), Some(facts.clone()));
     // a volume whose details are known starts no job, also for a missing target that falls back to
     // its directory; every read after the first came from the cache, so each tier ran once.

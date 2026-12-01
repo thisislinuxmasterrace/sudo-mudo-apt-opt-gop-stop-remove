@@ -4,6 +4,7 @@
 //! `finish` prints the document with the exit code.
 
 mod code;
+mod key;
 mod target;
 #[cfg(test)]
 mod tests;

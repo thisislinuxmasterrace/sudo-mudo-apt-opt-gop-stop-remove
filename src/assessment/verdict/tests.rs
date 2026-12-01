@@ -232,34 +232,26 @@ fn no_verdict_is_positive() {
 }
 
 #[test]
-fn fact_lines_count_compressed_files_and_name_the_fscrypt_folder() {
+fn fact_lines_count_compressed_files_and_leave_fscrypt_to_the_key_facts() {
     let fscrypt = TargetVolume {
         encryption: Encryption::Fscrypt,
         ..linux("ext4", Medium::Rotational)
     };
-    let path = std::path::Path::new("/home/ann/private/notes.md");
-    assert_eq!(
-        fact_lines(path, &file(fscrypt.clone()), &ONE_FILE),
-        ["fscrypt folder /home/ann/private: removing one file does not destroy its key"]
-    );
-    let dir = std::path::Path::new("/home/ann/private");
-    assert_eq!(
-        fact_lines(dir, &tree(fscrypt), &files(3, 0, 0)),
-        ["fscrypt folder /home/ann/private: removing one file does not destroy its key"]
-    );
+    assert!(fact_lines(&file(fscrypt.clone()), &ONE_FILE).is_empty());
+    assert!(fact_lines(&tree(fscrypt), &files(3, 0, 0)).is_empty());
     let ntfs = TargetVolume {
         filesystem: Some("ntfs".to_owned()),
         ..TargetVolume::unread(Os::Windows)
     };
     assert_eq!(
-        fact_lines(dir, &tree(ntfs.clone()), &files(5, 0, 3)),
+        fact_lines(&tree(ntfs.clone()), &files(5, 0, 3)),
         ["3 files are compressed by ntfs"]
     );
     assert_eq!(
-        fact_lines(dir, &tree(ntfs.clone()), &files(5, 0, 1)),
+        fact_lines(&tree(ntfs.clone()), &files(5, 0, 1)),
         ["1 file is compressed by ntfs"]
     );
-    assert!(fact_lines(dir, &tree(ntfs), &files(5, 0, 0)).is_empty());
+    assert!(fact_lines(&tree(ntfs), &files(5, 0, 0)).is_empty());
 }
 
 #[test]

@@ -1,10 +1,9 @@
-use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStringExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{DeviceNumber, Gap, LinkKind, MapperKind, Node, NodeId, NodeKind, Topology};
+use crate::storage::loop_device::backing_path;
 
 const LOOP_MAJOR: u32 = 7;
 
@@ -104,18 +103,6 @@ pub(crate) fn mapper_kind(uuid: Option<&str>) -> MapperKind {
         Some(value) if !value.is_empty() => MapperKind::Other,
         _ => MapperKind::Unknown,
     }
-}
-
-/// the kernel appends exactly one newline to the raw path.
-pub(super) fn backing_path(mut bytes: Vec<u8>) -> Option<PathBuf> {
-    if bytes.pop() != Some(b'\n') || bytes.first() != Some(&b'/') || bytes.contains(&0) {
-        return None;
-    }
-    // a deleted name cannot identify the backing file in the resolving mount namespace.
-    if bytes.ends_with(b" (deleted)") {
-        return None;
-    }
-    Some(OsString::from_vec(bytes).into())
 }
 
 fn links(topology: &mut Topology, path: &Path, required: bool) -> Vec<DeviceNumber> {

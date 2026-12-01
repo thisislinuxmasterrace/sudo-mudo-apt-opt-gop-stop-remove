@@ -22,7 +22,8 @@ use super::cache::Cache;
 use super::{Evidence, Placeholder, PlaceholderEntry, Protection, VolumeFacts, VolumeId};
 use crate::platform::windows;
 
-type DiskFacts = (Evidence<()>, Evidence<bool>);
+use disks::DiskFacts;
+
 type Details = (Evidence<usize>, Evidence<Protection>);
 
 static CACHE: Cache<String, DiskFacts, Details> = Cache::new();
@@ -34,8 +35,16 @@ pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
 /// only the disk ioctl runs here; powershell never starts for the medium.
 pub(super) fn medium_at(path: &Path) -> Option<Evidence<()>> {
     let guid = guid_of(&open_attributes(path)?)?;
-    let ((solid_state, _), _) = cached(guid, false);
-    Some(solid_state)
+    let (disk, _) = cached(guid, false);
+    Some(disk.solid_state)
+}
+
+/// whether every disk under the volume of `path` is a mounted virtual disk file, from the same
+/// cached disk ioctl as the medium.
+pub(super) fn file_backed_at(path: &Path) -> Option<bool> {
+    let guid = guid_of(&open_attributes(path)?)?;
+    let (disk, _) = cached(guid, false);
+    Some(disk.file_backed)
 }
 
 /// one job that reads the shadow copies and the bitlocker state of every volume under `paths` in one
@@ -120,12 +129,12 @@ fn cached(guid: String, details: bool) -> (DiskFacts, Option<Details>) {
 /// the volume of an open file or directory.
 pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
     let guid = guid_of(file)?;
-    let ((solid_state, seek_penalty), details) = cached(guid.clone(), true);
+    let (disk, details) = cached(guid.clone(), true);
     let (snapshots, protection) = details.unwrap_or_default();
     Some(VolumeFacts {
         volume: Some(VolumeId::WindowsGuid(guid)),
-        solid_state,
-        seek_penalty,
+        solid_state: disk.solid_state,
+        seek_penalty: disk.seek_penalty,
         snapshots,
         protection,
     })

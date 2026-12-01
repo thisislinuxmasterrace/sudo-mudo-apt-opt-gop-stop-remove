@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::key::{self, KeyFacts};
 use super::not_checked::{self, CouldNotCheck, Coverage, Found, NotChecked};
 use super::target::{self, TargetFacts};
 use super::verdict::{self, FileFacts, TargetVerdict, VerdictLine};
@@ -28,6 +29,8 @@ pub(crate) struct TargetReport {
     pub(crate) not_checked: Vec<NotChecked>,
     /// probes that ran and gave no answer, in the order they were asked.
     pub(crate) could_not_check: Vec<CouldNotCheck>,
+    /// the keys that protect the target: a luks container, a fscrypt folder.
+    pub(crate) key: KeyFacts,
 }
 
 impl TargetReport {
@@ -42,7 +45,8 @@ impl TargetReport {
         Self::from_facts(path, target::observe(path), summary, found, could_not_check)
     }
 
-    /// the same from facts already read.
+    /// the same from facts already read. the key facts are read here, and only where those facts
+    /// point to a key (`key::detect`).
     pub(crate) fn from_facts(
         path: &Path,
         facts: TargetFacts,
@@ -54,6 +58,7 @@ impl TargetReport {
         let coverage = Coverage::of(summary);
         let verdict = verdict::decide(&facts, &files);
         let not_checked = not_checked::for_erase(&verdict, coverage, found, facts.volume.os);
+        let key = key::detect(path, &facts);
         Self {
             path: path.to_path_buf(),
             facts,
@@ -62,6 +67,7 @@ impl TargetReport {
             verdict,
             not_checked,
             could_not_check,
+            key,
         }
     }
 
@@ -70,9 +76,11 @@ impl TargetReport {
         self.verdict.line(&self.facts, &self.files)
     }
 
-    /// the `· <fact>` lines the verdict's inputs add under the target.
+    /// the `· <fact>` lines the verdict's inputs and the key facts add under the target.
     pub(crate) fn fact_lines(&self) -> Vec<String> {
-        verdict::fact_lines(&self.path, &self.facts, &self.files)
+        let mut lines = verdict::fact_lines(&self.facts, &self.files);
+        lines.extend(self.key.fact_lines(&self.path, &self.facts));
+        lines
     }
 
     /// `not checked: <items>[, and N more]`.

@@ -244,6 +244,13 @@ pub(crate) fn medium_at(path: &Path) -> Evidence<()> {
     windows::medium_at(path).unwrap_or_default()
 }
 
+/// every disk under the volume of `path` is a mounted virtual disk file (vhd or vhdx). false when
+/// it cannot be told.
+#[cfg(windows)]
+pub(crate) fn file_backed_virtual_at(path: &Path) -> bool {
+    windows::file_backed_at(path).unwrap_or(false)
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn volume_at(path: &Path) -> VolumeFacts {
     macos::volume_at(path).unwrap_or_default()

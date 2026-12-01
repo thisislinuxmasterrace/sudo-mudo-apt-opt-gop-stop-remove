@@ -11,8 +11,6 @@
 // on which of these items are dead while only json uses the module.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use std::path::Path;
-
 use super::target::{Journal, Os, TargetFacts, TargetKind};
 use crate::storage::{Compression, Kind, Medium};
 use crate::ui::glyph::Glyph;
@@ -361,8 +359,8 @@ pub(crate) fn decide(target: &TargetFacts, files: &FileFacts) -> TargetVerdict {
 }
 
 /// the fact lines under a target that come from the verdict's inputs: files compressed by the
-/// filesystem, and an fscrypt folder whose key one erase does not destroy.
-pub(crate) fn fact_lines(path: &Path, target: &TargetFacts, files: &FileFacts) -> Vec<String> {
+/// filesystem. the fscrypt folder line is a key fact (`key::KeyFacts::fact_lines`).
+pub(crate) fn fact_lines(target: &TargetFacts, files: &FileFacts) -> Vec<String> {
     let mut lines = Vec::new();
     let fs = target
         .volume
@@ -373,18 +371,6 @@ pub(crate) fn fact_lines(path: &Path, target: &TargetFacts, files: &FileFacts) -
         0 => {}
         1 => lines.push(format!("1 file is compressed by {fs}")),
         n => lines.push(format!("{n} files are compressed by {fs}")),
-    }
-    if target.volume.fscrypt() {
-        let folder = match target.kind {
-            TargetKind::Dir => Some(path),
-            _ => path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty()),
-        };
-        let folder = folder.map_or_else(|| ".".to_owned(), crate::ui::shown);
-        lines.push(format!(
-            "fscrypt folder {folder}: removing one file does not destroy its key"
-        ));
     }
     lines
 }

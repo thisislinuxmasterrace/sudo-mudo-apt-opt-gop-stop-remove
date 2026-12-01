@@ -8,6 +8,7 @@ pub(crate) use crate::storage::VolumeView;
 use crate::storage::{Compression, Encryption, Medium, Protection, SnapshotKind, VolumeEncryption};
 use crate::{json, storage};
 
+pub(crate) mod key;
 pub(crate) mod known_copies;
 pub(crate) mod not_checked;
 pub(crate) mod report;

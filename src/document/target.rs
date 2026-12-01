@@ -279,6 +279,8 @@ fn push_facts(out: &mut String, report: &TargetReport) {
     push_optional(out, "journal", volume.journal_code());
     out.push_str(",\"lvm\":");
     out.push_str(json::bool_str(volume.lvm()));
+    out.push_str(",\"key\":");
+    super::key::push(out, &report.key);
     out.push('}');
 }
 

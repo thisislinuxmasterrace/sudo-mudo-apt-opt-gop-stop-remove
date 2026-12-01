@@ -4,6 +4,7 @@ use std::os::unix::fs::symlink;
 use proptest::prelude::*;
 
 use super::*;
+use crate::storage::loop_device::backing_path;
 
 struct Fixture(tempfile::TempDir);
 
@@ -366,10 +367,7 @@ fn device_number_and_backing_file_parsers_round_trip() {
         ]
         .concat();
         let bytes = [path.as_slice(), b"\n"].concat();
-        assert_eq!(
-            sysfs::backing_path(bytes).unwrap().as_os_str().as_bytes(),
-            path
-        );
+        assert_eq!(backing_path(bytes).unwrap().as_os_str().as_bytes(), path);
     }
     for invalid in [
         "",
@@ -389,7 +387,7 @@ fn device_number_and_backing_file_parsers_round_trip() {
         b"/gone (deleted)\n",
         b"/nul\0\n",
     ] {
-        assert_eq!(sysfs::backing_path(invalid.to_vec()), None);
+        assert_eq!(backing_path(invalid.to_vec()), None);
     }
 }
 

@@ -6,7 +6,11 @@ mod crypt;
 pub(crate) mod facts;
 mod flash;
 mod fs_name;
+#[cfg(target_os = "linux")]
+pub(crate) mod fscrypt;
 mod layers;
+#[cfg(target_os = "linux")]
+pub(crate) mod loop_device;
 #[cfg(target_os = "linux")]
 pub(crate) mod mountinfo;
 mod placeholder;
@@ -45,6 +49,8 @@ pub(crate) use fs_name::filesystem_name;
 pub(crate) use fs_name::opened_filesystem_name;
 pub(crate) use fs_name::remote_drive;
 pub(crate) use layers::Layers;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use layers::LuksContainer;
 #[cfg(target_os = "linux")]
 pub(crate) use layers::below as layers_below;
 pub(crate) use placeholder::{

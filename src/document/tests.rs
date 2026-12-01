@@ -150,7 +150,7 @@ fn a_target_has_every_field_of_the_schema_in_order() {
         ",\"hard_linked\":0",
         ",\"verdict\":{\"level\":\"in_place\",\"causes\":[\"rotational\"]}",
         ",\"facts\":{\"filesystem\":\"ext4\",\"mount\":\"/srv\",\"medium\":\"rotational\",\"compression\":\"unknown\",\"encryption\":\"not_checked\",\"protection\":null,",
-        "\"journal\":\"ordered\",\"lvm\":false}",
+        "\"journal\":\"ordered\",\"lvm\":false,\"key\":null}",
         ",\"copies\":[{\"kind\":\"git\",\"root\":\"/srv\",\"tracked\":true,\"staged\":false,\"in_history\":null,\"erased_with_target\":false,\"files\":37,\"remote\":\"unknown\",\"fails\":true},{\"kind\":\"cloud\",\"count\":2,\"state\":\"may_recall\",\"fails\":true}]",
         ",\"not_checked\":[\"excluded_entries\",\"git_clones_and_forks\",\"earlier_versions_in_free_space\",\"backup_tools\",\"swap\"]",
         ",\"could_not_check\":[],\"result\":null}",

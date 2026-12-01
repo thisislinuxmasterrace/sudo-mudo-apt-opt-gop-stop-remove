@@ -6,3 +6,28 @@ fail-fast = false
 # start the slowest tests (a thousand fsyncs each, the whole golden corpus) before the small tests fill the queue.
 filter = 'test(=large_recursive_erase_needs_the_directory_name) | test(=recursive_output_does_not_grow_with_successful_entries) | binary(=output_golden)'
 priority = 50
+
+# `cargo miri nextest run` uses this profile (tests/sanitizers/run.sh miri). it keeps the unit tests that
+# miri can interpret and leaves out, by reason:
+# - spawning a process (posix_spawn) and signal dispositions (sigaction) are not emulated;
+# - open and openat with O_PATH, statx with AT_STATX_DONT_SYNC, statfs, fstatvfs, mkfifo, ioctl and unix
+#   sockets are not emulated; the erase walk opens with O_PATH, so most erase, wipe and preview tests stop there;
+# - st_dev is always 0 and descriptors are miri's own, not /proc/self/fd entries, so identity checks against
+#   real paths (safety roots, mount numbers, fill) fail;
+# - renameat2 reports no RENAME_NOREPLACE, so put-back takes the fallback and the message differs;
+# - a few tests read or write several mib and take more than five minutes each.
+[profile.default-miri]
+default-filter = '''
+kind(bin)
+- test(/^(advisory|erase::(at|overlay_tests|swap_tests|tests|tree_links)|log::opened|safety|wipe::(fill|temp|tests))::/)
+- test(/^erase::interrupt::tests::(guard_honors|verification_preserves|second_signal_under_the_guard)/)
+- test(/^invocation::unix::tests::/)
+- test(/^preview::tests::(command_line_argument_is_not_excluded|counts_files_links_and_bytes_in_a_tree|excluded_entries_are_counted_and_not_walked|hard_links_add_their_size_once|hard_links_are_reported|ordinary_files_are_not_counted_as_placeholders|without_exclusions_no_line_is_printed|without_recursive_only_the_top_level_is_counted)$/)
+- test(/^assessment::tests::(file_and_directory_are_weak_and_report_unknowns|found_copies_are_listed_and_never_raise_the_verdict|replaced_path_does_not_supply_facts_for_selected_metadata|special_objects_do_not_supply_storage_facts)$/)
+- test(/^device::linux::(log_check::tests::|facts::inspection_tests::(inspection_matches_mount_numbers|recheck_reads_the_disk_sequence)|write::tests::checked_open_rejects|topology::tests::zpool::zfs_inventory_uses_the_bounded_probe)/)
+- test(/^storage::(tests::(a_link_is_described|paths_with_the_same_warning|a_device_filesystem_is_refused)|space::tests::reports_size_and_space|crypt::tests::metadata_only_descriptor|facts::linux::tests::(native_mount_evidence|two_targets_on_one_mount))/)
+- test(/^(erase::selected::tests::check_requires_recursion|erase::sparse::tests::sparse_overwrite_and_verify|erase::overwrite::tests::(mismatch_after_the_last_pass|zeros_pass_replaces)|run::tests::(open_log_removes|failed_signal_query)|snapshots::tests::(file_target_uses|oversized_tool_output)|explain::wipe::tests::(copy_on_write_and_log|the_text_never_promises)|wipe::facts::tests::observations_follow)/)
+- test(/^verify::tests::(matching_file_passes|one_changed_byte|sparse_data_and_holes)/)
+'''
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 10 }

@@ -4,6 +4,8 @@ all notable changes are listed here. the format follows [keep a changelog](https
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 ### added
 
 - `--explain --wipe-free <dir>` describes the volume a fill would use: the filesystem and how it writes, the medium, trim, encryption, local snapshots or shadow copies, blocks reserved for root, and what a fill cannot reach there. it writes nothing; the wipe refusals still apply.
@@ -134,7 +136,8 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - sighup stops an erase like ctrl+c and sigterm.
 - release archives with a man page and shell completions, and packaging for npm, homebrew and scoop.
 
-[Unreleased]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/releases/tag/v0.1.0

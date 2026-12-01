@@ -44,6 +44,7 @@ facts are advisory, collected before rename or deletion. they never authorize an
 - linux detects dm-crypt, ecryptfs and supported fscrypt metadata. `none_detected` does not prove plaintext; self-encrypting drives and some underlying storage are not detected. `encryption` stays `not_checked` on other platforms; macos and windows report volume protection under `facts.volume`.
 - per-object snapshots remain unknown. macos and windows report the volume's local snapshot or shadow copy count, and filevault or bitlocker state; linux reports the direct snapshots of a btrfs subvolume and the snapshots of a zfs dataset. a count of 0 or protection that is off proves nothing about other copies or plaintext.
 - nearby git work trees, known sync/trash folders and editor backups are listed as possible copies, never erased. `none_found` is not a backup search.
+- in the json document, git is a copy only when it tracks the path, holds it only in the index or has it in its history, as git last saw it: remote branches are known as of the last fetch, other clones and forks never. a shallow clone, a git that runs out of its five seconds, a repository too large for the bounded path count and a work tree git cannot answer for (git missing, a repository of another user) are listed under `could_not_check`. sync folders are known by the names their clients use today, which change.
 
 see [reference](reference.md#json-document) for fields. device and free-space runs have simpler targets.
 

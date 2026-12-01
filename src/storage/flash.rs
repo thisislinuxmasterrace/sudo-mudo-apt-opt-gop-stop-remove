@@ -36,7 +36,37 @@ pub(super) fn is_flash(path: &Path) -> bool {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn medium(path: &Path) -> Medium {
-    block_dir(path).map_or(Medium::Unknown, |dir| medium_of(&dir, 0))
+    static MEDIA: PerDisk<Medium> = PerDisk::new();
+    block_dir(path).map_or(Medium::Unknown, |dir| {
+        MEDIA.get_or_walk(dir, |dir| medium_of(dir, 0))
+    })
+}
+
+/// the answers of a sysfs walk, one per disk entry (`/sys/dev/block/major:minor`) for the whole
+/// run, as `facts::cache` keeps the volume facts. the assessment asks for every entry of a tree,
+/// and each walk resolves the device path and its slaves again: dozens of lookups.
+#[cfg(target_os = "linux")]
+pub(super) struct PerDisk<T>(std::sync::Mutex<Vec<(PathBuf, T)>>);
+
+#[cfg(target_os = "linux")]
+impl<T: Copy> PerDisk<T> {
+    pub(super) const fn new() -> Self {
+        Self(std::sync::Mutex::new(Vec::new()))
+    }
+
+    /// the answer for `dir`, from `walk` the first time it is asked.
+    pub(super) fn get_or_walk(&self, dir: PathBuf, walk: impl FnOnce(&Path) -> T) -> T {
+        let mut answers = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, answer)) = answers.iter().find(|(known, _)| *known == dir) {
+            return *answer;
+        }
+        let answer = walk(&dir);
+        answers.push((dir, answer));
+        answer
+    }
 }
 
 /// the medium of a mount. a btrfs volume over several devices has one only when every member
@@ -284,6 +314,29 @@ mod tests {
         }
         assert_eq!(medium(&dir.path().join("missing")), Medium::Unknown);
         assert_eq!(medium(Path::new("/proc/self")), Medium::Unknown);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn each_disk_entry_is_walked_once() {
+        let answers: PerDisk<u8> = PerDisk::new();
+        let walks = &std::cell::Cell::new(0);
+        let walk = |answer| {
+            move |_: &Path| {
+                walks.set(walks.get() + 1);
+                answer
+            }
+        };
+        let (sda, sdb) = (
+            PathBuf::from("/sys/dev/block/8:0"),
+            PathBuf::from("/sys/dev/block/8:16"),
+        );
+        assert_eq!(answers.get_or_walk(sda.clone(), walk(1)), 1);
+        assert_eq!(answers.get_or_walk(sda.clone(), walk(2)), 1);
+        assert_eq!(answers.get_or_walk(sdb.clone(), walk(3)), 3);
+        assert_eq!(answers.get_or_walk(sdb, walk(4)), 3);
+        assert_eq!(answers.get_or_walk(sda, walk(5)), 1);
+        assert_eq!(walks.get(), 2);
     }
 
     #[cfg(target_os = "linux")]

@@ -97,10 +97,14 @@ fn encrypted_attribute(attributes: u64, supported: u64) -> Option<bool> {
 /// what is known about encryption under `path`, whose filesystem name is `filesystem`.
 #[cfg(target_os = "linux")]
 pub(crate) fn detect(path: &Path, filesystem: Option<&str>) -> Encryption {
+    static ANSWERS: super::flash::PerDisk<Encryption> = super::flash::PerDisk::new();
     if filesystem == Some("ecryptfs") {
         return Encryption::Ecryptfs;
     }
-    detect_block(super::flash::block_dir(path))
+    match super::flash::block_dir(path) {
+        Some(dir) => ANSWERS.get_or_walk(dir, |dir| detect_block(Some(dir.to_path_buf()))),
+        None => Encryption::NotChecked,
+    }
 }
 
 /// dm-crypt under a mount. a btrfs volume over several devices is reported only when every member

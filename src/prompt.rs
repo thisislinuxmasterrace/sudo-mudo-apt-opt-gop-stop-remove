@@ -61,16 +61,29 @@ pub(crate) fn read_line(prompt: &str) -> Reply {
     }
 }
 
-/// reads up to a newline, none at end of input. the read is not restarted after a signal the
-/// handlers recorded: std would restart it, and the question would stay open after ctrl+c.
+/// reads up to a newline, none at end of input. it reads only once stdin has input and checks the
+/// interrupt flag between short waits: a signal that lands just before a blocking read, or on
+/// another thread, would not end that read, and the question would stay open after ctrl+c.
 #[cfg(unix)]
 fn read_answer() -> io::Result<Option<String>> {
-    use nix::errno::Errno;
+    use std::os::fd::AsFd;
 
+    use nix::errno::Errno;
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+
+    let stdin = io::stdin();
     let mut line = Vec::new();
     let mut chunk = [0; 256];
     loop {
-        match nix::unistd::read(io::stdin(), &mut chunk) {
+        crate::erase::check_interrupted()?;
+        let mut ready = [PollFd::new(stdin.as_fd(), PollFlags::POLLIN)];
+        match poll(&mut ready, PollTimeout::from(50u8)) {
+            Ok(0) | Err(Errno::EINTR) => continue,
+            Ok(_) => {}
+            Err(err) => return Err(err.into()),
+        }
+        // input, end of input or a hangup: the read below returns without blocking.
+        match nix::unistd::read(&stdin, &mut chunk) {
             Ok(0) if line.is_empty() => return Ok(None),
             Ok(0) => break,
             Ok(read) => {

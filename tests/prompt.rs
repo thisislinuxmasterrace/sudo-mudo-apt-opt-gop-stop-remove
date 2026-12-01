@@ -163,7 +163,8 @@ mod on_a_terminal {
 
         assert_exit(&out, 3);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.ends_with("\nnothing was erased\n"), "{stderr}");
+        // the run may stop before the terminal echoes the typed answer, so the echo can come last.
+        assert!(stderr.contains("\nnothing was erased\n"), "{stderr}");
         assert!(kept);
     }
 

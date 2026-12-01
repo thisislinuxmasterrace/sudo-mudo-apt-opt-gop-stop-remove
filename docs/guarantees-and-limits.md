@@ -25,13 +25,15 @@ linux can report fscrypt from metadata without reading contents, alongside an un
 
 ## assessments
 
-file runs report an operation result and a separate assessment:
+file runs report an operation result and a separate assessment. each `--log` record has one per entry:
 
 - `weak`: best effort, including unknown storage conditions.
 - `cosmetic`: a link was removed; its target was not overwritten.
 - `effective`: reserved. this version never issues it automatically.
 
-`result: ok` means the operation succeeded, not that every old copy disappeared. directories are assessed as metadata; visited children get their own records. skipped, excluded, refused or unreadable entries produce `assessment_coverage: incomplete` in dry-run json. `visited_entries` covers only inspected entries.
+`result: ok` means the operation succeeded, not that every old copy disappeared. directories are assessed as metadata; visited children get their own records.
+
+the `--json` document has one verdict per command-line target instead, from the storage the target lives on: `in_place`, `may_miss`, `will_not_reach`, `unknown`, `link_only` or `name_only`. none of them is positive. `in_place` only means that the filesystem writes the current blocks in place on a disk that reports itself rotational; such a target always lists `earlier_versions_in_free_space` under `not_checked`, and smr disks, raid, san and iscsi report rotational too. skipped, excluded, refused or unreadable entries make `coverage.complete` false.
 
 facts are advisory, collected before rename or deletion. they never authorize an erase or replace identity checks:
 
@@ -43,7 +45,7 @@ facts are advisory, collected before rename or deletion. they never authorize an
 - per-object snapshots remain unknown. macos and windows report the volume's local snapshot or shadow copy count, and filevault or bitlocker state; a count of 0 or protection that is off proves nothing about other copies or plaintext.
 - nearby git work trees, known sync/trash folders and editor backups are listed as possible copies, never erased. `none_found` is not a backup search.
 
-see [reference](reference.md#dry-run-json) for fields. device and free-space runs use their own reports.
+see [reference](reference.md#json-document) for fields. device and free-space runs have simpler targets.
 
 ## what `--verify` proves
 

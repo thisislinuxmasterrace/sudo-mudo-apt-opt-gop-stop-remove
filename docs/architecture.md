@@ -12,10 +12,12 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 
 | path | role |
 | --- | --- |
-| `src/main.rs`, `cli.rs`, `paths.rs`, `run.rs` | invocation, arguments, path lists and dispatch |
+| `src/main.rs`, `cli.rs`, `paths.rs`, `run.rs`, `run/free_space.rs` | invocation, arguments, path lists and dispatch; `cli.rs` is shared with the documentation generator, so it reports a stop (`cli::Stop`) and `main` prints it |
+| `src/document.rs`, `document/` | the `--json` document, schema version 2: the run records its mode, targets, results and errors as it goes, and `main` prints one line at the end of every run (`document::finish`). `code.rs` holds the stable error codes and `Refusal`, which carries a code through `String` and `io::Error` results; `target.rs` writes `targets[]` from a `TargetReport` |
 | `src/invocation/` | the sudo check before parsing; `windows_sudo.rs` reads the native sudo mode and windows build after a failed check, `windows_advice.rs` picks the refusal's cause and fix (no windows calls, tested everywhere) |
 | `src/confirm.rs`, `prompt.rs` | confirmations and prompts |
-| `src/preview/`, `preview.rs`, `assessment.rs`, `assessment/` | summaries, json and per-entry assessments |
+| `src/preview/`, `preview.rs`, `assessment.rs`, `assessment/` | summaries and per-entry assessments |
+| `src/assessment/target.rs`, `verdict.rs`, `not_checked.rs`, `report.rs`, `known_copies.rs` | the per-target model, in the json document so far: volume facts read once per target (`target`), the verdict level and its causes, worst row first (`verdict`), the `not checked` and `could not check` items with their codes (`not_checked`), the copies of known kinds from the 0.3 copy search, the walk's placeholder count and the volume's snapshots (`known_copies`), and `TargetReport`, which joins them for the card, json and log; `storage/layers.rs` reads the lvm, other device-mapper, loop and luks layers below a linux filesystem |
 | `src/explain.rs`, `copies.rs` | advice and possible copies |
 | `src/advisory.rs`, `copies/git.rs`, `snapshots.rs` | bounded read-only tool lookups for explicit explanations |
 | `src/safety.rs`, `safety/unix.rs`, `safety/windows.rs`, `storage/`, `entry.rs` | path and opened-ancestor protection, windows protected directory identities, storage facts (medium and verdict are enums; `storage/mountinfo.rs` is the shared byte-based mountinfo parser) and windows reparse classification |
@@ -35,23 +37,24 @@ the code has three erase paths: files and trees (`src/erase/`), whole block devi
 
 ## data flow
 
-`main` parses the command line, rejects `--kill-holders` outside windows, reads `--files-from`, normalizes and de-duplicates the paths, then calls one of two runs.
+`main` looks for `--json` in the arguments first, then parses the command line, rejects `--kill-holders` outside windows, reads `--files-from`, normalizes and de-duplicates the paths, then calls one of two runs. every failure is printed and recorded with its code (`run::fail`); the document is printed when `main` returns.
 
 `run_erase`:
 
 1. a block device among the paths hands the whole run to `device::run`.
 2. validate every path (`safety`, hard link rule, mount-point target) and retain unix parents and entry identities (`erase/selected.rs`); any failure ends with exit code 1 before anything is touched.
 3. check the `--log` location, print storage warnings.
-4. count the tree (`preview`), unless `-f` and no dry run.
-5. dry run: print the summary or json and return.
+4. count the tree (`preview`), unless `-f`, no dry run and no `--json`. with `--json`, build the document's targets from the counts.
+5. dry run: print the summary, or with `--json` leave it to the document, and return.
 6. install the interrupt handlers, print the notes, ask the confirmation (strict where needed), create the log.
-7. erase each selection (`erase::erase_selected` on unix, `erase::erase_path` on windows), collecting each entry's advisory facts before rename or deletion for the json log; map the outcome to an exit code. text prints risks once and keeps per-entry errors. unix root runs inventory internal hard links (`erase/tree_links.rs`) through checked directory descriptors, unlink redundant selected names, then overwrite the last name only after a fresh handle link-count check.
+7. erase each selection (`erase::erase_selected` on unix, `erase::erase_path` on windows), collecting each entry's advisory facts before rename or deletion for the json log and counting what happened to each entry for the document's `result` (`erase/report.rs`); map the outcome to an exit code. text prints risks once and keeps per-entry errors. unix root runs inventory internal hard links (`erase/tree_links.rs`) through checked directory descriptors, unlink redundant selected names, then overwrite the last name only after a fresh handle link-count check.
 
 `run_wipe_free` retains and validates the directory, refuses network, memory and unknown filesystems, shows the space, installs the handlers, asks and calls `wipe::wipe_selected`. unix fill files use `openat` and `unlinkat` on the retained directory, with protection and filesystem checks before each creation.
 
 ## invariants
 
 - `main` checks in a fixed order: sudo (exit 1), the five words and every other usage error, including a question without a terminal (exit 2), then the paths (exit 1). nothing is erased before every path is validated, and nothing before the confirmation. a question is asked only when stdin and stderr are terminals. the interrupt handlers exist from just before the question to the end of the erase; a signal before the first change ends with exit 3.
+- with `--json`, stdout carries the document and nothing else; without a question to ask, stderr keeps the errors only (`ui::set_errors_only`).
 - symlinks are never followed. paths are normalized with `components()` first, so `link/` is a link.
 - unix renames each entry and checks its identity before deletion; files that cannot be removed are refused before overwrite. the descriptor-based recursive walk cannot be redirected by a swapped directory. the hidden entry is checked again just before the unlink, but the unlink is not atomic with the check. a name is put back only with an exclusive rename (`RENAME_NOREPLACE` on linux, `RENAME_EXCL` on macos); without one the entry stays under its hidden name and the error names it. the rename to the hidden name falls back to check-then-rename and leaves a small window. linux opens a regular file for writing through an `O_PATH` handle checked first, reopened via `/proc/self/fd`; when that reopen fails (procfs hidden or denied, no descriptor left) it falls back to an `O_NOFOLLOW` open by name whose identity is checked right after. it also compares each opened entry's mount id with its parent's. an emptied directory whose rename fails with `EXDEV` on overlay (a lower-layer directory without `redirect_dir=on`) is checked by name and removed with `unlinkat(AT_REMOVEDIR)` (`erase/at.rs`).
 - before opening an entry, the owner's bits needed for access are added. on linux through an `O_PATH` handle and `/proc/self/fd`; elsewhere by name with the identity checked first.

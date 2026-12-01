@@ -49,4 +49,4 @@ the general picture is in [guarantees and limits](guarantees-and-limits.md#by-ki
 
 ## flags
 
-used with `--wipe-free`: `-n`, `-f`, `-v`, `-q`, `--zero`, `--dry-run`, `--explain`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--json`, `--log` and `--verify` together with `--wipe-free` are argument errors (exit code 2).
+used with `--wipe-free`: `-n`, `-f`, `-v`, `-q`, `--zero`, `--dry-run`, `--explain`, `--json`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--log` and `--verify` together with `--wipe-free` are argument errors (exit code 2). with `--json` the [document](reference.md#json-document) names the directory, its free bytes and, after the fill, the bytes written.

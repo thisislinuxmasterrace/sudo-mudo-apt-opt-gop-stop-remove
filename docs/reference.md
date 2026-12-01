@@ -16,7 +16,7 @@ usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
 | `--wipe-free <DIR>` | | erase the free space of the filesystem holding `DIR` instead of files. see [wipe-free](wipe-free.md) |
 | `--dry-run` | off | show what would be erased and change nothing |
 | `--explain` | off | a dry run with advice for the paths, or with `--wipe-free` for the volume; commands are printed, never run. see [usage](usage.md#before-anything-is-erased) and [wipe-free](wipe-free.md#advice) |
-| `--json` | off | with `--dry-run`: the summary as one line of json on stdout |
+| `--json` | off | print one json document on stdout for every outcome, errors included. see [json document](#json-document) |
 | `-n`, `--passes <N>` | 1 | number of overwrite passes, at least 1. zeros, ones, random, repeating; the last is random |
 | `--zero` | off | end with one extra pass of zeros. summaries and logs count it; it does not make erasure more reliable |
 | `--verify` | off | read each file back after the last pass; a file that differs is kept. see [guarantees and limits](guarantees-and-limits.md#what---verify-proves) |
@@ -29,7 +29,7 @@ usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
 | `-h`, `--help` | | print help (`-h` short, `--help` long) |
 | `-V`, `--version` | | print the version |
 
-combinations that are argument errors (exit code 2): `--json` without `--dry-run`, `--explain` together with `--json`, `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-f` (unless `--dry-run`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--json`, `--log` or `--verify`. a run that would ask its question (no `-f`, no `--dry-run`) when stdin or stderr is not a terminal is a usage error too.
+combinations that are argument errors (exit code 2): `--explain` together with `--json`, `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-f` (unless `--dry-run`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--log` or `--verify`. a run that would ask its question (no `-f`, no `--dry-run`) when stdin or stderr is not a terminal is a usage error too.
 
 ## exit codes
 
@@ -93,7 +93,7 @@ with `-f` there is no question, so code 3 comes only from a signal before the fi
 | `reasons` | array of assessment reasons, separate from the operation result |
 | `facts` | `filesystem` (name or `null`), `medium` (`flash`, `rotational`, `unknown`), `compression` (`enabled`, `not_supported` or `unknown`), `snapshots` (`unknown`), `encryption` (`dm_crypt`, `ecryptfs`, `fscrypt`, `fscrypt_dm_crypt`, `none_detected` or `not_checked`), `other_copies` (`found`, `none_found` or `not_checked`), `copies` (array of `{"kind", "path"}` with `kind` one of `git_work_tree`, `sync_folder`, `trash`, `editor_backup`; empty unless `other_copies` is `found`), `placeholder` (array of `dataless`, `recall_on_open`, `recall_on_data_access`, `offline`; present only when the entry reports one; absence does not prove the data is local), and on macos and windows `volume` (see below) |
 
-`medium`: `flash` comes from linux `queue/rotational` 0, macos diskutil `SolidState`, or an nvme bus on every windows disk extent. `volume` (macos and windows only, the last key of `facts`): `snapshots` is the volume's local snapshot or shadow copy count, or `null` when unknown, and is not linked to the object. `protection` is `filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off` or `unknown`; `_off` means key protection is reported off, not that the data is plaintext. snapshot and protection facts are read once per volume in a run, and only for `--dry-run --json`, `--explain` and `--log`; the medium is also read for the flash warning.
+`medium`: `flash` comes from linux `queue/rotational` 0, macos diskutil `SolidState`, or an nvme bus on every windows disk extent. `volume` (macos and windows only, the last key of `facts`): `snapshots` is the volume's local snapshot or shadow copy count, or `null` when unknown, and is not linked to the object. `protection` is `filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off` or `unknown`; `_off` means key protection is reported off, not that the data is plaintext. snapshot and protection facts are read once per volume in a run, and only for `--json`, `--explain` and `--log`; the medium is also read for the flash warning.
 
 assessment fields are collected before rename or deletion, even though the line is written afterwards. directory assessments describe metadata only; children have their own records. redundant internal hard-link names record `passes: 0` and an unlink-only detail; these records do not claim that the remaining name was successfully overwritten. a macos dataless file (a cloud placeholder with no local data) also records `passes: 0` and a name-only detail: its name was removed, nothing was overwritten and the cloud copy is not erased. uninspected or skipped entries do not establish overwrite effectiveness. see [assessments](guarantees-and-limits.md#assessments). device records keep their existing format.
 
@@ -103,29 +103,54 @@ assessment fields are collected before rename or deletion, even though the line 
 - a line that cannot be written stops the erase: the remaining paths are not erased and the run ends with exit code 4.
 - a line is written after its object is handled. a sigkill in the middle of an object leaves no line for it, although it may be partly erased.
 
-## dry-run json
+every log record includes `schema_version: 1`. records from older versions have no version field. readers should ignore unknown fields within a supported version (such as `facts.volume`, added in 0.3.0); incompatible field changes will increment the schema version, independently of the program version.
 
-both the dry-run object and every log record include `schema_version: 1`. records from older versions have no version field. readers should ignore unknown fields within a supported version (such as `facts.volume`, added in 0.3.0); incompatible field changes will increment the schema version, independently of the program version.
+## json document
 
-`--dry-run --json` prints one line of json on stdout instead of the text summary:
+with `--json`, stdout gets exactly one json object on one line for every outcome: a dry run, a finished or incomplete erase, a declined question, a refused path, a usage error, a missing sudo. `--json` is found among the arguments before anything else is checked, so even the sudo refusal and a wrong command word give a document. the exceptions are `--help`, which prints its text, and exit code 130, after which there is no document (the process was stopped at once). `--version --json` prints the document instead of the version line.
+
+the human errors on stderr are the same with and without `--json`. when the run asks its question (no `-f`, no `--dry-run`), the screen and the question stay on stderr and the document follows the work. with `-f` or `--dry-run`, stderr gets errors only: no notes, warnings, progress or result line. the one exception is the warning that `--i-know-what-i-am-doing` let a protected path or device through, which is always printed. a device is always asked for by its path, so its screen is shown also with `-f`.
+
+```json
+{"schema_version":2,"tool_version":"0.4.0","mode":"erase","dry_run":true,"outcome":"previewed","exit_code":0,"targets":[{"path":"/srv/keys","kind":"dir","counts":{"files":12,"dirs":1,"links":0,"other":0,"bytes":41000},"coverage":{"complete":true,"excluded":0,"kept_dirs":0,"skipped_mounts":0,"refused":0,"unreadable":0,"special":0,"depth_limited":false},"hard_linked":0,"verdict":{"level":"in_place","causes":["rotational"]},"facts":{"filesystem":"ext4","mount":"/srv","medium":"rotational","compression":"not_supported","encryption":"none_detected","protection":null,"trim":"refused","journal":"ordered","lvm":false},"copies":[],"not_checked":["earlier_versions_in_free_space","backup_tools","swap"],"could_not_check":[],"result":null}],"totals":{"targets":1,"files":12,"dirs":1,"links":0,"bytes":41000},"errors":[]}
+```
+
+`schema_version` is the major version of the document; it is 2 and separate from the log's. fields and enum values may be added within a version, so a reader ignores fields and values it does not know, and treats a `verdict.level` it does not know as `unknown`. a rename or a removal raises the version.
 
 | key | value |
 | --- | --- |
-| `paths` | array of the paths. names that are not utf-8 are written with replacement characters |
-| `path_bytes` | on unix, present only when a path is not utf-8: an array matching `paths`, with lowercase hex for such paths and `null` for utf-8 paths |
-| `passes` | number of passes |
-| `files`, `dirs`, `links` | counts |
-| `objects` | files, dirs and links together |
-| `bytes` | total size. on windows, of the default data streams only |
-| `hard_linked` | hard-linked files |
-| `skipped` | mount points and other filesystems skipped |
-| `refused`, `unreadable`, `other` | refused entries, entries that could not be read, special files |
-| `excluded` | entries excluded by `--exclude` |
-| `kept_dirs` | directories kept because of `--exclude` |
-| `assessments` | array for inspected entries: `path`, optional unix `path_bytes`, `verdict`, `reasons`, `facts` with the meanings above |
-| `assessment_coverage` | `incomplete` when entries were skipped, excluded, refused or unreadable; otherwise `visited_entries` |
+| `tool_version` | the program version |
+| `mode` | `erase`, `free_space` (`--wipe-free`), `device` (a linux disk or partition), `version`, or `none` for an error before the mode is known (sudo, the command words, the arguments) |
+| `dry_run` | whether nothing was meant to change |
+| `outcome` | from the exit code: `previewed` (0, dry run), `done` (0), `refused` (1), `usage_error` (2), `declined` (3), `incomplete` (4) or `interrupted` (4 after a signal) |
+| `exit_code` | the exit code of the process |
+| `targets` | one object per command-line target once every path and the log passed their checks; empty when a check refused the run. a log that cannot be created after the answer still ends the run with exit code 1, with the targets listed |
+| `totals` | `targets`, `files`, `dirs`, `links`, `bytes` over every target of an erase; `null` otherwise |
+| `errors` | every error the run printed, in order: `code`, `path` (or `null`), `message` (the human text without the program name) and `help` (or `null`) |
 
-`--json` is not supported for devices: that is exit code 1.
+a target of an erase:
+
+| key | value |
+| --- | --- |
+| `path`, `path_bytes` | the path as given; `path_bytes` only when it is not utf-8, on unix, as in the log |
+| `kind` | `file`, `dir`, `link` or `other` |
+| `counts` | `files`, `dirs`, `links`, `other` (special files) and `bytes`, as the walk counted them |
+| `coverage` | `complete` (false when anything was left out), `excluded`, `kept_dirs`, `skipped_mounts`, `refused`, `unreadable`, `special`, `depth_limited` |
+| `hard_linked` | files that also have other names |
+| `verdict` | `level`: `in_place`, `may_miss`, `will_not_reach`, `unknown`, `link_only` or `name_only`; `causes`: the reasons of the worst row, such as `rotational`, `flash`, `medium_unknown`, `memory`, `data_journal`, `journal_unknown`, `copy_on_write`, `overlay`, `compression`, `network`, `remote_drive`, `fuse_or_unknown`, `fs_unreadable`, `lvm`, `device_layer`, `link`, `placeholder`. no level says that old data is gone: `in_place` only says the filesystem writes the current blocks in place on a disk that reports itself rotational |
+| `facts` | `filesystem` (or `null`), `mount` (or `null`), `medium`, `compression`, `encryption` (the log values and `luks_container`), `protection` (`filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off`, `unknown`; `null` on linux), `trim` (whether freed blocks can be discarded, on linux block filesystems: `plain`, `may_fail`, `online`, `refused`; otherwise `null`), `journal` (`ordered`, `writeback`, `journal`, `unknown`, or `null` for a filesystem without a data journal mode), `lvm` |
+| `copies` | copies of known kinds near the target: `git` (`root`, `erased_with_target`), `editor_backup` (`path`), `sync` (`root`), `trash` (`root`), `cloud` (`count` of placeholder files, `state` `no_local_data` or `may_recall`) and on macos and windows `snapshots` (`scope` `volume`, `tool` `tmutil` or `vss`, `count`). each has `fails`: true for a copy tied to the target itself, false for a repository erased with its history, snapshots and the trash. a copy found is a hint; none found is not proof |
+| `not_checked` | places this target was not checked for, in priority order: `excluded_entries`, `unreadable_entries`, `other_filesystems`, `git_clones_and_forks`, `sync_other_devices`, `earlier_versions_in_free_space`, `backup_tools`, `swap`, `trash`, `recycle_bin` |
+| `could_not_check` | checks that ran and gave no answer: `local_snapshots`, `shadow_copies` |
+| `result` | `null` in a dry run and for a target the run did not reach; after the erase `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place), `failed`, `names_at_reboot` (windows) and `read_back` (`{"match", "mismatch"}` with `--verify`, otherwise `null`) |
+
+a free-space target has `path`, `kind: "free_space"`, `free_bytes` (or `null`) and a `result` of `{"written"}`. a device target has `path`, `kind` (`device` or `partition`), `counts.bytes` and a `result` like an erase target's.
+
+error codes: `not_sudo`, `wrong_words`, `usage`, `needs_yes`, `needs_terminal`, `windows_sudo_off`, `windows_sudo_new_window`, `windows_sudo_input_disabled`, `windows_sudo_missing`, `windows_sudo_not_parent`; `not_found`, `is_directory`, `protected_path`, `filesystem_root`, `mount_point`, `hard_link`, `special_file`, `device`, `devices_mixed`, `not_a_directory`; `memory_filesystem`, `network_filesystem`, `fuse_filesystem`, `unknown_filesystem`, `remote_drive`, `nothing_written`; `log_exists`, `log_inside_target`, `log_create_failed`, `log_write_failed`, `list_unreadable`, `no_paths`; `io`, `locked`, `read_back_mismatch`, `read_back_failed`, `interrupted`. codes may be added; treat an unknown one like `io`.
+
+```json
+{"schema_version":2,"tool_version":"0.4.0","mode":"erase","dry_run":false,"outcome":"refused","exit_code":1,"targets":[],"totals":null,"errors":[{"code":"protected_path","path":"/etc","message":"/etc: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)","help":null}]}
+```
 
 ## progress
 

@@ -208,6 +208,41 @@ mod tests {
         panic!("sigint should have terminated the child");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn second_signal_under_the_guard_exits_with_130() {
+        use nix::sys::signal::raise;
+
+        const CHILD: &str = "MUDO_TEST_SECOND_SIGNAL_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "erase::interrupt::tests::second_signal_under_the_guard_exits_with_130",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(130), "{stdout}{stderr}");
+            return;
+        }
+
+        // a shell starts background jobs with sigint ignored, and the guard would keep it ignored.
+        let default = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
+        // safety: this child owns its signal dispositions, and the action uses a valid special handler.
+        unsafe {
+            sigaction(Signal::SIGINT, &default).unwrap();
+            sigaction(Signal::SIGTERM, &default).unwrap();
+        }
+        let _guard = InterruptGuard::install().unwrap();
+        raise(Signal::SIGINT).unwrap();
+        assert!(interrupted());
+        raise(Signal::SIGTERM).unwrap();
+        panic!("the second signal should have ended the child");
+    }
+
     #[test]
     fn second_signal_is_the_call_that_finds_the_flag_set() {
         let flag = AtomicBool::new(false);

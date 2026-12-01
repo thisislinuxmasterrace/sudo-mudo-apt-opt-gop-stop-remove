@@ -89,7 +89,13 @@ fn a_lower_top_directory_is_removed_by_name() {
 
 #[test]
 fn exdev_outside_an_overlay_keeps_the_directory_with_an_error() {
-    let (_dir, tree, sub) = tree();
+    let (dir, tree, sub) = tree();
+    // a temporary directory that really is on overlay (some containers) takes the removal path.
+    if nix::sys::statfs::statfs(dir.path())
+        .is_ok_and(|fs| fs.filesystem_type() == nix::sys::statfs::OVERLAYFS_SUPER_MAGIC)
+    {
+        return;
+    }
     let memory = Memory::default();
     let log = Log::new(Path::new("erase.log"), 1, Box::new(memory.clone()));
 

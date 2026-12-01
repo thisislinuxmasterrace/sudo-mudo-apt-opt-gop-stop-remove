@@ -294,7 +294,7 @@ fn set_mode_at(parent: &File, name: &CStr, st: &FileStat, mode: Mode) -> io::Res
     .map_err(io::Error::from)
 }
 
-/// renames the entry to a hidden name, checks it against `st` (`hide_entry`), then deletes the hidden
+/// renames the entry to a hidden name, checks it against `st` (`check_hidden`), then deletes the hidden
 /// name, so the original name does not stay in the directory and a swapped entry is put back, not
 /// deleted. used for links and for directories that were already emptied.
 ///
@@ -571,7 +571,7 @@ pub(super) mod seam {
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     pub(in crate::erase) enum Stage {
-        /// in `hide_entry`, before the rename to the hidden name.
+        /// in `hide_entry` and `remove_checked`, before the rename to the hidden name.
         Hide,
         /// after a free hidden name was picked, before the rename to it; the hook gets the hidden name.
         HiddenName,

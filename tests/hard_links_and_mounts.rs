@@ -301,6 +301,13 @@ fn nested_lower_overlay_tree_is_removed_from_the_merged_view() {
     assert!(!stderr.contains("cross-device"), "{stderr}");
     assert!(!tree.exists());
     assert_eq!(fs::read_dir(&merged).unwrap().count(), 0);
+    // the removal by name left a whiteout in the upper layer, and no hidden names stayed behind.
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let whiteout = fs::symlink_metadata(upper.join("tree")).unwrap();
+        assert!(whiteout.file_type().is_char_device() && whiteout.rdev() == 0);
+        assert_eq!(fs::read_dir(&upper).unwrap().count(), 1);
+    }
     for file in ["top", "nested/payload", "nested/deeper/more"] {
         assert_eq!(fs::read(lower_tree.join(file)).unwrap(), b"sensitive data");
     }

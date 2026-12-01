@@ -4,8 +4,25 @@ all notable changes are listed here. the format follows [keep a changelog](https
 
 ## [Unreleased]
 
+### added
+
+- `--explain --wipe-free <dir>` describes the volume a fill would use: the filesystem and how it writes, the medium, trim, encryption, local snapshots or shadow copies, blocks reserved for root, and what a fill cannot reach there. it writes nothing; the wipe refusals still apply.
+- macos and windows: a disk that diskutil reports as solid state, or an nvme bus under every disk of a windows volume, counts as flash, so the flash warning and advice appear there too. a windows seek penalty report is only a hint in `--explain`.
+- macos and windows: `--explain` names the volume's local snapshot or shadow copy count, and filevault or bitlocker when it is reported on. `--dry-run --json` and `--log` add `facts.volume` with `snapshots` and `protection`; the per-object `snapshots` fact stays `unknown`.
+- `--explain` trim advice for flash storage: `fstrim -v <mount>` on linux, chosen from the mount's discard option and the device's discard support, and the macos and windows equivalents.
+- cloud placeholders (macos dataless files, windows files marked offline or recall on access) get one warning per run, a line in `--explain` and a `placeholder` fact in json and logs.
+- the release workflow renders winget and aur packages; they are published for stable versions.
+
 ### changed
 
+- the program names itself `sudo mudo apt opt gop stop remove` in `--version`, error messages and the man page; the executable is still `mudo`. a wrong command word gets `all five words are required, in this order`.
+- windows: a refused launch names the cause (native sudo not installed, off, in new-window or input-disabled mode, or no native `sudo.exe` parent) and the command that fixes it.
+- macos: a dataless file loses only its name. nothing is downloaded or overwritten, the log records `passes: 0`, and the cloud copy is not erased. the preview no longer opens such files. windows names a refused reparse point with a placeholder flag as a cloud or offline placeholder.
+- overlay without `redirect_dir=on`: an emptied directory from a lower layer is removed by name after an identity check, so a nested tree no longer fails with exit code 4. the lower layer keeps its data, as before.
+- `--files-from` drops one `\r` at the end of every line, the last one included, as before; the help now says so and points to `-0` for names that end in `\r` or contain a newline.
+- a tree that fails also prints `kept DIR: N entries excluded by --exclude`, and one failure reads `1 entry could not be erased`.
+- an interrupt or error during the unix hard-link inventory is logged with the tree's kind (`dir`) instead of `other`.
+- device runs check every member device of a btrfs filesystem that holds the `--log` file; a member on the device being erased refuses the log.
 - terminal colors follow the kind of message, not its text: a file name can no longer change a line's color, and `(os error N)` inside a name is no longer cut.
 - `--wipe-free` treats a reached disk quota, a failed flush and a later pass that cannot write anything as errors (exit code 4) instead of a full volume.
 - named free-space fill files (macos, linux without `O_TMPFILE`) are created in a private `.fill-*` directory that is removed at once; a kill in between can leave that directory. a failed cleanup is reported.
@@ -14,6 +31,7 @@ all notable changes are listed here. the format follows [keep a changelog](https
 
 ### fixed
 
+- `--explain` on macos and windows no longer suggests the linux `lsblk` command for an unknown medium.
 - linux compares the mount of every opened entry with its parent, so a bind mount of the same filesystem that appears during a walk is skipped like other mount points.
 - unix puts a name back only with an exclusive rename (linux and macos); on filesystems without one, and on other unixes, an entry that could not be erased stays under its hidden name and the error names it. macos now also renames to the hidden name exclusively.
 - unix checks the hidden entry again just before deleting it; linux opens a file for overwrite only after checking it is still the same regular file, so a fifo or device swapped in is not opened (where `/proc/self/fd` is available; otherwise the name is opened with `O_NOFOLLOW` and its identity is checked right after).

@@ -1,6 +1,7 @@
 /target
 /npm/dist
 /packaging-out
+/sbom-out
 PLAN.md
 AGENTS.md
 .DS_Store

@@ -203,7 +203,8 @@ jobs:
           name: docs
           path: generated
 
-      # remaps the CARGO_HOME paths that rustc embeds; tests/repro/run.sh checks the result.
+      # remaps the CARGO_HOME and local rust-src paths that rustc embeds; tests/repro/run.sh checks the
+      # result on linux.
       - name: build
         shell: bash
         env:

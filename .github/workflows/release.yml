@@ -168,11 +168,12 @@ jobs:
           name: docs
           path: generated
 
+      # remaps the CARGO_HOME paths that rustc embeds; tests/repro/run.sh checks the result.
       - name: build
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo build --release --locked --target "$TARGET"
+        run: .github/scripts/release-build.sh "$TARGET"
 
       - name: smoke test (unix)
         if: runner.os != 'Windows'

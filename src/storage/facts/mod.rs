@@ -68,7 +68,9 @@ impl<T> Evidence<T> {
     }
 }
 
-pub(crate) use super::volume::{Protection, SnapshotKind, VolumeEncryption, VolumeView};
+pub(crate) use super::volume::{Protection, VolumeView};
+#[cfg(any(target_os = "macos", windows))]
+use super::volume::{SnapshotKind, VolumeEncryption};
 
 #[cfg(any(target_os = "macos", windows))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,14 +128,19 @@ impl VolumeFacts {
         }
     }
 
+    /// the snapshot count and protection state without their sources. linux reports neither.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn view(&self) -> VolumeView {
+        VolumeView::UNKNOWN
+    }
+
     /// the snapshot count and protection state without their sources.
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn view(&self) -> VolumeView {
         #[cfg(target_os = "macos")]
         let (encryption, snapshot_kind) = (VolumeEncryption::FileVault, SnapshotKind::Local);
         #[cfg(windows)]
         let (encryption, snapshot_kind) = (VolumeEncryption::BitLocker, SnapshotKind::Shadow);
-        #[cfg(target_os = "linux")]
-        let (encryption, snapshot_kind) = (VolumeEncryption::FileVault, SnapshotKind::Local);
         let snapshots = match self.snapshots {
             Evidence::Reported { value, .. } => Some(value),
             Evidence::Unknown => None,

@@ -122,6 +122,33 @@ fn holders_that_changed_since_the_listing_keep_the_file() {
 }
 
 #[test]
+fn only_an_erase_that_reached_the_file_counts_as_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data");
+    fs::write(&path, b"data").unwrap();
+    let mut opts = options();
+    opts.kill_holders = true;
+    crate::erase::take_changed();
+
+    // a lock that stays: the run may end with code 3, because the file is as it was.
+    let kept = erase_locked_with(
+        &path,
+        &opts,
+        io::Error::from_raw_os_error(32),
+        Ok(vec![holder()]),
+        |_| Err(io::Error::other("the processes holding the file changed")),
+        &mut ReadOnly::clear(&path).unwrap(),
+    );
+    assert!(kept.is_err());
+    assert!(!crate::erase::take_changed());
+    assert_eq!(fs::read(&path).unwrap(), b"data");
+
+    erase_file(&path, &opts).unwrap();
+    assert!(crate::erase::take_changed());
+    assert!(!path.exists());
+}
+
+#[test]
 fn named_stream_contents_are_overwritten_before_unlink() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data");

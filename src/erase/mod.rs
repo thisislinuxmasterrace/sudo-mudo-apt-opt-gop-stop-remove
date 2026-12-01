@@ -75,17 +75,16 @@ thread_local! {
 }
 
 /// notes that the erase may have changed an entry: a rename, a removal, or a permission change it
-/// could not undo. an entry is always renamed before it is opened for writing.
-#[cfg(unix)]
+/// could not undo. an entry is always renamed before it is opened for writing. each call comes before
+/// the change it announces, so a change is never missed.
 pub(crate) fn note_changed() {
     CHANGED.set(true);
 }
 
 /// false only when the erase on this thread is known to have changed nothing since the last call, so
-/// an interrupt there left everything as it was. only the unix erase tracks this; elsewhere the
-/// answer is always true.
+/// an interrupt or a declined windows question there left everything as it was.
 pub(crate) fn take_changed() -> bool {
-    CHANGED.replace(false) || cfg!(not(unix))
+    CHANGED.replace(false)
 }
 
 /// settings for one erase run.

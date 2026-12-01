@@ -98,6 +98,7 @@ fn erase_kind(
     let file_type = meta.file_type();
 
     if file_type.is_symlink() {
+        super::note_changed();
         return fs::remove_file(path)
             .or_else(|file_err| fs::remove_dir(path).map_err(|_| file_err))
             .map(|()| false);

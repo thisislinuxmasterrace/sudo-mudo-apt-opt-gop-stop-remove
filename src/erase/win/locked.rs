@@ -89,7 +89,12 @@ pub(super) fn erase_locked_with(
                 close_holders(holders)
             },
         )? {
-            return Err(io::Error::other("skipped, file is still locked"));
+            // -f always closes, so only a declined question gets here. it stops the run like an
+            // interrupt: the file is kept and nothing after it is touched.
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "not confirmed: the file is still locked and is kept",
+            ));
         }
 
         match open_for_overwrite(path) {

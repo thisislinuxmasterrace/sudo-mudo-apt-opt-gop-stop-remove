@@ -59,6 +59,8 @@ impl ReadOnly {
         let Err(restore) = windows::set_readonly(&file, true) else {
             return result;
         };
+        // the flag stays cleared: the entry is not as it was.
+        crate::erase::note_changed();
         let detail = format!("could not restore the read-only flag: {restore}");
         match result {
             Ok(_) => Err(io::Error::new(restore.kind(), detail)),
@@ -69,8 +71,10 @@ impl ReadOnly {
 
 impl Drop for ReadOnly {
     fn drop(&mut self) {
-        if let Some(file) = self.0.as_ref() {
-            let _ = windows::set_readonly(file, true);
+        if let Some(file) = self.0.as_ref()
+            && windows::set_readonly(file, true).is_err()
+        {
+            crate::erase::note_changed();
         }
     }
 }
@@ -159,6 +163,8 @@ pub(super) fn erase_open(
     {
         return Err(io::Error::other("entry changed while it was being erased"));
     }
+    // the rename, the overwrite and the delete below all change the file.
+    crate::erase::note_changed();
     let hidden = hide(&file);
     if let Err(err) =
         overwrite_all(&mut file, len, &names, &mut streams, opts).and_then(|()| check_interrupted())
@@ -327,9 +333,19 @@ fn remove_entry(path: &Path, expected: FileId, opts: &Options) -> io::Result<()>
         check_interrupted,
         || windows::delete_on_reboot(path, expected),
     )? {
-        return Err(io::Error::other(format!(
-            "contents are erased, the file remains ({delete_err}) and is not scheduled for deletion at reboot"
-        )));
+        // with -f nothing is asked and the run goes on; a declined question stops it like an
+        // interrupt, so nothing after this file is touched.
+        let kind = if opts.force {
+            io::ErrorKind::Other
+        } else {
+            io::ErrorKind::Interrupted
+        };
+        return Err(io::Error::new(
+            kind,
+            format!(
+                "contents are erased, the file remains ({delete_err}) and is not scheduled for deletion at reboot"
+            ),
+        ));
     }
     Ok(())
 }
@@ -362,6 +378,7 @@ pub(super) fn unlink_with_random_name(path: &Path, selected: &File) -> io::Resul
     };
 
     check_selected_name(path, selected)?;
+    crate::erase::note_changed();
     windows::rename_no_replace(path, &hidden)?;
     let removed = check_selected_name(&hidden, selected).and_then(|_| {
         if is_dir {

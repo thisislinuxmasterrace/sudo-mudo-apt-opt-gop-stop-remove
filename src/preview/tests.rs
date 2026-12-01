@@ -319,6 +319,14 @@ fn offline_files_are_counted_unless_excluded() {
         "capture still reports facts"
     );
     assert!(assessment.placeholder().offline);
+    // --explain counts the same files as the warning.
+    assert!(assessment.placeholder_file());
+    let explained = counted
+        .assessments
+        .iter()
+        .filter(|entry| entry.assessment.placeholder_file())
+        .count();
+    assert_eq!(explained, 1);
 }
 
 #[test]

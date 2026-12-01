@@ -147,14 +147,15 @@ fn storage_advice(entries: &[EntryAssessment]) -> Vec<String> {
     lines
 }
 
-/// one line when any entry reports a cloud or offline placeholder flag, however many do.
+/// one line when any regular file the erase handles reports a cloud or offline placeholder flag,
+/// however many do. the same files as the preview warning, so the two never disagree.
 fn placeholder_advice(
     entries: &[EntryAssessment],
     kind: storage::PlaceholderKind,
 ) -> Option<String> {
     entries
         .iter()
-        .any(|entry| !entry.assessment.placeholder().is_empty())
+        .any(|entry| entry.assessment.placeholder_file())
         .then(|| storage::placeholder_advice(kind).to_owned())
 }
 
@@ -440,6 +441,13 @@ mod tests {
             path: PathBuf::from("x"),
             assessment: entry("ext4", Medium::Rotational)
                 .assessment
+                .with_placeholder_file(flags),
+        };
+        // a flagged directory or refused reparse point is not counted by the preview warning either.
+        let flagged_other = |flags| EntryAssessment {
+            path: PathBuf::from("x"),
+            assessment: entry("ext4", Medium::Rotational)
+                .assessment
                 .with_placeholder(flags),
         };
         let offline = storage::PlaceholderFlags {
@@ -470,6 +478,10 @@ mod tests {
             assert_eq!(line, storage::placeholder_advice(kind));
             assert_eq!(
                 placeholder_advice(&[entry("ext4", Medium::Rotational)], kind),
+                None
+            );
+            assert_eq!(
+                placeholder_advice(&[flagged_other(offline), flagged_other(dataless)], kind),
                 None
             );
         }

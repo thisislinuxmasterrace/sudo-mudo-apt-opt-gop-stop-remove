@@ -110,6 +110,29 @@ fn placeholder_flags_are_listed_in_fixed_order_with_one_reason() {
     );
 }
 
+/// only a flagged regular file counts for the warning and the explain line; the json is the same.
+#[test]
+fn only_flagged_regular_files_count_as_placeholder_files() {
+    let flags = storage::PlaceholderFlags {
+        offline: true,
+        ..storage::PlaceholderFlags::default()
+    };
+    let file = local_file().with_placeholder_file(flags);
+    let other = local_file().with_placeholder(flags);
+    assert!(file.placeholder_file());
+    assert!(file.unattempted().placeholder_file());
+    assert!(!other.placeholder_file());
+    let (mut file_fields, mut other_fields) = (String::new(), String::new());
+    file.write_fields(&mut file_fields);
+    other.write_fields(&mut other_fields);
+    assert_eq!(file_fields, other_fields);
+    assert!(
+        !local_file()
+            .with_placeholder_file(storage::PlaceholderFlags::default())
+            .placeholder_file()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn links_never_report_placeholder_flags() {

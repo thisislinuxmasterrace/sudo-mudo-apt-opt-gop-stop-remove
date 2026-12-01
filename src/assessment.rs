@@ -78,6 +78,9 @@ pub(crate) struct Assessment {
     copies: Option<Vec<Found>>,
     /// cloud or offline placeholder flags from metadata; empty when none is reported.
     placeholder: storage::PlaceholderFlags,
+    /// a flag is reported on a regular file the erase handles, as counted for the preview warning:
+    /// not a directory, a link or a refused reparse point.
+    placeholder_file: bool,
 }
 
 impl Assessment {
@@ -115,6 +118,7 @@ impl Assessment {
                 encryption: Encryption::NotChecked,
                 copies: None,
                 placeholder: storage::PlaceholderFlags::default(),
+                placeholder_file: false,
             };
         }
         // special objects are refused by the erase; do not open them for advisory facts.
@@ -132,7 +136,7 @@ impl Assessment {
         }
         let (filesystem, medium, compression, encryption) = facts;
         let copies = Some(copies::find(path, meta));
-        Self::from_facts(
+        let assessment = Self::from_facts(
             filesystem,
             medium,
             compression,
@@ -140,8 +144,13 @@ impl Assessment {
             meta.is_dir(),
             meta.is_file(),
             copies,
-        )
-        .with_placeholder(storage::placeholder_of(meta))
+        );
+        let flags = storage::placeholder_of(meta);
+        if meta.is_file() {
+            assessment.with_placeholder_file(flags)
+        } else {
+            assessment.with_placeholder(flags)
+        }
     }
 
     /// records placeholder flags read from metadata, with one reason when any is set.
@@ -153,8 +162,21 @@ impl Assessment {
         self
     }
 
+    /// records placeholder flags of a regular file the erase handles.
+    pub(crate) fn with_placeholder_file(self, flags: storage::PlaceholderFlags) -> Self {
+        let mut assessment = self.with_placeholder(flags);
+        assessment.placeholder_file = !flags.is_empty();
+        assessment
+    }
+
+    #[cfg(test)]
     pub(crate) fn placeholder(&self) -> storage::PlaceholderFlags {
         self.placeholder
+    }
+
+    /// whether a regular file the erase handles reports a flag: what the preview warning counts.
+    pub(crate) fn placeholder_file(&self) -> bool {
+        self.placeholder_file
     }
 
     pub(crate) fn encryption(&self) -> Encryption {
@@ -236,6 +258,7 @@ impl Assessment {
             encryption,
             copies,
             placeholder: storage::PlaceholderFlags::default(),
+            placeholder_file: false,
         }
     }
 
@@ -249,6 +272,7 @@ impl Assessment {
             encryption: Encryption::NotChecked,
             copies: None,
             placeholder: storage::PlaceholderFlags::default(),
+            placeholder_file: false,
         }
     }
 

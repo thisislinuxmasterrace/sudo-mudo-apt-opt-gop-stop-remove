@@ -8,7 +8,7 @@ mod macos;
 mod windows;
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{is_dataless, without_materializing};
+pub(crate) use macos::{Unguarded, is_dataless, without_materializing};
 
 use std::path::Path;
 #[cfg(unix)]

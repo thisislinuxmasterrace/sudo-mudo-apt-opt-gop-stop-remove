@@ -144,6 +144,18 @@ fn storage_facts_under_the_materialization_guard_still_report_the_filesystem() {
     assert!(assessment.placeholder().is_empty());
 }
 
+/// a macos without the policy has no dataless files, so the facts come from a plain open.
+#[cfg(target_os = "macos")]
+#[test]
+fn storage_facts_without_the_materialization_policy_still_report_the_filesystem() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, b"data").unwrap();
+    let meta = std::fs::symlink_metadata(&file).unwrap();
+    let facts = crate::fault::with_failure("getiopolicy_np", 1, 0, || storage_facts(&file, &meta));
+    assert!(facts.0.is_some(), "the filesystem is reported");
+}
+
 #[cfg(unix)]
 #[test]
 fn special_objects_do_not_supply_storage_facts() {

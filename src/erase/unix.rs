@@ -545,7 +545,7 @@ fn materialization_off<T>(f: impl FnOnce() -> T) -> Option<T> {
     if crate::fault::take("setiopolicy_np").is_some() {
         return None;
     }
-    crate::storage::facts::without_materializing(f)
+    crate::storage::facts::without_materializing(f).ok()
 }
 
 /// other systems have no dataless files, so there is nothing to turn off.

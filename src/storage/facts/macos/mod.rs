@@ -25,9 +25,18 @@ unsafe extern "C" {
     fn setiopolicy_np(kind: c_int, scope: c_int, policy: c_int) -> c_int;
 }
 
-/// runs `f` with this thread's materialization of dataless files turned off. `None` when the policy
+/// why the materialization of dataless files could not be turned off.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Unguarded {
+    /// the policy cannot be read: macos before 10.15, which has no dataless files.
+    Unsupported,
+    /// the policy exists but could not be set.
+    NotSet,
+}
+
+/// runs `f` with this thread's materialization of dataless files turned off. an error when the policy
 /// could not be read or set; `f` has not run then.
-pub(crate) fn without_materializing<T>(f: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn without_materializing<T>(f: impl FnOnce() -> T) -> Result<T, Unguarded> {
     struct RestorePolicy(c_int);
 
     impl Drop for RestorePolicy {
@@ -43,6 +52,10 @@ pub(crate) fn without_materializing<T>(f: impl FnOnce() -> T) -> Option<T> {
         }
     }
 
+    #[cfg(test)]
+    if crate::fault::take("getiopolicy_np").is_some() {
+        return Err(Unguarded::Unsupported);
+    }
     // safety: the type and scope select the current thread's dataless-file policy.
     let previous = unsafe {
         getiopolicy_np(
@@ -51,10 +64,10 @@ pub(crate) fn without_materializing<T>(f: impl FnOnce() -> T) -> Option<T> {
         )
     };
     if previous < 0 {
-        return None;
+        return Err(Unguarded::Unsupported);
     }
     if previous == IOPOL_MATERIALIZE_DATALESS_FILES_OFF {
-        return Some(f());
+        return Ok(f());
     }
     // safety: off is a valid setting for this thread-scoped policy.
     if unsafe {
@@ -65,14 +78,16 @@ pub(crate) fn without_materializing<T>(f: impl FnOnce() -> T) -> Option<T> {
         )
     } != 0
     {
-        return None;
+        return Err(Unguarded::NotSet);
     }
     let _restore = RestorePolicy(previous);
-    Some(f())
+    Ok(f())
 }
 
 pub(super) fn entry_at(path: &Path) -> Option<PlaceholderEntry> {
-    let stat = without_materializing(|| nix::sys::stat::lstat(path))?.ok()?;
+    let stat = without_materializing(|| nix::sys::stat::lstat(path))
+        .ok()?
+        .ok()?;
     let kind = stat.st_mode & libc::S_IFMT;
     Some(PlaceholderEntry {
         evidence: placeholder_flags(stat.st_flags),
@@ -111,7 +126,9 @@ fn volume(path: &Path) -> Option<Volume> {
     if without_materializing(|| {
         // safety: path is nul-terminated and stat points to a writable statfs object.
         unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) }
-    })? != 0
+    })
+    .ok()?
+        != 0
     {
         return None;
     }
@@ -165,7 +182,9 @@ pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
     if without_materializing(|| {
         // safety: file keeps the descriptor open and stat points to writable statfs storage.
         unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) }
-    })? != 0
+    })
+    .ok()?
+        != 0
     {
         return None;
     }

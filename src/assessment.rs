@@ -374,7 +374,12 @@ fn storage_facts(path: &Path, meta: &Metadata) -> StorageFacts {
 /// for its facts: its open either needs no data or fails, which leaves the facts unknown.
 #[cfg(target_os = "macos")]
 fn storage_facts(path: &Path, meta: &Metadata) -> StorageFacts {
-    storage::facts::without_materializing(|| opened_facts(path, meta)).unwrap_or(NO_FACTS)
+    match storage::facts::without_materializing(|| opened_facts(path, meta)) {
+        Ok(facts) => facts,
+        // a system without the policy has no dataless files, so the open downloads nothing.
+        Err(storage::facts::Unguarded::Unsupported) => opened_facts(path, meta),
+        Err(storage::facts::Unguarded::NotSet) => NO_FACTS,
+    }
 }
 
 #[cfg(target_os = "macos")]

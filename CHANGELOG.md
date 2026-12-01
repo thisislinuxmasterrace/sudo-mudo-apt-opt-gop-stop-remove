@@ -4,6 +4,29 @@ all notable changes are listed here. the format follows [keep a changelog](https
 
 ## [Unreleased]
 
+### changed
+
+- terminal colors follow the kind of message, not its text: a file name can no longer change a line's color, and `(os error N)` inside a name is no longer cut.
+- `--wipe-free` treats a reached disk quota, a failed flush and a later pass that cannot write anything as errors (exit code 4) instead of a full volume.
+- named free-space fill files (macos, linux without `O_TMPFILE`) are created in a private `.fill-*` directory that is removed at once; a kill in between can leave that directory. a failed cleanup is reported.
+- device runs refuse a `--log` whose filesystem is not on a plain disk or partition, which now includes loop and other virtual devices. a `/dev/disk/` link that cannot be resolved is refused instead of being removed as a link.
+- `--verify` checks random passes faster.
+
+### fixed
+
+- linux compares the mount of every opened entry with its parent, so a bind mount of the same filesystem that appears during a walk is skipped like other mount points.
+- unix puts a name back only with an exclusive rename (linux and macos); on filesystems without one, and on other unixes, an entry that could not be erased stays under its hidden name and the error names it. macos now also renames to the hidden name exclusively.
+- unix checks the hidden entry again just before deleting it; linux opens a file for overwrite only after checking it is still the same regular file, so a fifo or device swapped in is not opened (where `/proc/self/fd` is available; otherwise the name is opened with `O_NOFOLLOW` and its identity is checked right after).
+- unix restores the permissions it changed on an entry that is kept.
+- the `--log` file is checked again through the open file after it is created, so a changed path cannot place it inside a tree being erased.
+- linux device runs: whole-disk inspection no longer reads plain sysfs files as partitions; the check after confirmation also compares the disk sequence number and partition offsets; the device node is checked before it is opened for writing.
+- ctrl+c that interrupts a `--verify` read stops the run instead of retrying the read.
+- windows no longer lists itself as a holder of a locked file, and `--kill-holders` matches listed programs by process identity, so a reused process id is not closed.
+- windows lists named data streams through the open handle, checks for ctrl+c before each stream, and keeps the file when the stream information is malformed or cannot be allocated.
+- windows checks the entry before and after the fallback rename, and reports a read-only flag that cannot be restored.
+- windows keeps a file whose link count cannot be read or whose named streams change size during the overwrite.
+- windows `--wipe-free` creates its fill files and measures free space through the opened directory.
+
 ## [0.2.1] - 2026-11-17
 
 ### changed

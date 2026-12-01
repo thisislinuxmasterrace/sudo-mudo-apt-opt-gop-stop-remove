@@ -282,6 +282,23 @@ mod tests {
         assert!(!color_policy(true, true, true));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn colors_stay_off_for_a_redirected_console_stream() {
+        // a redirected handle has no console mode to read, so nothing is switched on. on a console the
+        // call turns on escape sequences, which is what a colored run does anyway.
+        for stderr in [false, true] {
+            let terminal = if stderr {
+                io::stderr().is_terminal()
+            } else {
+                io::stdout().is_terminal()
+            };
+            if !terminal {
+                assert!(!enable_colors(stderr));
+            }
+        }
+    }
+
     #[test]
     fn plain_output_preserves_messages_and_styling_resets() {
         let text = &format!("{}: file: permission denied", crate::NAME);

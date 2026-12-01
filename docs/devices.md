@@ -52,7 +52,7 @@ type the exact device path as named. `-f` cannot skip this question; non-termina
 | `-f` | no effect on the confirmation (a note says so) |
 | `--dry-run` | prints the facts and refusals; `--json` is not supported (exit code 1) |
 | `--verify` | refused, exit code 1, also with `--dry-run` |
-| `--log <file>` | one line per device, `kind` `device` or `partition`. the log must not be on the device being erased, and its filesystem must be on plain disks or partitions. the device number names that device; btrfs reports none, so every member that sysfs lists for the btrfs filesystem of the log's mount source is checked, and one member on the device being erased refuses the log. tmpfs, overlay, nfs, zfs, loop and other virtual devices, device-mapper and md are refused. it is checked again through the open file once created |
+| `--log <file>` | one line per device, `kind` `device` or `partition`. the log must not be on the device being erased, and its filesystem must be on plain disks or partitions. the device number names that device; btrfs reports an anonymous one, so every member that sysfs lists for the btrfs filesystem of the log's mount source is checked, and one member on the device being erased refuses the log. tmpfs, overlay, nfs, zfs, loop and other virtual devices, device-mapper and md are refused. it is checked again through the open file once created |
 | `-r` | refused, exit code 1 |
 
 ## not covered

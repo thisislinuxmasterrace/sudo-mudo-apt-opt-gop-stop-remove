@@ -122,10 +122,13 @@ fn snapshots_distinguish_the_mount_and_its_group() {
     let grouped = b"Snapshots for volume group containing disk /Volumes/test volume:\n\
         com.apple.TimeMachine.2026-11-29-191430.local\n\
         com.apple.TimeMachine.2026-11-28-191430.local\n";
-    let (group, names) = tmutil_names(grouped, mount).unwrap();
-    assert!(group);
-    assert_eq!(names.len(), 2);
-    assert!(tmutil_names(grouped, Path::new("/")).is_none());
+    let direct = b"Snapshots for disk /Volumes/test volume:\n";
+    assert!(tmutil_confirms_mount(grouped, mount));
+    assert!(tmutil_confirms_mount(direct, mount));
+    assert!(!tmutil_confirms_mount(grouped, Path::new("/")));
+    assert!(!tmutil_confirms_mount(direct, Path::new("/")));
+    assert!(!tmutil_confirms_mount(b"No snapshots found\n", mount));
+    assert!(!tmutil_confirms_mount(b"", mount));
     let per_volume = xml("<dict><key>Snapshots</key><array>\
          <dict><key>Name</key><string>com.apple.TimeMachine.2026-11-29-191430.local</string></dict>\
          <dict><key>SnapshotName</key><string>com.apple.os.update-image</string></dict>\
@@ -134,18 +137,12 @@ fn snapshots_distinguish_the_mount_and_its_group() {
         snapshot_count(grouped, mount, || Some(per_volume)),
         Some(Evidence::reported(2, Source::TmutilAndDiskutil))
     );
+    // another mount's report is not used, and diskutil is not asked.
     assert_eq!(
-        snapshot_count(b"Snapshots for disk /Volumes/test volume:\n", mount, || {
-            panic!("direct report must not query diskutil");
+        snapshot_count(direct, Path::new("/"), || {
+            panic!("a report for another mount must not query diskutil");
         }),
-        Some(Evidence::reported(0, Source::Tmutil))
-    );
-    assert!(
-        tmutil_names(
-            b"Snapshots for disk /Volumes/test volume:\ntruncated or unreadable\n",
-            mount
-        )
-        .is_none()
+        None
     );
     assert!(
         diskutil_snapshot_names(&xml(
@@ -165,6 +162,32 @@ fn empty_group_report_still_counts_manual_snapshots_on_the_requested_volume() {
     assert_eq!(
         snapshot_count(grouped, mount, || Some(per_volume)),
         Some(Evidence::reported(1, Source::TmutilAndDiskutil))
+    );
+}
+
+#[test]
+fn single_volume_report_counts_third_party_snapshots_from_diskutil() {
+    let mount = Path::new("/Volumes/backup");
+    let direct = b"Snapshots for disk /Volumes/backup:\n";
+    let per_volume = xml("<dict><key>Snapshots</key><array>\
+         <dict><key>Name</key><string>com.bombich.ccc.2026-11-29-191430</string></dict>\
+         </array></dict>");
+    assert_eq!(
+        snapshot_count(direct, mount, || Some(per_volume)),
+        Some(Evidence::reported(1, Source::TmutilAndDiskutil))
+    );
+    // a third-party name in the tmutil list does not matter: diskutil gives the count.
+    let listed = b"Snapshots for disk /Volumes/backup:\ncom.bombich.ccc.2026-11-29-191430\n";
+    let empty = xml("<dict><key>Snapshots</key><array></array></dict>");
+    assert_eq!(
+        snapshot_count(listed, mount, || Some(empty)),
+        Some(Evidence::reported(0, Source::TmutilAndDiskutil))
+    );
+    // without a diskutil list the count is unknown, never zero.
+    assert_eq!(snapshot_count(direct, mount, || None), None);
+    assert_eq!(
+        snapshot_count(direct, mount, || Some(b"not a plist".to_vec())),
+        None
     );
 }
 

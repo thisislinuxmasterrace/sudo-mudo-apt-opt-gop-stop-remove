@@ -304,37 +304,29 @@ fn snapshot_count(
     mount: &Path,
     diskutil: impl FnOnce() -> Option<Vec<u8>>,
 ) -> Option<Evidence<usize>> {
-    let (group, names) = tmutil_names(tmutil, mount)?;
-    if !group {
-        return Some(Evidence::reported(names.len(), Source::Tmutil));
+    if !tmutil_confirms_mount(tmutil, mount) {
+        return None;
     }
-    // diskutil lists snapshots for the selected APFS member, including manual snapshots
-    // that may be absent from the volume group report.
+    // tmutil only confirms the mount. diskutil lists every snapshot of the selected APFS member,
+    // including manual and third-party snapshots that tmutil may leave out, for a volume group
+    // and for a single volume alike.
     let count = diskutil_snapshot_names(&diskutil()?)?.len();
     Some(Evidence::reported(count, Source::TmutilAndDiskutil))
 }
 
-fn tmutil_names<'a>(bytes: &'a [u8], mount: &Path) -> Option<(bool, BTreeSet<&'a str>)> {
-    let mut lines = std::str::from_utf8(bytes).ok()?.lines();
-    let header = lines.next()?.strip_suffix(':')?;
-    let (group, target) = match header.strip_prefix("Snapshots for volume group containing disk ") {
-        Some(path) => (true, path),
-        None => (false, header.strip_prefix("Snapshots for disk ")?),
+/// the tmutil header names the mount, for a single volume or for its volume group.
+fn tmutil_confirms_mount(bytes: &[u8], mount: &Path) -> bool {
+    let Some(header) = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| text.lines().next())
+        .and_then(|line| line.strip_suffix(':'))
+    else {
+        return false;
     };
-    if Path::new(target) != mount {
-        return None;
-    }
-    let snapshots = lines
-        .filter(|line| !line.is_empty())
-        .map(|name| {
-            (name.starts_with("com.apple.")
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')))
-            .then_some(name)
-        })
-        .collect::<Option<_>>()?;
-    Some((group, snapshots))
+    header
+        .strip_prefix("Snapshots for volume group containing disk ")
+        .or_else(|| header.strip_prefix("Snapshots for disk "))
+        .is_some_and(|target| Path::new(target) == mount)
 }
 
 fn diskutil_snapshot_names(bytes: &[u8]) -> Option<BTreeSet<String>> {

@@ -31,8 +31,6 @@ pub(crate) enum Source {
     #[cfg(target_os = "macos")]
     DiskutilFileVault,
     #[cfg(target_os = "macos")]
-    Tmutil,
-    #[cfg(target_os = "macos")]
     TmutilAndDiskutil,
     #[cfg(target_os = "macos")]
     DarwinDatalessFlag,

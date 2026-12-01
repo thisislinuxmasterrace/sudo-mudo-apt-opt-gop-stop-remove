@@ -241,7 +241,7 @@ pub(super) fn unknown_medium(
                 None => "",
             };
             format!(
-                "  - storage medium unknown: `Get-PhysicalDisk | Format-Table FriendlyName,BusType,MediaType` shows what windows reports. if it says SSD, the flash advice applies. only an nvme bus counts as flash here; usb, raid and virtual disks often report nothing reliable.{hint}"
+                "  - storage medium unknown: `Get-PhysicalDisk | Format-Table FriendlyName,BusType,MediaType` shows what windows reports. if it says SSD, treat it as flash: the drive may keep old blocks that an overwrite never reaches. only an nvme bus counts as flash here; usb, raid and virtual disks often report nothing reliable.{hint}"
             )
         }
     }
@@ -432,7 +432,7 @@ mod tests {
         let windows = unknown_medium(Platform::Windows, None, None);
         assert!(windows.contains("Get-PhysicalDisk"), "{windows}");
         assert!(
-            windows.contains("if it says SSD, the flash advice applies."),
+            windows.contains("if it says SSD, treat it as flash: the drive may keep old blocks that an overwrite never reaches. only an nvme bus"),
             "{windows}"
         );
         assert!(!windows.contains("seek penalty"), "{windows}");

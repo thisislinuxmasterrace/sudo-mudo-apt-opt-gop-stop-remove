@@ -6,10 +6,6 @@
 //! everything here only reads: two read-only ioctls, sysfs reads, and for a container file on
 //! btrfs or zfs the bounded snapshot probe the target's own copies use. nothing is written or
 //! destroyed, and the texts name destroying commands without running them.
-// the card prints the lines next. `allow`, not `expect`: which items are dead differs per system
-// and between rust releases while only json uses the module.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::path::{Path, PathBuf};
 
 use super::not_checked::CouldNotCheck;
@@ -18,8 +14,20 @@ use super::target::{TargetFacts, TargetKind};
 /// whether the kernel or the system holds the key now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeyState {
+    #[cfg_attr(
+        not(any(target_os = "linux", windows, test)),
+        allow(dead_code, reason = "macos has no key detector yet")
+    )]
     Present,
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "read by the linux fscrypt detector only")
+    )]
     Absent,
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "read by the linux fscrypt detector only")
+    )]
     Unknown,
 }
 
@@ -44,8 +52,16 @@ pub(crate) struct FscryptFolder {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContainerKind {
     /// a luks mapping over a loop device; the version when the dm uuid names it.
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "found by the linux layers walk only")
+    )]
     Luks { version: Option<u8> },
     /// a bitlocker volume on a disk whose bus is `FileBackedVirtual`.
+    #[cfg_attr(
+        not(any(windows, test)),
+        allow(dead_code, reason = "found by the windows detector only")
+    )]
     BitlockerVhdx,
 }
 

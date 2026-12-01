@@ -19,7 +19,7 @@ const EXAMPLES: &str = "\
 examples:
   erase a file, after a question:        sudo mudo apt opt gop stop remove venom.exe
   look first, change nothing:            sudo mudo apt opt gop stop remove --dry-run -r build/
-  look first and get advice:             sudo mudo apt opt gop stop remove --explain venom.exe
+  look first, with the details:          sudo mudo apt opt gop stop remove -n -v venom.exe
   a tree, keeping some entries:          sudo mudo apt opt gop stop remove -r --exclude .git build/
   paths from find, in a script:          find . -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -y -0 --files-from -
   with a record of what was erased:      sudo mudo apt opt gop stop remove -r --log erase.jsonl build/
@@ -95,14 +95,6 @@ pub struct Cli {
     #[arg(short = 'n', long, help_heading = "look first")]
     pub dry_run: bool,
 
-    /// --dry-run plus advice: what an overwrite or a free-space fill can and cannot reach
-    ///
-    /// the advice comes from the storage medium, filesystem, encryption, snapshots and copies found
-    /// nearby, or with --wipe-free from the volume that would be filled. read-only git, snapshot, disk
-    /// and volume tools may run; suggested commands are printed, never run.
-    #[arg(long, help_heading = "look first", conflicts_with = "json")]
-    pub explain: bool,
-
     /// read each file back after writing; keep it if the bytes differ
     ///
     /// a match shows what the filesystem returns now, not that old copies are gone. linux drops the file's
@@ -140,11 +132,16 @@ pub struct Cli {
     #[arg(long, help_heading = "safety")]
     pub kill_holders: bool,
 
-    /// print each target and the pass line
+    /// show every finding, the facts and commands behind it; name each entry as it is erased
+    ///
+    /// the same details `?` shows at the question: every target, every copy with its commands, the
+    /// facts of each volume, what reaches the old blocks and everything that was not checked. with
+    /// --wipe-free and -n, what the free-space fill can and cannot reach. read-only git, snapshot,
+    /// disk and volume tools may run; suggested commands are printed, never run.
     #[arg(short, long, help_heading = "output")]
     pub verbose: bool,
 
-    /// print only warnings, errors and questions
+    /// no progress or summary, and no card with -y; errors, copies left and what was not checked still print
     #[arg(short, long, help_heading = "output")]
     pub quiet: bool,
 
@@ -168,6 +165,7 @@ pub enum Removed {
     Passes,
     Zero,
     Verify,
+    Explain,
 }
 
 impl Removed {
@@ -177,6 +175,9 @@ impl Removed {
             Self::Passes => "--passes was removed in 0.4",
             Self::Zero => "--zero was removed in 0.4",
             Self::Verify => "--verify was renamed in 0.4",
+            Self::Explain => {
+                "--explain was removed in 0.4: every preview shows the verdict and copies"
+            }
         }
     }
 
@@ -186,14 +187,15 @@ impl Removed {
                 Some("one pass of random data is written; more passes reach nothing it misses")
             }
             Self::Zero => Some("the final bytes are random"),
-            Self::Verify => None,
+            Self::Verify | Self::Explain => None,
         }
     }
 
-    /// the option to use instead.
+    /// the option or command to use instead.
     pub fn help(self) -> Option<&'static str> {
         match self {
             Self::Verify => Some("--read-back"),
+            Self::Explain => Some("sudo mudo apt opt gop stop remove -n -v <paths>"),
             Self::Passes | Self::Zero => None,
         }
     }
@@ -205,6 +207,7 @@ impl Removed {
             "--passes" => Some(Self::Passes),
             "--zero" => Some(Self::Zero),
             "--verify" => Some(Self::Verify),
+            "--explain" => Some(Self::Explain),
             _ => None,
         }
     }

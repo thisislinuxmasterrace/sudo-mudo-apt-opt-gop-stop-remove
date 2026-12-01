@@ -37,8 +37,8 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
         crate::ui::message!(warning, "{NAME}: warning: {warning}");
     }
 
-    // only --explain reads the volume facts; it is always a dry run, so nothing below writes.
-    let advice = cli.explain.then(|| wipe_advice(&selected, &filled));
+    // only a dry run with -v reads the volume facts, so nothing below writes after them.
+    let advice = (cli.dry_run && cli.verbose).then(|| wipe_advice(&selected, &filled));
     let free = match &advice {
         Some((free, _)) => *free,
         None => selected.free_bytes(),
@@ -133,7 +133,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
     }
 }
 
-/// the free space and the advice for `--explain --wipe-free`, from one observation of the retained
+/// the free space and the advice for `--wipe-free -n -v`, from one observation of the retained
 /// directory. `filled` is the resolved path, because the fill follows a link.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn wipe_advice(selected: &wipe::Directory, filled: &Path) -> (Option<u64>, Vec<String>) {

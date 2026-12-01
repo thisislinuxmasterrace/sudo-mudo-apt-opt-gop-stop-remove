@@ -321,7 +321,7 @@ fn device_explain_keeps_the_caveat_for_unknown_media() {
     const CHILD: &str = "MUDO_TEST_DEVICE_EXPLAIN_CHILD";
     if std::env::var_os(CHILD).is_some() {
         assert_eq!(
-            erase_probe(&[FIRST], &["--explain", "--dry-run"]),
+            erase_probe(&[FIRST], &["-v", "--dry-run"]),
             ExitCode::from(crate::EXIT_DONE)
         );
         return;

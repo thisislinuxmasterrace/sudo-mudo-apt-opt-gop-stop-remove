@@ -1,9 +1,9 @@
-//! advice printed by `--explain --wipe-free`: the volume a fill would use, and what a fill can and
+//! advice printed by `--wipe-free -n -v`: the volume a fill would use, and what a fill can and
 //! cannot reach there. unknown facts make no claim; they show up only as "unknown" in the volume line.
 
 use std::path::{Path, PathBuf};
 
-use super::volume::{self, Op, Platform, Record, Trim};
+use super::volume::{self, Platform, Record, Trim};
 use crate::storage::{Encryption, Medium, Protection, SnapshotKind, VolumeEncryption, VolumeView};
 use crate::wipe::facts::{JournalMode, WipeVolumeFacts, WriteLayout};
 
@@ -71,14 +71,11 @@ fn lines_for(dir: &Path, volume: &Volume, platform: Platform) -> Vec<String> {
             lines.push(volume::FLASH.to_owned());
             let record = Record {
                 path: dir.to_path_buf(),
-                known: volume.known,
                 medium: Medium::Flash,
-                view: volume.view,
                 mount: volume.mount.clone(),
-                seek_penalty: None,
                 trim: volume.trim,
             };
-            lines.extend(volume::trim_lines(&[record], platform, Op::Fill));
+            lines.extend(volume::trim_lines(&[record], platform));
         }
         Medium::Unknown if !overlay => {
             lines.push(volume::unknown_medium(

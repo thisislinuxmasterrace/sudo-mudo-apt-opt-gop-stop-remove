@@ -28,6 +28,7 @@ macro_rules! fault_errno {
 
 mod advisory;
 mod assessment;
+mod card;
 mod cli;
 mod confirm;
 mod copies;
@@ -108,12 +109,10 @@ fn run() -> ExitCode {
         document::error(err.code, None, text);
         return ExitCode::from(EXIT_STOPPED);
     }
-    let mut cli = match cli::parse() {
+    let cli = match cli::parse() {
         Ok(cli) => cli,
         Err(stop) => return stopped(stop),
     };
-    // an explanation changes nothing, so every later step treats it as a dry run.
-    cli.dry_run |= cli.explain;
     let mode = if cli.wipe_free.is_some() {
         document::Mode::FreeSpace
     } else {

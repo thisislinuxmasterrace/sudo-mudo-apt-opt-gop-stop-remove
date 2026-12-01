@@ -127,10 +127,8 @@ fn recursive_output_does_not_grow_with_successful_entries() {
     assert_exit(&out, 0);
     assert!(!tree.exists());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(
-        stderr.matches("note: overwriting is best effort").count(),
-        1
-    );
+    // one card for the whole tree.
+    assert_eq!(stderr.matches("  not checked: ").count(), 1, "{stderr}");
     assert!(!stderr.contains("note: assessment:"), "{stderr}");
     assert!(stderr.lines().count() < 10, "{stderr}");
 }

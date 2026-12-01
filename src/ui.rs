@@ -167,6 +167,51 @@ pub(crate) fn flag_warning(args: fmt::Arguments<'_>) {
     write_stderr(&args.to_string(), Tone::Warning);
 }
 
+/// `warning: <text>` on stderr, only the label painted. `always` keeps it when stderr carries
+/// errors only: what `--i-know-what-i-am-doing` let through is always told.
+pub(crate) fn warning(text: &str, always: bool) {
+    if errors_only() && !always {
+        return;
+    }
+    mark_used(true);
+    let label = paint::paint("warning:", paint::Paint::Warn, colors(true));
+    let _ = writeln!(io::stderr().lock(), "{label} {text}");
+}
+
+/// a label that asks for attention, such as `still there:`, painted for stderr.
+pub(crate) fn attention_label(label: &str) -> String {
+    paint::paint(label, paint::Paint::Warn, colors(true))
+}
+
+/// `<label> <text>` on stderr with only the label painted; left out when stderr carries errors
+/// only.
+pub(crate) fn attention(label: &str, text: &str) {
+    if errors_only() {
+        return;
+    }
+    mark_used(true);
+    let _ = writeln!(io::stderr().lock(), "{} {text}", attention_label(label));
+}
+
+/// prints `error` in the `error:`/`note:`/`help:` shape on stderr and records it for the json
+/// document under `code` and `path`, with its plain text as the message.
+pub(crate) fn refusal(code: crate::document::Code, path: Option<&Path>, error: &error::Error) {
+    let message = error.what.to_string();
+    match error.help.as_ref().map(error::Help::plain) {
+        Some(help) => crate::document::error_with_help(code, path, message, help),
+        None => crate::document::error(code, path, message),
+    }
+    print_error(error);
+}
+
+/// prints `error` in the `error:`/`note:`/`help:` shape on stderr without recording it: it is
+/// recorded already, or the document has no entry for it. errors are printed in every mode.
+pub(crate) fn print_error(error: &error::Error) {
+    mark_used(true);
+    let text = error.render(&stream::Output::probe(stream::Stream::Stderr));
+    let _ = io::stderr().lock().write_all(text.as_bytes());
+}
+
 /// the `note:` under the error just printed: why it happened. it belongs to the error, so it is
 /// kept when stderr carries only errors, and like a note it has no color.
 pub(crate) fn error_note(text: &str) {
@@ -188,14 +233,7 @@ pub(crate) fn errors_only() -> bool {
 /// prints an error in the `error:`/`help:` shape on stderr, records it for the json document
 /// under `code` and gives its exit code.
 pub(crate) fn report(code: crate::document::Code, error: &error::Error) -> std::process::ExitCode {
-    let message = error.what.to_string();
-    match error.help.as_ref().map(error::Help::plain) {
-        Some(help) => crate::document::error_with_help(code, None, message, help),
-        None => crate::document::error(code, None, message),
-    }
-    mark_used(true);
-    let text = error.render(&stream::Output::probe(stream::Stream::Stderr));
-    let _ = io::stderr().lock().write_all(text.as_bytes());
+    refusal(code, None, error);
     std::process::ExitCode::from(error.code)
 }
 
@@ -217,11 +255,49 @@ pub(crate) fn stdout_line(args: fmt::Arguments<'_>) {
     let _ = writeln!(io::stdout().lock(), "{args}");
 }
 
+/// a question on stderr, in bold like every question; the cursor stays after it for the answer.
 pub(crate) fn prompt(text: &str) {
     mark_used(true);
     let mut out = io::stderr().lock();
-    let _ = write!(out, "{}", styled(text, Tone::Heading, colors(true)));
+    let _ = write!(
+        out,
+        "{}",
+        paint::paint(text, paint::Paint::Bold, colors(true))
+    );
     let _ = out.flush();
+}
+
+/// lines already laid out for `stream` (`card::render`). stderr leaves them out when it carries
+/// errors only.
+pub(crate) fn block(stream: stream::Stream, text: &str) {
+    let stderr = stream == stream::Stream::Stderr;
+    if text.is_empty() || (stderr && errors_only()) {
+        return;
+    }
+    mark_used(stderr);
+    if stderr {
+        let _ = io::stderr().lock().write_all(text.as_bytes());
+    } else {
+        let _ = io::stdout().lock().write_all(text.as_bytes());
+    }
+}
+
+/// `1,291`: a count with a comma between each group of three digits.
+pub(crate) fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// `1 file`, `1,204 files`: like `count`, with the number grouped.
+pub(crate) fn count_grouped(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", grouped(n), if n == 1 { one } else { many })
 }
 
 pub(crate) fn stderr_colors() -> bool {
@@ -381,6 +457,22 @@ mod tests {
         assert_eq!(count(1, "pass", "passes"), "1 pass");
         assert_eq!(count(0, "file", "files"), "0 files");
         assert_eq!(count(3, "pass", "passes"), "3 passes");
+        assert_eq!(count_grouped(1, "file", "files"), "1 file");
+        assert_eq!(count_grouped(1204, "file", "files"), "1,204 files");
+    }
+
+    #[test]
+    fn large_numbers_are_grouped_by_three_digits() {
+        for (n, text) in [
+            (0, "0"),
+            (999, "999"),
+            (1000, "1,000"),
+            (12345, "12,345"),
+            (1_291_000, "1,291,000"),
+            (u64::MAX, "18,446,744,073,709,551,615"),
+        ] {
+            assert_eq!(grouped(n), text);
+        }
     }
 
     #[test]

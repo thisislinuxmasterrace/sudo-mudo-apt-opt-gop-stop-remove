@@ -188,10 +188,6 @@ pub(crate) struct Detectors {
 
 impl Detectors {
     /// the names of the detectors that ran, in the card's order.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the card shows the detectors next")
-    )]
     pub(crate) fn names(self) -> Vec<&'static str> {
         [
             (self.git, "git"),
@@ -329,6 +325,12 @@ fn add_sync(
         }
     }
     known.ran.sync = true;
+}
+
+/// the target at its real place, as the copies pass names roots: a path inside a repository found
+/// here is relative to the same root the pass found.
+pub(crate) fn real_path(path: &Path, kind: TargetKind) -> PathBuf {
+    Resolved::of(&absolute(path), kind).real
 }
 
 /// a relative path has no ancestors above the current directory, so a sync folder or git root

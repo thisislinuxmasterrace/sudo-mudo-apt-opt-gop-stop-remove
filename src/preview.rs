@@ -1,6 +1,6 @@
 //! what an erase would touch, counted before anything is changed.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 #[cfg(unix)]
 use std::fs::File;
@@ -30,6 +30,9 @@ pub struct Summary {
     pub bytes: u64,
     /// files that also have hard links; the other names lose their content too.
     pub hard_linked: u64,
+    /// the part of `hard_linked` whose every name this walk met: their other names are erased
+    /// with the tree. per target; `total` leaves it out.
+    pub hard_linked_inside: u64,
     /// mount points and other filesystems inside a tree, skipped by the erase.
     pub skipped: u64,
     /// entries matched by `--exclude`. they are not walked, so their contents are not counted.
@@ -83,6 +86,8 @@ struct Walk<'a> {
     excludes: &'a [String],
     /// data already counted, so hard links add their size once, also across paths.
     seen: HashSet<DataId>,
+    /// per path: the link count of each hard-linked file and how many of its names the walk met.
+    names: HashMap<DataId, (u64, u64)>,
     /// read again for each path, as the erase does.
     mounts: MountTable,
 }
@@ -105,6 +110,7 @@ pub fn summarize(
         assess,
         excludes,
         seen: HashSet::new(),
+        names: HashMap::new(),
         mounts: MountTable::read(),
     };
     paths
@@ -120,6 +126,12 @@ pub fn summarize(
                 Ok(false) => add(&mut walk, &mut summary, path, Path::new("")),
                 Err(_) => summary.unreadable += 1,
             }
+            summary.hard_linked_inside = walk
+                .names
+                .drain()
+                .filter(|(_, (links, met))| met >= links)
+                .map(|(_, (_, met))| met)
+                .sum();
             summary
         })
         .collect()
@@ -217,10 +229,16 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
         if crate::storage::compressed_in(&meta) {
             summary.compressed += 1;
         }
-        if erase::link_count(path, &meta) > 1 {
+        let links = erase::link_count(path, &meta);
+        if links > 1 {
             summary.hard_linked += 1;
+            let id = data_id(path, &meta);
+            // a file whose identity cannot be read never counts as having every name inside.
+            if let Some(id) = id {
+                walk.names.entry(id).or_insert((links, 0)).1 += 1;
+            }
             // a file whose identity cannot be read is counted: more than once is safer than never.
-            if data_id(path, &meta).is_none_or(|id| walk.seen.insert(id)) {
+            if id.is_none_or(|id| walk.seen.insert(id)) {
                 summary.bytes += meta.len();
             }
         } else {
@@ -341,7 +359,9 @@ impl Summary {
         self.files + self.dirs + self.links
     }
 
-    /// one line per kind of thing that will be touched, for the dry run and the prompt.
+    /// one line per kind of thing the walk counted, in the 0.3 summary form. the card has its own
+    /// lines now; the tests read these to check what the walk counted.
+    #[cfg(test)]
     pub fn lines(&self, passes: u32) -> Vec<String> {
         use crate::ui::count;
 

@@ -284,31 +284,16 @@ fn push_facts(out: &mut String, report: &TargetReport) {
     out.push('}');
 }
 
-/// what the linux discard facts allow for the target's mount, `None` where they are not read. a
-/// memory, network or fuse filesystem has no block device to discard on.
-#[cfg(target_os = "linux")]
+/// what the linux discard facts allow for the target's mount, `None` where they are not read.
 fn trim_code(path: &Path, facts: &TargetFacts) -> Option<&'static str> {
     use crate::explain::Trim;
-    use crate::storage::Kind;
 
-    if !matches!(facts.kind, TargetKind::File | TargetKind::Dir)
-        || !matches!(facts.volume.kind(), Some(Kind::Local | Kind::CopyOnWrite))
-    {
-        return None;
-    }
-    let facts = crate::storage::facts::volume_at(path);
-    facts.volume.as_ref()?;
-    Some(match crate::explain::trim_of(&facts.discard) {
+    Some(match crate::assessment::target::trim(path, facts)? {
         Trim::Refused => "refused",
         Trim::Online => "online",
         Trim::MayFail => "may_fail",
         Trim::Plain => "plain",
     })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn trim_code(_path: &Path, _facts: &TargetFacts) -> Option<&'static str> {
-    None
 }
 
 pub(super) fn push_copy(out: &mut String, copy: &KnownCopy) {

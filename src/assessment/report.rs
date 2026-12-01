@@ -1,19 +1,12 @@
 //! everything the card, the json document and the log say about one command-line target, read
 //! once per target: its volume facts, what its walk counted, the verdict and the not-checked list.
 //! the codes and the human strings come from the same values, so the two never disagree.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the card shows the lines next; json uses the codes"
-    )
-)]
 
 use std::path::{Path, PathBuf};
 
 use super::key::{self, KeyFacts};
 use super::not_checked::{self, CouldNotCheck, Coverage, Found, NotChecked};
-use super::target::{self, TargetFacts};
+use super::target::TargetFacts;
 use super::verdict::{self, FileFacts, TargetVerdict, VerdictLine};
 use crate::preview::Summary;
 
@@ -34,19 +27,9 @@ pub(crate) struct TargetReport {
 }
 
 impl TargetReport {
-    /// reads the volume facts of a validated target and judges it with the counts of its walk.
-    /// `found` and `could_not_check` come from the copy search of the same target.
-    pub(crate) fn for_erase(
-        path: &Path,
-        summary: &Summary,
-        found: Found,
-        could_not_check: Vec<CouldNotCheck>,
-    ) -> Self {
-        Self::from_facts(path, target::observe(path), summary, found, could_not_check)
-    }
-
-    /// the same from facts already read. the key facts are read here, and only where those facts
-    /// point to a key (`key::detect`).
+    /// judges a validated target from its facts (`target::observe`) and the counts of its walk.
+    /// `found` and `could_not_check` come from the copies pass of the same target. the key facts
+    /// are read here, and only where those facts point to a key (`key::detect`).
     pub(crate) fn from_facts(
         path: &Path,
         facts: TargetFacts,
@@ -83,11 +66,6 @@ impl TargetReport {
         lines
     }
 
-    /// `not checked: <items>[, and N more]`.
-    pub(crate) fn not_checked_line(&self) -> String {
-        not_checked::line(&self.could_not_check, &self.not_checked)
-    }
-
     /// the json `not_checked` codes, in priority order.
     pub(crate) fn not_checked_codes(&self) -> Vec<&'static str> {
         self.not_checked.iter().map(|item| item.code()).collect()
@@ -105,7 +83,7 @@ impl TargetReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assessment::target::{Journal, Os, TargetKind, TargetVolume};
+    use crate::assessment::target::{self, Journal, Os, TargetKind, TargetVolume};
     use crate::assessment::verdict::{Cause, Level};
     use crate::storage::{Layers, Medium};
     use crate::wipe::facts::JournalMode;
@@ -161,7 +139,7 @@ mod tests {
         );
         assert_eq!(report.could_not_check_codes(), ["git"]);
         assert_eq!(
-            report.not_checked_line(),
+            not_checked::line(&report.could_not_check, &report.not_checked),
             "not checked: git (timed out), what --exclude keeps (2 entries), other clones and forks, earlier versions in free space, and 2 more"
         );
     }
@@ -200,7 +178,13 @@ mod tests {
         let summary =
             crate::preview::summarize(&[dir.path().to_path_buf()], true, &[], true, false)
                 .remove(0);
-        let report = TargetReport::for_erase(dir.path(), &summary, Found::default(), Vec::new());
+        let report = TargetReport::from_facts(
+            dir.path(),
+            target::observe(dir.path()),
+            &summary,
+            Found::default(),
+            Vec::new(),
+        );
         assert_eq!(report.facts, target::observe(dir.path()));
         assert_eq!(report.files.files, 1);
         assert_eq!(report.verdict.level(), report.verdict.causes()[0].level());
@@ -210,6 +194,9 @@ mod tests {
                 .contains(&NotChecked::EarlierVersionsInFreeSpace),
             report.verdict.leaves_earlier_versions()
         );
-        assert!(report.not_checked_line().starts_with("not checked: "));
+        assert!(
+            not_checked::line(&report.could_not_check, &report.not_checked)
+                .starts_with("not checked: ")
+        );
     }
 }

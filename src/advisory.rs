@@ -18,11 +18,8 @@ pub(crate) enum Failure {
     TooLarge,
 }
 
-pub(crate) fn output(command: &mut Command) -> Option<(ExitStatus, Vec<u8>)> {
-    checked_output(command).ok()
-}
-
-/// like `output`, and tells a timeout and an output over the cap from the other failures.
+/// the status and output of a bounded tool run, or why there is none: a timeout and an output
+/// over the cap are told apart from the other failures.
 pub(crate) fn checked_output(command: &mut Command) -> Result<(ExitStatus, Vec<u8>), Failure> {
     output_with_timeout(command, Duration::from_secs(2))
 }
@@ -205,11 +202,11 @@ mod tests {
     fn bounded_tool_output_distinguishes_success_failure_and_timeout() {
         let mut command = Command::new("sh");
         command.args(["-c", "printf fact"]);
-        let (status, bytes) = output(&mut command).unwrap();
+        let (status, bytes) = checked_output(&mut command).unwrap();
         assert!(status.success());
         assert_eq!(bytes, b"fact");
         assert_eq!(
-            output(Command::new("sh").args(["-c", "exit 7"]))
+            checked_output(Command::new("sh").args(["-c", "exit 7"]))
                 .unwrap()
                 .0
                 .code(),
@@ -219,7 +216,6 @@ mod tests {
             checked_output(&mut Command::new("mudo-missing-advisory-tool")).unwrap_err(),
             Failure::Unavailable
         );
-        assert!(output(&mut Command::new("mudo-missing-advisory-tool")).is_none());
     }
 
     #[test]
@@ -247,7 +243,6 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", "head -c 70000 /dev/zero"]);
         assert_eq!(checked_output(&mut command).unwrap_err(), Failure::TooLarge);
-        assert!(output(&mut command).is_none());
         // a tool that keeps writing is stopped at the cap, before its time limit.
         let started = Instant::now();
         assert_eq!(

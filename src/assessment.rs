@@ -17,45 +17,6 @@ pub(crate) mod verdict;
 #[cfg(windows)]
 mod windows;
 
-/// storage observations collected separately from erase diagnostics.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct StorageObservation {
-    pub(crate) volume: storage::facts::VolumeFacts,
-    #[cfg(any(target_os = "macos", windows))]
-    pub(crate) placeholder: storage::facts::Evidence<storage::facts::Placeholder>,
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn observe_storage(path: &Path) -> StorageObservation {
-    let Ok(metadata) = std::fs::symlink_metadata(path) else {
-        return StorageObservation::default();
-    };
-    if metadata.is_symlink() || !(metadata.is_file() || metadata.is_dir()) {
-        return StorageObservation::default();
-    }
-    StorageObservation {
-        volume: storage::facts::volume_at(path),
-    }
-}
-
-#[cfg(any(target_os = "macos", windows))]
-pub(crate) fn observe_storage(path: &Path) -> StorageObservation {
-    let Some(entry) = storage::facts::placeholder_entry_at(path).filter(|entry| !entry.skip) else {
-        return StorageObservation::default();
-    };
-    let volume =
-        if entry.reparse || matches!(entry.evidence, storage::facts::Evidence::Reported { .. }) {
-            storage::facts::VolumeFacts::default()
-        } else {
-            storage::facts::volume_at(path)
-        };
-    StorageObservation {
-        volume,
-        placeholder: entry.evidence,
-    }
-}
-
 /// how far an erase can be trusted for one entry, in the 0.3 json and log records. it is never
 /// better than weak. the per-target levels in `verdict` keep the same rule: none is positive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,34 +141,31 @@ impl Assessment {
         self.placeholder
     }
 
-    /// whether a regular file the erase handles reports a flag: what the preview warning counts.
+    /// whether a regular file the erase handles reports a flag. the getters below are for the
+    /// tests: the json log writes the fields itself.
+    #[cfg(test)]
     pub(crate) fn placeholder_file(&self) -> bool {
         self.placeholder_file
     }
 
-    pub(crate) fn encryption(&self) -> Encryption {
-        self.encryption
-    }
-
+    #[cfg(all(test, windows))]
     pub(crate) fn compression(&self) -> Compression {
         self.compression
     }
 
+    #[cfg(all(test, any(target_os = "macos", windows)))]
     pub(crate) fn filesystem(&self) -> Option<&str> {
         self.filesystem.as_deref()
     }
 
+    #[cfg(all(test, windows))]
     pub(crate) fn medium(&self) -> Medium {
         self.medium
     }
 
+    #[cfg(all(test, windows))]
     pub(crate) fn verdict(&self) -> Verdict {
         self.verdict
-    }
-
-    /// the other copies that were found, empty when none were found or none were looked for.
-    pub(crate) fn copies(&self) -> impl Iterator<Item = &Found> {
-        self.copies.iter().flatten()
     }
 
     #[cfg(test)]

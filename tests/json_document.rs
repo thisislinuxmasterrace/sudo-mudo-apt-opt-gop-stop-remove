@@ -140,18 +140,20 @@ fn a_refused_path_is_a_document_with_its_error_and_no_targets() {
     let error = &document["errors"][0];
     assert_eq!(error["code"], "protected_path", "{document}");
     assert_eq!(error["path"], "/etc/passwd");
-    assert_eq!(error["help"], Value::Null);
-    assert!(
-        error["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("/etc/passwd: refusing to erase a protected system path"),
+    assert_eq!(
+        error["help"],
+        "add --i-know-what-i-am-doing to erase it anyway"
+    );
+    assert_eq!(
+        error["message"], "/etc/passwd is a protected system path",
         "{document}"
     );
-    // the human error is printed as without --json.
-    assert!(String::from_utf8_lossy(&out.stderr).contains(
-        "sudo mudo apt opt gop stop remove: /etc/passwd: refusing to erase a protected system path"
-    ));
+    // the human error is printed as without --json; stderr keeps only errors, so the line that
+    // nothing was erased is left to the document.
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "error: /etc/passwd is a protected system path\n  help: add --i-know-what-i-am-doing to erase it anyway\n"
+    );
 }
 
 #[test]
@@ -259,7 +261,11 @@ fn a_declined_question_is_shown_on_the_terminal_and_the_document_follows() {
     assert_eq!(document["outcome"], "declined");
     assert_eq!(document["targets"][0]["result"], Value::Null);
     let screen = String::from_utf8_lossy(&out.stderr);
-    assert!(screen.contains("continue? [y/N] n"), "{screen}");
+    assert!(screen.contains("  not checked: "), "{screen}");
+    assert!(
+        screen.contains("erase 1 file (14 bytes)? [y/N/?] n"),
+        "{screen}"
+    );
     assert!(screen.contains("nothing was erased"), "{screen}");
     assert!(file.exists());
 }
@@ -322,6 +328,29 @@ fn a_log_that_cannot_be_written_is_an_error_of_the_document() {
         error_codes(&document).contains(&"log_write_failed".to_owned()),
         "{document}"
     );
+}
+
+#[test]
+fn a_log_in_a_missing_directory_is_refused_without_the_os_error_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, b"secret").unwrap();
+    let log = dir.path().join("missing").join("erase.log");
+
+    let out = run(
+        &["-y", "--json", "--log", path_str(&log), path_str(&file)],
+        "",
+    );
+
+    assert_exit(&out, 1);
+    let document = parsed(&out);
+    assert_eq!(error_codes(&document), ["log_create_failed"], "{document}");
+    let message = document["errors"][0]["message"].as_str().unwrap();
+    assert!(!message.contains("(os error"), "{message}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.starts_with("error: "), "{stderr}");
+    assert!(!stderr.contains("(os error"), "{stderr}");
+    assert!(file.exists());
 }
 
 #[test]

@@ -1,78 +1,166 @@
-// human output grouping and machine-readable stream boundaries.
+// the card on each stream, the question after it, and machine-readable stream boundaries. the
+// verdict and `not checked:` follow the storage of the test directory and are tested elsewhere.
 mod common;
 
 use common::*;
 use std::fs;
 
-/// the temporary directory may sit on copy-on-write or unrecognized storage (apfs on macos, btrfs, overlay
-/// in containers); those path-specific warnings are tested elsewhere.
-fn without_storage_warnings(stderr: &[u8]) -> String {
-    String::from_utf8_lossy(stderr)
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("warning:"))
-        .map(|line| format!("{line}\n"))
-        .collect()
+/// the card of one file in the test directory, as `card_skeleton` leaves it.
+fn file_card(file: &str) -> String {
+    format!(
+        "  {file}  14 bytes\n\
+         \n\
+         \x20 no copies of known kinds found (<ran>)\n\
+         \x20 <verdict>\n\
+         \x20 <not checked>\n"
+    )
 }
 
 #[test]
-fn dry_run_layout_matches_golden_output() {
+fn a_dry_run_prints_the_card_on_stdout_and_says_that_nothing_was_erased() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let out = run(&["--dry-run", path_str(&file)], "");
     assert_exit(&out, 0);
-    let actual = String::from_utf8(out.stdout)
-        .unwrap()
-        .replace(path_str(&file), "<file>");
+    let actual = card_skeleton(&String::from_utf8(out.stdout).unwrap());
     assert_eq!(
         actual,
-        "dry run: would erase\n  <file>\n\nsummary\n  1 file, 14 bytes, 1 pass\n"
+        format!(
+            "{}\ndry run: nothing was erased\n",
+            file_card(path_str(&file))
+        )
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(fs::read(file).unwrap(), b"sensitive data");
 }
 
 #[test]
-fn forced_erase_prints_the_note_and_names_the_target() {
+fn yes_prints_the_card_on_stderr_then_erases() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
-    let out = run(&["-f", path_str(&file)], "");
+    let out = run(&["-y", path_str(&file)], "");
     assert_exit(&out, 0);
     let action = if cfg!(windows) { "processed" } else { "erased" };
     assert_eq!(
-        without_storage_warnings(&out.stderr),
+        card_skeleton(&String::from_utf8_lossy(&out.stderr)),
         format!(
-            "note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\n{action} {}\n",
+            "{}{action} {}\n",
+            file_card(path_str(&file)),
             file.display()
         )
     );
+    assert!(out.stdout.is_empty());
+    assert!(!file.exists());
 }
 
 #[test]
-fn quiet_forced_erase_prints_nothing_without_specific_warnings() {
+fn quiet_yes_prints_only_what_was_not_checked() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let out = run(&["-yq", "--read-back", path_str(&file)], "");
     assert_exit(&out, 0);
-    assert_eq!(without_storage_warnings(&out.stderr), "");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // the runner's volume may keep snapshots, which stay after the erase.
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| !line.contains("local snapshot") && !line.contains("shadow cop"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{stderr}");
+    assert!(lines[0].starts_with("not checked: "), "{stderr}");
+    assert!(stderr.contains("backup tools"), "{stderr}");
     assert!(!file.exists());
 }
 
 #[cfg(unix)]
 #[test]
-fn confirmation_matches_golden_output() {
+fn the_question_follows_the_card_and_names_the_action_and_size() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let out = common::terminal::answer(&[path_str(&file)], &["n\n"]);
     assert_exit(&out, 3);
-    let text = without_storage_warnings(&out.stderr).replace(path_str(&file), "<file>");
+    let text = card_skeleton(&String::from_utf8_lossy(&out.stderr));
     assert_eq!(
         text,
-        "targets, erased permanently\n  <file>\n\nsummary\n  1 file, 14 bytes, 1 pass\n\nrisks\n  note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.\n\ncontinue? [y/N] n\nnothing was erased\n"
+        format!(
+            "{}\nerase 1 file (14 bytes)? [y/N/?] n\nnothing was erased\n",
+            file_card(path_str(&file))
+        )
     );
     assert!(file.exists());
 }
 
+#[cfg(unix)]
 #[test]
-fn excluded_entries_alone_do_not_mark_the_summary_unchecked() {
+fn a_question_mark_prints_the_details_and_asks_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "data");
+    let out = common::terminal::answer(&[path_str(&file)], &["?\n", "y\n"]);
+    assert_exit(&out, 0);
+    let text = String::from_utf8_lossy(&out.stderr);
+    let (before, after) = text
+        .split_once("erase 1 file (14 bytes)? [y/N/?] ?\n")
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(!before.contains("details"), "{text}");
+    assert!(after.starts_with("  details\n"), "{text}");
+    assert!(
+        after.contains(&format!("    {}  14 bytes\n", file.display())),
+        "{text}"
+    );
+    assert!(after.contains("    not checked: "), "{text}");
+    assert!(
+        after.contains("\nerase 1 file (14 bytes)? [y/N/?] y\n"),
+        "{text}"
+    );
+    assert!(!file.exists());
+}
+
+#[test]
+fn verbose_adds_the_details_to_the_dry_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "data");
+    let out = run(&["-n", "-v", path_str(&file)], "");
+    assert_exit(&out, 0);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\n  details\n"), "{text}");
+    assert!(
+        text.contains("shell history; attachments in mail and chat"),
+        "{text}"
+    );
+    assert!(text.ends_with("\ndry run: nothing was erased\n"), "{text}");
+    assert!(file.exists());
+}
+
+#[test]
+fn a_backup_erased_in_the_same_run_is_not_offered_as_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "notes.txt");
+    let backup = write_file(dir.path(), "notes.txt~");
+    let alone = run(&["-n", path_str(&file)], "");
+    assert_exit(&alone, 0);
+    assert!(
+        String::from_utf8_lossy(&alone.stdout).contains("    editor backup: "),
+        "{}",
+        String::from_utf8_lossy(&alone.stdout)
+    );
+    let both = run(&["-n", path_str(&file), path_str(&backup)], "");
+    assert_exit(&both, 0);
+    let text = String::from_utf8_lossy(&both.stdout);
+    assert!(!text.contains("editor backup:"), "{text}");
+    // the document still lists the backup as a copy of the file.
+    let json = run(&["-n", "--json", path_str(&file), path_str(&backup)], "");
+    assert!(
+        String::from_utf8_lossy(&json.stdout).contains("\"kind\":\"editor_backup\""),
+        "{}",
+        String::from_utf8_lossy(&json.stdout)
+    );
+}
+
+#[test]
+fn excluded_entries_are_a_fact_and_a_place_not_checked() {
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 2);
     let out = run(
@@ -81,8 +169,40 @@ fn excluded_entries_alone_do_not_mark_the_summary_unchecked() {
     );
     assert_exit(&out, 0);
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("1 entry excluded by --exclude"), "{text}");
-    assert!(!text.contains("not checked"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "  {}  1 file, 1 directory, 14 bytes\n    - kept by --exclude: f0.txt; tree itself stays\n",
+            tree.display()
+        )),
+        "{text}"
+    );
+    assert!(text.contains("what --exclude keeps (1 entry)"), "{text}");
+}
+
+#[test]
+fn a_tree_whose_every_entry_is_excluded_has_nothing_to_erase() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = make_tree(dir.path(), "tree", 1);
+    let out = run(
+        &["--dry-run", "-r", "--exclude", "f0.txt", path_str(&tree)],
+        "",
+    );
+    assert_exit(&out, 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "nothing to erase: every entry under tree matches --exclude\n"
+    );
+
+    // -y shows the same screen instead of the card; the erase keeps the tree.
+    let out = run(&["-y", "-r", "--exclude", "f0.txt", path_str(&tree)], "");
+    assert_exit(&out, 0);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.starts_with("nothing to erase: every entry under tree matches --exclude\n"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("not checked:"), "{stderr}");
+    assert!(tree.join("f0.txt").exists());
 }
 
 #[test]

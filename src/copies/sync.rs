@@ -36,10 +36,6 @@ impl Provider {
     }
 
     /// how the card names the provider.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the card shows the provider next")
-    )]
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Dropbox => "dropbox",

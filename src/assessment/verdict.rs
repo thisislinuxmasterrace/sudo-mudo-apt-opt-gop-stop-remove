@@ -7,10 +7,6 @@
 //! file's current blocks in place on a disk that reports itself rotational. it never says "hard
 //! disk" or that nothing else is needed, and the not-checked list of such a target always names
 //! the earlier versions in free space (`not_checked::for_erase`).
-// the card uses the verdict lines next. `allow`, not `expect`: rust 1.88 and later releases disagree
-// on which of these items are dead while only json uses the module.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use super::target::{Journal, Os, TargetFacts, TargetKind};
 use crate::storage::{Compression, Kind, Medium};
 use crate::ui::glyph::Glyph;
@@ -106,7 +102,8 @@ impl Cause {
         }
     }
 
-    /// the row of the levels table, 1 (worst) to 7.
+    /// the row of the levels table, 1 to 7, in the order the rows are evaluated: the first row with
+    /// a cause decides. the card ranks the rows by how bad they are (`card::severity`).
     pub(crate) fn row(self) -> u8 {
         match self {
             Self::Link => 1,

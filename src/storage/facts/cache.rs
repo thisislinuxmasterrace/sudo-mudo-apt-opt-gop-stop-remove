@@ -1,7 +1,7 @@
 //! volume answers kept for the whole run, so the flash warning, the preview, the erase log and the
 //! advice ask each volume once. on macos and windows the medium tier is cheap and the detail tier may
 //! start slower tools. linux keeps its topology probe here, which may start `zpool status`, so
-//! `--explain` builds it once per mount, and the btrfs and zfs snapshot counts.
+//! the card builds it once per mount, and the btrfs and zfs snapshot counts.
 //!
 //! a probe runs without the lock held, so probes of different volumes overlap. a caller that asks
 //! for an answer another thread is still probing waits for it instead of starting a second probe.

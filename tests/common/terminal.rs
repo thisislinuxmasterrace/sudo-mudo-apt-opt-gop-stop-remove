@@ -13,8 +13,9 @@ use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::pty::openpty;
 use nix::sys::termios::{OutputFlags, SetArg, tcgetattr, tcsetattr};
 
-/// how a question ends: the yes/no question, the typed name of a large erase, and a device path.
-const QUESTION_ENDS: [&str; 3] = ["[y/N] ", " to continue: ", " to erase it: "];
+/// how a question ends: the card's question, its typed name or count for a large erase, the other
+/// yes/no questions, and a device path.
+const QUESTION_ENDS: [&str; 4] = ["[y/N/?] ", " to confirm [?]: ", "[y/N] ", " to erase it: "];
 /// the reset after a colored question.
 const RESET: &str = "\x1b[0m";
 /// the longest quiet stretch: a large erase prints nothing until its result.

@@ -77,6 +77,58 @@ pub fn assert_exit(out: &Output, expected: i32) {
     );
 }
 
+/// the card with the lines that follow the storage of the test directory replaced, since it may be
+/// ext4, tmpfs, apfs or ntfs: the verdict becomes `  <verdict>`, `not checked:` becomes
+/// `  <not checked>` and the detectors that ran become `(<ran>)`. the snapshots of the runner's
+/// volume are left out, as if there were none. the text must not wrap.
+pub fn card_skeleton(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = String::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        index += 1;
+        if line == "  copies of known kinds:" {
+            let block = lines[index..]
+                .iter()
+                .take_while(|line| line.starts_with("    "))
+                .count();
+            if lines[index..index + block]
+                .iter()
+                .all(|line| line.starts_with("    snapshots: "))
+            {
+                index += block;
+                out.push_str("  no copies of known kinds found (<ran>)\n");
+                continue;
+            }
+        }
+        let snapshots = ["local snapshot", "shadow cop"];
+        if line.strip_prefix("still there: ").is_some_and(|items| {
+            items
+                .split(", ")
+                .all(|item| snapshots.iter().any(|kind| item.contains(kind)))
+        }) {
+            continue;
+        }
+        let verdict = ["  ! ", "  ? ", "  · ", "  - "]
+            .iter()
+            .any(|glyph| line.starts_with(glyph))
+            && (line.contains(" overwrite ") || line.contains(" removes the "));
+        let line = if verdict {
+            "  <verdict>"
+        } else if line.starts_with("  not checked: ") {
+            "  <not checked>"
+        } else if line.starts_with("  no copies of known kinds found") {
+            "  no copies of known kinds found (<ran>)"
+        } else {
+            line
+        };
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
 /// a tree of `files` small files plus the directory itself: `files + 1` objects.
 pub fn make_tree(root: &Path, name: &str, files: usize) -> PathBuf {
     let tree = root.join(name);

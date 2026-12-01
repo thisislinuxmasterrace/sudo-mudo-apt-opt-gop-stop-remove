@@ -149,6 +149,7 @@ fn volume_guid(path: &Path) -> Option<String> {
     Some(format!(r"\\?\Volume{{{guid}}}"))
 }
 
+#[cfg(test)]
 pub(super) fn entry_at(path: &Path) -> Option<PlaceholderEntry> {
     find_entry_at(&find_path(path)?)
 }

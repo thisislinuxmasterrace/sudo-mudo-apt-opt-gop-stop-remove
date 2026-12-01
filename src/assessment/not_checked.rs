@@ -1,13 +1,7 @@
 //! what a run did not check for a target, as json codes and as the items of the `not checked:` line.
 //! the line is printed in every mode; it holds two to four items, in priority order, and ends with
-//! `and N more` when there are others. the full list of what is never checked lives in the docs.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the card shows the texts next; json uses the codes"
-    )
-)]
+//! `and N more` when there are others. the full list of what is never checked lives in the docs
+//! and in the depth view.
 
 use super::target::Os;
 use super::verdict::TargetVerdict;
@@ -16,9 +10,25 @@ use crate::ui::count;
 /// a check that ran and gave no answer. these come first in the line: the run meant to look there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CouldNotCheck {
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(dead_code, reason = "counted on macos only")
+    )]
     LocalSnapshots,
+    #[cfg_attr(
+        not(any(windows, test)),
+        allow(dead_code, reason = "counted on windows only")
+    )]
     ShadowCopies,
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "counted on linux only")
+    )]
     BtrfsSnapshots,
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "counted on linux only")
+    )]
     ZfsSnapshots,
     /// git did not answer in time, or its answer was over the limits.
     Git,
@@ -71,6 +81,11 @@ pub(crate) enum NotChecked {
     /// is left.
     EarlierVersionsInFreeSpace,
     /// free-space erase: blocks that open files still hold are not free.
+    // `allow`, not `expect`: rust 1.88 does not count a variant that a match names as dead.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "for the free-space card, not there yet")
+    )]
     BlocksHeldByOpenFiles,
     BackupTools,
     Swap,
@@ -153,18 +168,6 @@ pub(crate) struct Found {
     pub(crate) sync: bool,
 }
 
-impl Found {
-    /// what the 0.3 copy search found for a target. the per-target copies pass replaces it.
-    pub(crate) fn of(copies: &[crate::copies::Found]) -> Self {
-        use crate::copies::Kind;
-
-        Self {
-            git: copies.iter().any(|copy| copy.kind == Kind::GitWorkTree),
-            sync: copies.iter().any(|copy| copy.kind == Kind::SyncFolder),
-        }
-    }
-}
-
 /// the not-checked items of a file or tree erase, in priority order.
 pub(crate) fn for_erase(
     verdict: &TargetVerdict,
@@ -187,6 +190,10 @@ pub(crate) fn for_erase(
 }
 
 /// the not-checked items of a free-space erase.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "for the free-space card, not there yet")
+)]
 pub(crate) fn for_free_space(os: Os) -> Vec<NotChecked> {
     let mut items = vec![NotChecked::BlocksHeldByOpenFiles];
     items.extend(always(os));
@@ -217,6 +224,52 @@ fn always(os: Os) -> [NotChecked; 2] {
             Os::Windows => NotChecked::RecycleBin,
         },
     ]
+}
+
+/// the items of several targets as one list for the whole run, in priority order: each place once,
+/// with the counts of left-out entries added up.
+pub(crate) fn merged<'a>(lists: impl IntoIterator<Item = &'a [NotChecked]>) -> Vec<NotChecked> {
+    let mut all: Vec<NotChecked> = Vec::new();
+    for item in lists.into_iter().flatten() {
+        match all.iter_mut().find(|seen| seen.code() == item.code()) {
+            Some(seen) => *seen = seen.plus(*item),
+            None => all.push(*item),
+        }
+    }
+    // stable: places of one priority keep the order they were first met in.
+    all.sort_by_key(|item| item.priority());
+    all
+}
+
+/// the could-not-check items of several targets, each once, in the order they were first met.
+pub(crate) fn merged_could_not<'a>(
+    lists: impl IntoIterator<Item = &'a [CouldNotCheck]>,
+) -> Vec<CouldNotCheck> {
+    let mut all = Vec::new();
+    for item in lists.into_iter().flatten() {
+        if !all.contains(item) {
+            all.push(*item);
+        }
+    }
+    all
+}
+
+impl NotChecked {
+    /// the same place counted for two targets.
+    fn plus(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::ExcludedEntries(a), Self::ExcludedEntries(b)) => {
+                Self::ExcludedEntries(a.saturating_add(b))
+            }
+            (Self::UnreadableEntries(a), Self::UnreadableEntries(b)) => {
+                Self::UnreadableEntries(a.saturating_add(b))
+            }
+            (Self::OtherFilesystems(a), Self::OtherFilesystems(b)) => {
+                Self::OtherFilesystems(a.saturating_add(b))
+            }
+            (same, _) => same,
+        }
+    }
 }
 
 /// how many items the line shows before `and N more`.
@@ -361,24 +414,37 @@ mod tests {
     }
 
     #[test]
-    fn found_copies_add_their_items() {
-        use crate::copies::{Found as Copy, Kind};
-
-        let copy = |kind| Copy {
-            kind,
-            path: std::path::PathBuf::from("/x"),
-        };
-        assert_eq!(Found::of(&[]), Found::default());
+    fn the_items_of_several_targets_merge_into_one_list() {
+        let first = [
+            NotChecked::ExcludedEntries(2),
+            NotChecked::EarlierVersionsInFreeSpace,
+            NotChecked::BackupTools,
+            NotChecked::Swap,
+        ];
+        let second = [
+            NotChecked::ExcludedEntries(1),
+            NotChecked::UnreadableEntries(4),
+            NotChecked::GitClonesAndForks,
+            NotChecked::BackupTools,
+            NotChecked::Swap,
+        ];
         assert_eq!(
-            Found::of(&[copy(Kind::Trash), copy(Kind::EditorBackup)]),
-            Found::default()
+            texts(&merged([&first[..], &second[..]])),
+            [
+                "what --exclude keeps (3 entries)",
+                "4 unreadable entries",
+                "earlier versions in free space",
+                "other clones and forks",
+                "backup tools",
+                "swap",
+            ]
         );
         assert_eq!(
-            Found::of(&[copy(Kind::GitWorkTree), copy(Kind::SyncFolder)]),
-            Found {
-                git: true,
-                sync: true
-            }
+            merged_could_not([
+                &[CouldNotCheck::Git][..],
+                &[CouldNotCheck::LocalSnapshots, CouldNotCheck::Git][..],
+            ]),
+            [CouldNotCheck::Git, CouldNotCheck::LocalSnapshots]
         );
     }
 

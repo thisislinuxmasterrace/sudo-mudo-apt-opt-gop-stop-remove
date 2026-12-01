@@ -12,8 +12,9 @@ fn verbose_names_the_one_random_pass() {
     let file = write_file(dir.path(), "a.txt");
     let dry = run(&["-n", path_str(&file)], "");
     assert_exit(&dry, 0);
-    let summary = String::from_utf8_lossy(&dry.stdout);
-    assert!(summary.contains(", 1 pass\n"), "{summary}");
+    // one pass is the only kind of erase, so the card does not count passes.
+    let card = String::from_utf8_lossy(&dry.stdout);
+    assert!(!card.contains("pass"), "{card}");
     assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
 
     let out = run(&["--read-back", "-v", "-y", path_str(&file)], "");
@@ -26,7 +27,7 @@ fn verbose_names_the_one_random_pass() {
 }
 
 #[test]
-fn read_back_erases_the_file_and_prints_the_note() {
+fn read_back_erases_the_file_and_claims_nothing_about_old_copies() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -34,10 +35,9 @@ fn read_back_erases_the_file_and_prints_the_note() {
 
     assert_exit(&out, 0);
     assert!(!file.exists());
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("note: --read-back checks the new contents, not whether old copies are gone")
-    );
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("  not checked: "), "{text}");
+    assert!(!text.contains("verified"), "{text}");
 }
 
 #[test]

@@ -46,11 +46,14 @@ fn deep_tree_with_small_stack_is_kept_instead_of_aborting() {
     }
     fs::create_dir_all(&deepest).unwrap();
     let sentinel = write_file(&deepest, "data");
-    let preview = limited(&["-r", "--dry-run", path_str(&tree)], 256);
+    let preview = limited(&["-r", "--dry-run", "-v", path_str(&tree)], 256);
     assert_exit(&preview, 0);
+    let text = String::from_utf8_lossy(&preview.stdout);
     assert!(
-        String::from_utf8_lossy(&preview.stdout).contains("directory nesting exceeds 64 levels")
+        text.contains("directory nesting exceeds 64 levels; deeper entries are kept"),
+        "{text}"
     );
+    assert!(text.contains("1 unreadable entry"), "{text}");
     let erased = limited(&["-rf", path_str(&tree)], 256);
     assert_exit(&erased, 4);
     assert!(
@@ -81,7 +84,12 @@ fn deep_tree_under_root_erases_the_entries_above_the_limit() {
         stderr.contains("tree/d/d/") && stderr.contains("directory nesting exceeds 64 levels"),
         "{stderr}"
     );
-    assert!(!stderr.contains(path_str(root.path())), "{stderr}");
+    // the card names the target by its absolute path; the entry's error names it as given.
+    let error = stderr
+        .lines()
+        .find(|line| line.contains("nesting exceeds"))
+        .unwrap_or_default();
+    assert!(!error.contains(path_str(root.path())), "{stderr}");
     assert!(!top.exists());
     assert_eq!(fs::read(sentinel).unwrap(), b"sensitive data");
 }

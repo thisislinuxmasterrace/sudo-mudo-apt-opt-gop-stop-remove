@@ -1,10 +1,10 @@
-//! advice about the volumes under the targets: medium, trim and volume encryption. the text for each
-//! platform is chosen at run time from a parameter, so every variant is tested on every platform.
+//! advice about the volume a free-space fill would use: medium, trim and volume encryption. the text
+//! for each platform is chosen at run time from a parameter, so every variant is tested on every
+//! platform.
 
 use std::path::{Path, PathBuf};
 
-use crate::preview::EntryAssessment;
-use crate::storage::{Medium, Protection, VolumeEncryption, VolumeView};
+use crate::storage::{Medium, VolumeEncryption};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Platform {
@@ -23,26 +23,6 @@ impl Platform {
     };
 }
 
-/// what trim would do after the operation: the erase of paths or the free-space fill.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Op {
-    Erase,
-    #[cfg_attr(
-        not(any(target_os = "linux", target_os = "macos", windows)),
-        allow(dead_code)
-    )]
-    Fill,
-}
-
-impl Op {
-    fn noun(self) -> &'static str {
-        match self {
-            Self::Erase => "erase",
-            Self::Fill => "fill",
-        }
-    }
-}
-
 /// what the linux discard facts say about trim, in order of precedence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -57,68 +37,14 @@ pub(crate) enum Trim {
     Plain,
 }
 
-/// the volume of one or more targets, named by the first of them.
+/// the volume a fill would use, named by the filled directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Record {
     pub(crate) path: PathBuf,
-    /// the volume identity was read; otherwise the record stands for one target alone.
-    pub(crate) known: bool,
     pub(crate) medium: Medium,
-    pub(crate) view: VolumeView,
     pub(crate) mount: Option<PathBuf>,
-    pub(crate) seek_penalty: Option<bool>,
     /// linux only: what the discard facts of the mount allow.
     pub(crate) trim: Option<Trim>,
-}
-
-/// one record per volume, and the record of each target in argument order.
-#[derive(Debug, Default)]
-pub(crate) struct Volumes {
-    pub(crate) records: Vec<Record>,
-    pub(crate) of_target: Vec<usize>,
-}
-
-/// reads the volume facts of every command-line target once per volume. the facts never say
-/// anything about one object.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-pub(crate) fn observe(paths: &[PathBuf], entries: &[EntryAssessment]) -> Volumes {
-    let mut volumes = Volumes::default();
-    // a target whose volume identity is unknown never shares a record.
-    let mut ids: Vec<Option<crate::storage::facts::VolumeId>> = Vec::new();
-    for path in paths {
-        let facts = crate::assessment::observe_storage(path).volume;
-        if let Some(id) = &facts.volume
-            && let Some(index) = ids.iter().position(|seen| seen.as_ref() == Some(id))
-        {
-            volumes.of_target.push(index);
-            continue;
-        }
-        let medium = entries
-            .iter()
-            .find(|entry| entry.path == *path)
-            .map_or(facts.medium(), |entry| entry.assessment.medium());
-        #[cfg(target_os = "linux")]
-        let trim = facts.volume.is_some().then(|| trim_of(&facts.discard));
-        #[cfg(not(target_os = "linux"))]
-        let trim = None;
-        volumes.of_target.push(volumes.records.len());
-        ids.push(facts.volume.clone());
-        volumes.records.push(Record {
-            path: path.clone(),
-            known: facts.volume.is_some(),
-            medium,
-            view: facts.view(),
-            mount: facts.mount().map(Path::to_path_buf),
-            seek_penalty: facts.seek_penalty(),
-            trim,
-        });
-    }
-    volumes
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub(crate) fn observe(_paths: &[PathBuf], _entries: &[EntryAssessment]) -> Volumes {
-    Volumes::default()
 }
 
 /// precedence: a complete stack that refuses discard everywhere, then an online discard mount
@@ -166,9 +92,6 @@ pub(super) const FLASH: &str = "  - flash storage (ssd, usb stick, sd card): the
 
 pub(super) const UNKNOWN_MEDIUM: &str = "  - storage medium unknown: `lsblk -d -o NAME,ROTA,TRAN,MODEL` shows what the kernel reports. ROTA 1 is only a report: usb bridges, removable media and virtual disks often claim it, and 0 can also be a virtual disk.";
 
-/// the last sentence for an erase of paths, after the volume encryption lines.
-pub(super) const FILE_REACH: &str = "an overwrite of one file only reaches the encrypted blocks.";
-
 pub(super) fn dm_crypt(reach: &str) -> String {
     format!(
         "  - dm-crypt volume: what is unreadable without the key is the whole volume, not one file. for a luks volume `cryptsetup luksErase /dev/<device>` removes every key slot, which makes the volume unreadable unless a header or key backup exists, so check `<device>` first. other dm-crypt types have no such command. {reach}"
@@ -184,41 +107,8 @@ pub(super) fn volume_encryption_lead(encryption: VolumeEncryption) -> &'static s
     }
 }
 
-/// the line for an erase of paths on a volume whose filevault or bitlocker protection is reported on.
-pub(super) fn volume_encryption(encryption: VolumeEncryption, reach: &str) -> String {
-    let keys = match encryption {
-        VolumeEncryption::FileVault => {
-            "erasing the volume replaces its key; until then a saved recovery key still opens it."
-        }
-        VolumeEncryption::BitLocker => {
-            "recovery keys saved elsewhere (a microsoft account, a file, a printout) still open it."
-        }
-    };
-    format!(
-        "{} what is unreadable without the key is the whole volume, not one file. {keys} {reach}",
-        volume_encryption_lead(encryption)
-    )
-}
-
-/// one line per volume encryption that is reported on for some volume. off and unknown say nothing
-/// here: off does not mean plaintext.
-pub(super) fn encryption_lines(records: &[Record]) -> Vec<String> {
-    let mut found = Vec::new();
-    for record in records {
-        if let Some((encryption, Protection::Enabled)) = record.view.protection
-            && !found.contains(&encryption)
-        {
-            found.push(encryption);
-        }
-    }
-    found
-        .into_iter()
-        .map(|encryption| volume_encryption(encryption, FILE_REACH))
-        .collect()
-}
-
 /// the medium line for a known filesystem whose medium is unknown. the windows seek-penalty hint is
-/// added only when every such volume reports the same value.
+/// added only when it is known.
 pub(super) fn unknown_medium(
     platform: Platform,
     mount: Option<&Path>,
@@ -247,32 +137,12 @@ pub(super) fn unknown_medium(
     }
 }
 
-/// the unknown-medium line from the records of the volumes whose medium is unknown.
-pub(super) fn unknown_medium_for(records: &[Record], platform: Platform) -> String {
-    let unknown: Vec<&Record> = records
-        .iter()
-        .filter(|record| record.medium == Medium::Unknown)
-        .collect();
-    let mount = unknown.iter().find_map(|record| record.mount.as_deref());
-    let seek_penalty = match unknown.first().map(|record| record.seek_penalty) {
-        Some(Some(value))
-            if unknown
-                .iter()
-                .all(|record| record.seek_penalty == Some(value)) =>
-        {
-            Some(value)
-        }
-        _ => None,
-    };
-    unknown_medium(platform, mount, seek_penalty)
-}
-
 /// the end of every trim line that asks the drive to discard blocks.
 const NOT_AN_ERASE: &str =
     "trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks.";
 
 /// the linux trim line for one mount. an unknown mount is printed as `<mount>`.
-pub(super) fn linux_trim(trim: Trim, mount: Option<&Path>, op: Op) -> String {
+pub(super) fn linux_trim(trim: Trim, mount: Option<&Path>) -> String {
     let (prose, word) = match mount {
         Some(mount) => (
             crate::ui::shown(mount),
@@ -280,19 +150,18 @@ pub(super) fn linux_trim(trim: Trim, mount: Option<&Path>, op: Op) -> String {
         ),
         None => ("<mount>".to_owned(), "<mount>".to_owned()),
     };
-    let op = op.noun();
     match trim {
         Trim::Refused => format!(
             "  - trim: the device stack under {prose} does not accept discard, so freed blocks cannot be passed to the drive."
         ),
         Trim::Online => format!(
-            "  - trim: {prose} is mounted with online discard, so the blocks this {op} frees are passed to the drive as they are released. {NOT_AN_ERASE}"
+            "  - trim: {prose} is mounted with online discard, so the blocks this fill frees are passed to the drive as they are released. {NOT_AN_ERASE}"
         ),
         Trim::MayFail => format!(
-            "  - trim: after the {op}, `fstrim -v {word}` asks the drive to discard the unused blocks of {prose}; it may fail if a layer below does not pass discard. {NOT_AN_ERASE}"
+            "  - trim: after the fill, `fstrim -v {word}` asks the drive to discard the unused blocks of {prose}; it may fail if a layer below does not pass discard. {NOT_AN_ERASE}"
         ),
         Trim::Plain => format!(
-            "  - trim: after the {op}, `fstrim -v {word}` asks the drive to discard the unused blocks of {prose}. {NOT_AN_ERASE}"
+            "  - trim: after the fill, `fstrim -v {word}` asks the drive to discard the unused blocks of {prose}. {NOT_AN_ERASE}"
         ),
     }
 }
@@ -304,11 +173,10 @@ pub(super) fn macos_trim() -> String {
 }
 
 /// an unknown drive letter is printed as `<letter>`.
-pub(super) fn windows_trim(letter: Option<char>, op: Op) -> String {
+pub(super) fn windows_trim(letter: Option<char>) -> String {
     format!(
-        "  - trim: windows trims ssds when files are deleted and again on a schedule; `Optimize-Volume -DriveLetter {} -ReTrim` trims all free space now, after the {}. {NOT_AN_ERASE}",
-        letter_word(letter),
-        op.noun()
+        "  - trim: windows trims ssds when files are deleted and again on a schedule; `Optimize-Volume -DriveLetter {} -ReTrim` trims all free space now, after the fill. {NOT_AN_ERASE}",
+        letter_word(letter)
     )
 }
 
@@ -319,7 +187,7 @@ pub(super) fn letter_word(letter: Option<char>) -> String {
 
 /// trim lines for the flash volumes, once per mount or drive letter. the text never says that trim
 /// erases anything.
-pub(super) fn trim_lines(records: &[Record], platform: Platform, op: Op) -> Vec<String> {
+pub(super) fn trim_lines(records: &[Record], platform: Platform) -> Vec<String> {
     let flash = records
         .iter()
         .filter(|record| record.medium == Medium::Flash);
@@ -331,7 +199,6 @@ pub(super) fn trim_lines(records: &[Record], platform: Platform, op: Op) -> Vec<
                 let line = linux_trim(
                     record.trim.unwrap_or(Trim::MayFail),
                     record.mount.as_deref(),
-                    op,
                 );
                 if !lines.contains(&line) {
                     lines.push(line);
@@ -340,19 +207,19 @@ pub(super) fn trim_lines(records: &[Record], platform: Platform, op: Op) -> Vec<
         }
         Platform::Windows => {
             for record in flash {
-                let line = windows_trim(drive_letter(&record.path.to_string_lossy()), op);
+                let line = windows_trim(drive_letter(&record.path.to_string_lossy()));
                 if !lines.contains(&line) {
                     lines.push(line);
                 }
             }
         }
     }
-    // the flash entry may lie below a target whose own medium is not known.
+    // the flash entry may lie below a directory whose own medium is not known.
     if lines.is_empty() {
         lines.push(match platform {
-            Platform::Linux => linux_trim(Trim::MayFail, None, op),
+            Platform::Linux => linux_trim(Trim::MayFail, None),
             Platform::Macos => macos_trim(),
-            Platform::Windows => windows_trim(None, op),
+            Platform::Windows => windows_trim(None),
         });
     }
     lines
@@ -396,11 +263,8 @@ mod tests {
     fn record(medium: Medium) -> Record {
         Record {
             path: PathBuf::from("/m/x"),
-            known: true,
             medium,
-            view: VolumeView::UNKNOWN,
             mount: Some(PathBuf::from("/m")),
-            seek_penalty: None,
             trim: None,
         }
     }
@@ -436,85 +300,15 @@ mod tests {
             "{windows}"
         );
         assert!(!windows.contains("seek penalty"), "{windows}");
+        assert!(
+            unknown_medium(Platform::Windows, None, Some(false)).ends_with(
+                " the driver reports no seek penalty, as ssds usually do, but virtual and raid disks can too, so this is only a hint."
+            )
+        );
         for text in [&macos, &windows] {
             assert!(!text.contains("lsblk"), "{text}");
             assert!(!text.contains("spinning disk"), "{text}");
             assert_honest(text);
-        }
-    }
-
-    #[test]
-    fn the_seek_hint_needs_every_unknown_volume_to_agree() {
-        let with = |values: &[Option<bool>]| {
-            let records: Vec<Record> = values
-                .iter()
-                .map(|&seek_penalty| Record {
-                    seek_penalty,
-                    ..record(Medium::Unknown)
-                })
-                .collect();
-            unknown_medium_for(&records, Platform::Windows)
-        };
-        assert!(with(&[Some(false), Some(false)]).ends_with(
-            " the driver reports no seek penalty, as ssds usually do, but virtual and raid disks can too, so this is only a hint."
-        ));
-        assert!(with(&[Some(true)]).ends_with(
-            " the driver reports a seek penalty, as spinning disks usually do; this is only a hint."
-        ));
-        for disagree in [&[Some(true), Some(false)][..], &[Some(true), None], &[None]] {
-            assert!(!with(disagree).contains("seek penalty"), "{disagree:?}");
-        }
-        // a flash volume does not take part.
-        let records = [
-            Record {
-                seek_penalty: Some(false),
-                ..record(Medium::Unknown)
-            },
-            Record {
-                seek_penalty: Some(true),
-                ..record(Medium::Flash)
-            },
-        ];
-        assert!(unknown_medium_for(&records, Platform::Windows).contains("no seek penalty"));
-        assert!(!unknown_medium_for(&records, Platform::Linux).contains("seek"));
-    }
-
-    #[test]
-    fn volume_encryption_is_named_once_and_only_when_on() {
-        let on = |encryption| Record {
-            view: VolumeView {
-                protection: Some((encryption, Protection::Enabled)),
-                ..VolumeView::UNKNOWN
-            },
-            ..record(Medium::Flash)
-        };
-        let off = Record {
-            view: VolumeView {
-                protection: Some((VolumeEncryption::FileVault, Protection::Disabled)),
-                ..VolumeView::UNKNOWN
-            },
-            ..record(Medium::Flash)
-        };
-        let lines = encryption_lines(&[
-            on(VolumeEncryption::FileVault),
-            on(VolumeEncryption::FileVault),
-        ]);
-        assert_eq!(
-            lines,
-            [
-                "  - filevault: the volume is encrypted. what is unreadable without the key is the whole volume, not one file. erasing the volume replaces its key; until then a saved recovery key still opens it. an overwrite of one file only reaches the encrypted blocks."
-            ]
-        );
-        assert_eq!(
-            encryption_lines(&[on(VolumeEncryption::BitLocker)]),
-            [
-                "  - bitlocker: the volume is encrypted. what is unreadable without the key is the whole volume, not one file. recovery keys saved elsewhere (a microsoft account, a file, a printout) still open it. an overwrite of one file only reaches the encrypted blocks."
-            ]
-        );
-        assert!(encryption_lines(&[off, record(Medium::Flash)]).is_empty());
-        for line in lines {
-            assert!(!line.contains("not encrypted") && !line.contains("plaintext"));
-            assert_honest(&line);
         }
     }
 
@@ -588,29 +382,28 @@ mod tests {
     fn linux_trim_lines_name_the_mount_and_leave_the_decision_to_the_drive() {
         let home = Some(Path::new("/home"));
         assert_eq!(
-            linux_trim(Trim::Refused, home, Op::Erase),
+            linux_trim(Trim::Refused, home),
             "  - trim: the device stack under /home does not accept discard, so freed blocks cannot be passed to the drive."
         );
         assert_eq!(
-            linux_trim(Trim::Online, home, Op::Erase),
-            "  - trim: /home is mounted with online discard, so the blocks this erase frees are passed to the drive as they are released. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
+            linux_trim(Trim::Online, home),
+            "  - trim: /home is mounted with online discard, so the blocks this fill frees are passed to the drive as they are released. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
         );
         assert_eq!(
-            linux_trim(Trim::MayFail, home, Op::Erase),
-            "  - trim: after the erase, `fstrim -v /home` asks the drive to discard the unused blocks of /home; it may fail if a layer below does not pass discard. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
+            linux_trim(Trim::MayFail, home),
+            "  - trim: after the fill, `fstrim -v /home` asks the drive to discard the unused blocks of /home; it may fail if a layer below does not pass discard. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
         );
         assert_eq!(
-            linux_trim(Trim::Plain, home, Op::Erase),
-            "  - trim: after the erase, `fstrim -v /home` asks the drive to discard the unused blocks of /home. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
+            linux_trim(Trim::Plain, home),
+            "  - trim: after the fill, `fstrim -v /home` asks the drive to discard the unused blocks of /home. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
         );
-        assert!(linux_trim(Trim::MayFail, None, Op::Erase).contains("`fstrim -v <mount>`"));
-        assert!(linux_trim(Trim::Plain, home, Op::Fill).contains("after the fill,"));
+        assert!(linux_trim(Trim::MayFail, None).contains("`fstrim -v <mount>`"));
         assert!(
-            linux_trim(Trim::Plain, Some(Path::new("/mnt/my disk")), Op::Erase)
+            linux_trim(Trim::Plain, Some(Path::new("/mnt/my disk")))
                 .contains("`fstrim -v '/mnt/my disk'`")
         );
         for trim in [Trim::Refused, Trim::Online, Trim::MayFail, Trim::Plain] {
-            assert_honest(&linux_trim(trim, home, Op::Erase));
+            assert_honest(&linux_trim(trim, home));
         }
     }
 
@@ -631,14 +424,14 @@ mod tests {
                 ..record(Medium::Unknown)
             },
         ];
-        let lines = trim_lines(&records, Platform::Linux, Op::Erase);
+        let lines = trim_lines(&records, Platform::Linux);
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[0].contains("`fstrim -v /home`"));
         assert!(lines[1].contains("/srv is mounted with online discard"));
         // no flash record, but a flash entry below: the mount is unknown.
         assert_eq!(
-            trim_lines(&[record(Medium::Unknown)], Platform::Linux, Op::Erase),
-            [linux_trim(Trim::MayFail, None, Op::Erase)]
+            trim_lines(&[record(Medium::Unknown)], Platform::Linux),
+            [linux_trim(Trim::MayFail, None)]
         );
 
         let windows = [
@@ -646,22 +439,19 @@ mod tests {
             flash(r"\\?\c:\b", "", None),
             flash(r"D:\x", "", None),
         ];
-        let lines = trim_lines(&windows, Platform::Windows, Op::Erase);
+        let lines = trim_lines(&windows, Platform::Windows);
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert_eq!(
             lines[0],
-            "  - trim: windows trims ssds when files are deleted and again on a schedule; `Optimize-Volume -DriveLetter C -ReTrim` trims all free space now, after the erase. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
+            "  - trim: windows trims ssds when files are deleted and again on a schedule; `Optimize-Volume -DriveLetter C -ReTrim` trims all free space now, after the fill. trim is not an erase: the drive's firmware decides when, or whether, it clears those blocks."
         );
         assert!(lines[1].contains("-DriveLetter D "));
         assert!(
-            trim_lines(
-                &[flash(r"\\server\share\x", "", None)],
-                Platform::Windows,
-                Op::Fill
-            )[0]
-            .contains("-DriveLetter <letter> -ReTrim` trims all free space now, after the fill.")
+            trim_lines(&[flash(r"\\server\share\x", "", None)], Platform::Windows)[0].contains(
+                "-DriveLetter <letter> -ReTrim` trims all free space now, after the fill."
+            )
         );
-        let macos = trim_lines(&[record(Medium::Flash)], Platform::Macos, Op::Erase);
+        let macos = trim_lines(&[record(Medium::Flash)], Platform::Macos);
         assert_eq!(
             macos,
             [

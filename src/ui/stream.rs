@@ -1,7 +1,13 @@
 //! how each output stream is written: with or without color, unicode glyphs and wrapping. stdout and
 //! stderr are decided separately, because `-n ... | less` sends one to a pipe and keeps the other on
 //! the terminal.
-#![cfg_attr(not(test), expect(dead_code, reason = "no message uses it yet"))]
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "--color and the progress bar use the rest, not there yet"
+    )
+)]
 
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicU8, Ordering};

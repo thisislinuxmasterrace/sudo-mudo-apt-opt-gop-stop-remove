@@ -1,10 +1,6 @@
 //! the storage facts of one command-line target, read once per target. the walk never crosses a
 //! filesystem boundary, so the filesystem, the medium, volume encryption and the layers below hold
 //! for every entry of a tree. per-file flags are counted by the walk (`preview::Summary`).
-// the card uses the rest next. `allow`, not `expect`: rust 1.88 and later releases disagree on which
-// of these items are dead while only json uses the module.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
@@ -46,8 +42,16 @@ pub(crate) enum TargetKind {
 pub(crate) enum Journal {
     /// the filesystem has no data journal mode, or its mount shows none.
     None,
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "read from linux mounts only")
+    )]
     Mode(JournalMode),
     /// ext3 or ext4 whose data mode could not be read.
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "read from linux mounts only")
+    )]
     Unknown,
 }
 
@@ -186,6 +190,28 @@ pub(crate) struct TargetFacts {
     /// where a link points, as the link stores it.
     pub(crate) link: Option<PathBuf>,
     pub(crate) volume: TargetVolume,
+}
+
+/// what the linux discard facts allow for the target's mount, `None` where they are not read. a
+/// memory, network or fuse filesystem has no block device to discard on.
+#[cfg(target_os = "linux")]
+pub(crate) fn trim(path: &Path, facts: &TargetFacts) -> Option<crate::explain::Trim> {
+    if !matches!(facts.kind, TargetKind::File | TargetKind::Dir)
+        || !matches!(
+            facts.volume.kind(),
+            Some(storage::Kind::Local | storage::Kind::CopyOnWrite)
+        )
+    {
+        return None;
+    }
+    let volume = storage::facts::volume_at(path);
+    volume.volume.as_ref()?;
+    Some(crate::explain::trim_of(&volume.discard))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn trim(_path: &Path, _facts: &TargetFacts) -> Option<crate::explain::Trim> {
+    None
 }
 
 /// reads the facts of one normalized, validated target. a link is erased as a link, so the volume

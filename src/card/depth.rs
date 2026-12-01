@@ -1,0 +1,368 @@
+//! the depth view that `?` at the question and `-v` print, the same in both: every target without
+//! `and N more`, every copy with every action and its exact command, a dim line of facts per
+//! target, what reaches the old blocks, and everything that was not checked. commands are printed,
+//! never run, and the snapshot commands follow the target's own filesystem.
+
+use super::layout::{Line, Span, command, glyph, verdict_glyph, words};
+use super::{Card, Target};
+use crate::assessment::target::{Os, TargetKind, TargetVolume};
+use crate::assessment::verdict::Cause;
+use crate::cli::NAME;
+use crate::explain::{Trim, shell_word};
+use crate::storage::{Compression, Kind, Medium, Protection, VolumeEncryption};
+use crate::ui::glyph::Glyph;
+use crate::ui::paint::Paint;
+use crate::ui::{count, shown, shown_str};
+
+/// what no run looks at, for any target. the docs list the same places.
+const NEVER_CHECKED: [&str; 8] = [
+    "renames, reflogs and stashes in git",
+    "editor history elsewhere",
+    "application caches and thumbnails",
+    "shell history",
+    "attachments in mail and chat",
+    "the filesystem journal",
+    "the page cache",
+    "hibernation",
+];
+
+/// the free-space erase of the volume that holds `dir`, the command for the earlier versions of a
+/// file that the overwrite cannot reach.
+pub(crate) fn free_space_command(dir: &str) -> String {
+    format!("{NAME} --wipe-free {}", shell_word(dir))
+}
+
+pub(super) fn lines(card: &Card<'_>) -> Vec<Line> {
+    let mut lines = vec![Line::text(2, "details")];
+    for (index, target) in card.targets.iter().enumerate() {
+        if index > 0 {
+            lines.push(Line::Blank);
+        }
+        lines.push(target.line(4));
+        let facts = target
+            .facts(card.excludes, usize::MAX)
+            .into_iter()
+            .chain(coverage(target));
+        for fact in facts {
+            lines.push(Line::item(
+                6,
+                vec![glyph(Glyph::Fact), words(format!(" {fact}"))],
+            ));
+        }
+        lines.extend(super::copies::depth_lines(target, 4));
+        lines.extend(key_lines(target));
+        if let Some(facts) = facts_line(&target.report.facts.volume, target.kind()) {
+            lines.push(Line::item(4, facts));
+        }
+        let verdict = target.report.verdict_line();
+        lines.push(Line::item(
+            4,
+            vec![
+                verdict_glyph(verdict.glyph),
+                words(format!(" {}", verdict.text)),
+            ],
+        ));
+        lines.extend(reach(target));
+        lines.push(Line::text(4, full_not_checked(target)));
+    }
+    lines
+}
+
+/// what the walk left in place that the card does not count.
+fn coverage(target: &Target<'_>) -> Vec<String> {
+    let summary = target.summary;
+    let mut notes = Vec::new();
+    if summary.other > 0 {
+        notes.push(format!(
+            "{} (fifos, sockets, devices) {} refused and kept with {}",
+            count(summary.other, "special entry", "special entries"),
+            if summary.other == 1 { "is" } else { "are" },
+            if summary.other == 1 {
+                "its directory"
+            } else {
+                "their directories"
+            }
+        ));
+    }
+    if summary.depth_limited {
+        notes.push(format!(
+            "directory nesting exceeds {} levels; deeper entries are kept",
+            crate::erase::MAX_DEPTH
+        ));
+    }
+    if summary.coverage_limited {
+        notes.push(
+            "under root, a hard-linked file is erased only when every name is inside the same erased tree"
+                .to_owned(),
+        );
+    }
+    notes
+}
+
+/// a container whose key protects the target: what it is, how to destroy its key, and what that
+/// does not reach.
+fn key_lines(target: &Target<'_>) -> Vec<Line> {
+    let Some(container) = &target.report.key.container else {
+        return Vec::new();
+    };
+    let detail = container.detail();
+    let mut lines = vec![Line::text(4, format!("key: {}", detail.fact))];
+    if let Some(action) = detail.action {
+        lines.push(Line::item(
+            6,
+            vec![glyph(Glyph::Action), words(format!(" {action}"))],
+        ));
+    }
+    lines.push(Line::text(6, detail.limits));
+    lines
+}
+
+/// `btrfs at /home · ssd (nvme0n1) · encryption: none detected`, dim. a link or a special file
+/// has no volume read.
+fn facts_line(volume: &TargetVolume, kind: TargetKind) -> Option<Vec<Span>> {
+    if !matches!(kind, TargetKind::File | TargetKind::Dir) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let fs = volume.filesystem.as_deref().map(shown_str);
+    parts.push(match (fs, &volume.mount, volume.drive) {
+        (Some(fs), Some(mount), _) => format!("{fs} at {}", shown(mount)),
+        (Some(fs), None, Some(letter)) => format!("{fs} on drive {letter}:"),
+        (Some(fs), None, None) => fs,
+        (None, ..) => "filesystem type unknown".to_owned(),
+    });
+    let disk = volume
+        .layers
+        .as_ref()
+        .and_then(|layers| layers.disk.as_deref())
+        .map(|disk| format!(" ({})", shown_str(disk)))
+        .unwrap_or_default();
+    if matches!(volume.kind(), Some(Kind::Local | Kind::CopyOnWrite)) {
+        parts.push(match volume.medium {
+            Medium::Flash => format!("ssd{disk}"),
+            Medium::Rotational => format!("reported rotational{disk}"),
+            Medium::Unknown => "disk type not reported".to_owned(),
+        });
+    }
+    match volume.compression {
+        Compression::Enabled => parts.push("compression on".to_owned()),
+        Compression::NotSupported => parts.push("no compression".to_owned()),
+        Compression::Unknown => {}
+    }
+    parts.push(encryption(volume));
+    if volume.lvm() {
+        parts.push("lvm".to_owned());
+    }
+    let mut spans = Vec::new();
+    for (index, part) in parts.into_iter().enumerate() {
+        if index > 0 {
+            spans.extend([
+                words(" "),
+                Span::Glyph(Glyph::Fact, Some(Paint::Dim)),
+                words(" "),
+            ]);
+        }
+        // each fact is short and painted in one piece; the line breaks between facts.
+        spans.push(Span::Whole(part, Some(Paint::Dim)));
+    }
+    Some(spans)
+}
+
+fn encryption(volume: &TargetVolume) -> String {
+    let protection = match volume.protection {
+        Some((VolumeEncryption::FileVault, Protection::Enabled)) => Some("filevault on"),
+        Some((VolumeEncryption::FileVault, Protection::Disabled)) => Some("filevault off"),
+        Some((VolumeEncryption::BitLocker, Protection::Enabled)) => Some("bitlocker on"),
+        Some((VolumeEncryption::BitLocker, Protection::Disabled)) => Some("bitlocker off"),
+        None => None,
+    };
+    if let Some(protection) = protection {
+        return protection.to_owned();
+    }
+    if volume.os != Os::Linux {
+        return "encryption: not reported".to_owned();
+    }
+    match volume.encryption_code() {
+        "not_checked" => "encryption: not checked".to_owned(),
+        "none_detected" => "encryption: none detected".to_owned(),
+        "luks_container" => "encryption: luks container".to_owned(),
+        "fscrypt" => "encryption: fscrypt".to_owned(),
+        "fscrypt_dm_crypt" => format!(
+            "encryption: fscrypt on {}",
+            volume.encrypts().unwrap_or("dm-crypt")
+        ),
+        code => format!(
+            "encryption: {}",
+            volume
+                .encrypts()
+                .map_or_else(|| code.replace('_', " "), str::to_owned)
+        ),
+    }
+}
+
+/// `→ what reaches old blocks:` for the verdict's reason, and the commands that go with it.
+fn reach(target: &Target<'_>) -> Vec<Line> {
+    let volume = &target.report.facts.volume;
+    let Some(cause) = target.report.verdict.causes().first().copied() else {
+        return Vec::new();
+    };
+    let key = "destroying the key of encryption that was on before the data was written";
+    let snapshots = target.copies.copies.iter().any(|copy| {
+        matches!(
+            copy,
+            crate::assessment::known_copies::KnownCopy::Snapshots { .. }
+        )
+    });
+    let what = match cause {
+        Cause::CopyOnWrite if volume.filesystem.as_deref() == Some("apfs") => Some(
+            "an apfs volume whose key is destroyed, or, before giving the mac away, erase all content and settings"
+                .to_owned(),
+        ),
+        Cause::CopyOnWrite if snapshots => Some(format!(
+            "deleting the snapshots and then erasing free space, or {key}"
+        )),
+        Cause::CopyOnWrite | Cause::Compression => {
+            Some(format!("erasing free space after the erase, or {key}"))
+        }
+        Cause::Overlay => Some(
+            "only erasing the lower layer itself, the image or directory it comes from".to_owned(),
+        ),
+        Cause::Network | Cause::RemoteDrive => Some(
+            "only the server: erase there, or ask its administrator; it may keep snapshots too"
+                .to_owned(),
+        ),
+        Cause::FuseOrUnknown => Some(
+            "whatever is behind this filesystem; find out before relying on an overwrite"
+                .to_owned(),
+        ),
+        Cause::Flash => Some(format!(
+            "only the drive's own erase of the whole disk, or {key}"
+        )),
+        Cause::DataJournal => Some(
+            "the journal keeps copies of file data until the filesystem writes over them; nothing here reaches them"
+                .to_owned(),
+        ),
+        _ => None,
+    };
+    let mut lines = Vec::new();
+    if let Some(what) = what {
+        lines.push(action(format!("what reaches old blocks: {what}"), None));
+    }
+    let mount = volume
+        .mount
+        .as_deref()
+        .map_or_else(|| "<mount>".to_owned(), shown);
+    match cause {
+        Cause::Memory => lines.push(action(
+            "what reaches old pages: the data is in ram; pages written to swap stay there until swap is overwritten, and encrypted swap with a key made at each boot drops them at shutdown".to_owned(),
+            None,
+        )),
+        Cause::Flash => lines.extend(trim(target, &mount)),
+        Cause::MediumUnknown => {
+            lines.push(action(
+                "what the disk reports:".to_owned(),
+                Some(match volume.os {
+                    Os::Linux => "lsblk -d -o NAME,ROTA,TRAN,MODEL".to_owned(),
+                    Os::Macos => format!("diskutil info {}", shell_word(&mount)),
+                    Os::Windows => {
+                        "Get-PhysicalDisk | Format-Table FriendlyName,BusType,MediaType".to_owned()
+                    }
+                }),
+            ));
+            if let Some(hint) = seek_hint(target.path) {
+                lines.push(Line::item(
+                    6,
+                    vec![glyph(Glyph::Fact), words(format!(" {hint}"))],
+                ));
+            }
+        }
+        Cause::Lvm => lines.push(action(
+            "list the lvm snapshots:".to_owned(),
+            Some("sudo lvs".to_owned()),
+        )),
+        _ => {}
+    }
+    if target.report.verdict.leaves_earlier_versions() && target.kind() != TargetKind::Link {
+        let dir = match (volume.drive, &volume.mount) {
+            (Some(letter), _) => format!("{letter}:\\"),
+            (None, Some(mount)) => shown(mount),
+            (None, None) => "<dir>".to_owned(),
+        };
+        lines.push(action(
+            "earlier versions:".to_owned(),
+            Some(free_space_command(&dir)),
+        ));
+    }
+    lines
+}
+
+/// what the windows disk driver says about seeking, a hint and nothing more: virtual and raid
+/// disks can report either.
+#[cfg(windows)]
+fn seek_hint(path: &std::path::Path) -> Option<&'static str> {
+    match crate::storage::facts::volume_at(path).seek_penalty()? {
+        false => Some(
+            "the driver reports no seek penalty, as ssds usually do, but virtual and raid disks can too; only a hint",
+        ),
+        true => {
+            Some("the driver reports a seek penalty, as spinning disks usually do; only a hint")
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn seek_hint(_path: &std::path::Path) -> Option<&'static str> {
+    None
+}
+
+/// trim after the erase on flash. it asks the drive to discard freed blocks; it is not an erase.
+fn trim(target: &Target<'_>, mount: &str) -> Vec<Line> {
+    let volume = &target.report.facts.volume;
+    let tail = "asks the drive to discard freed blocks; not an erase".to_owned();
+    match volume.os {
+        Os::Linux => match crate::assessment::target::trim(target.path, &target.report.facts) {
+            Some(Trim::Plain) => vec![action(
+                format!("after the erase, {tail}:"),
+                Some(format!("sudo fstrim -v {}", shell_word(mount))),
+            )],
+            Some(Trim::MayFail) => vec![action(
+                format!("after the erase, {tail}; a layer below may not pass discard:"),
+                Some(format!("sudo fstrim -v {}", shell_word(mount))),
+            )],
+            Some(Trim::Online | Trim::Refused) | None => Vec::new(),
+        },
+        Os::Windows => vec![action(
+            format!("after the erase, {tail}:"),
+            Some(format!(
+                "Optimize-Volume -DriveLetter {} -ReTrim",
+                volume
+                    .drive
+                    .map_or_else(|| "<letter>".to_owned(), String::from)
+            )),
+        )],
+        Os::Macos => Vec::new(),
+    }
+}
+
+/// `→ <text>`, with a command after it.
+fn action(text: String, run: Option<String>) -> Line {
+    let mut spans = vec![glyph(Glyph::Action), words(format!(" {text}"))];
+    if let Some(run) = run {
+        spans.extend([words(" "), command(run)]);
+    }
+    Line::item(4, spans)
+}
+
+/// every place not checked for the target, the checks that gave no answer first, then the places
+/// no run looks at.
+fn full_not_checked(target: &Target<'_>) -> String {
+    let all: Vec<String> = target
+        .report
+        .could_not_check
+        .iter()
+        .map(|item| item.text().to_owned())
+        .chain(target.report.not_checked.iter().map(|item| item.text()))
+        .chain(NEVER_CHECKED.iter().map(|item| (*item).to_owned()))
+        .collect();
+    format!("not checked: {}", all.join("; "))
+}

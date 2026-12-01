@@ -27,7 +27,7 @@ fn confirm_after<'a>(mut command: Command, change: impl FnOnce() + 'a) -> std::p
         vec![Step::Run(Box::new(change)), Step::Type("y\n")],
     );
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("continue? [y/N] y\n"),
+        String::from_utf8_lossy(&out.stderr).contains("? [y/N/?] y\n"),
         "confirmation was not reached: {}",
         String::from_utf8_lossy(&out.stderr)
     );

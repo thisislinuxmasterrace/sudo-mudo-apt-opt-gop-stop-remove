@@ -61,7 +61,9 @@ mod on_a_terminal {
         let out = answer(&[path_str(&file)], &["y\n"]);
 
         assert_exit(&out, 0);
-        assert!(String::from_utf8_lossy(&out.stderr).contains("continue? [y/N] y\n"));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("erase 1 file (14 bytes)? [y/N/?] y\n")
+        );
         assert!(!file.exists());
     }
 
@@ -76,7 +78,7 @@ mod on_a_terminal {
         assert!(file.exists());
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.ends_with("continue? [y/N] n\nnothing was erased\n"),
+            stderr.ends_with("erase 1 file (14 bytes)? [y/N/?] n\nnothing was erased\n"),
             "{stderr}"
         );
         assert!(!stderr.contains("aborted"), "{stderr}");
@@ -90,7 +92,7 @@ mod on_a_terminal {
         let out = answer(&[path_str(&file)], &["\n"]);
 
         assert_exit(&out, 3);
-        assert!(String::from_utf8_lossy(&out.stderr).ends_with("[y/N] \nnothing was erased\n"));
+        assert!(String::from_utf8_lossy(&out.stderr).ends_with("[y/N/?] \nnothing was erased\n"));
         assert!(file.exists());
     }
 
@@ -106,7 +108,7 @@ mod on_a_terminal {
         assert_exit(&out, 3);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.ends_with("[y/N] \nnothing was erased (no answer)\n"),
+            stderr.ends_with("[y/N/?] \nnothing was erased (no answer)\n"),
             "{stderr}"
         );
         assert!(file.exists());
@@ -150,7 +152,7 @@ mod on_a_terminal {
             assert_exit(&out, 3);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(
-                stderr.ends_with("[y/N] \nnothing was erased\n"),
+                stderr.ends_with("[y/N/?] \nnothing was erased\n"),
                 "{signal}: {stderr}"
             );
             assert!(kept, "{signal}");
@@ -163,8 +165,10 @@ mod on_a_terminal {
 
         assert_exit(&out, 3);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        // the run may stop before the terminal echoes the typed answer, so the echo can come last.
-        assert!(stderr.contains("\nnothing was erased\n"), "{stderr}");
+        // the terminal echoes the typed answer whenever it reads it: before the last line, after
+        // it, or between its text and its newline.
+        let without_echo = stderr.replacen("y\n", "", 1);
+        assert!(without_echo.contains("\nnothing was erased\n"), "{stderr}");
         assert!(kept);
     }
 

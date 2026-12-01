@@ -1,11 +1,14 @@
-//! the questions asked before an erase: the confirmation, the strict one for large trees, and the wipe one.
+//! the questions asked before an erase: the card's question, the free-space one and the typed
+//! device path.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
+use crate::EXIT_NOT_CONFIRMED;
+use crate::card::{self, Card, Mode, Typed, layout::Line};
 use crate::prompt::{self, Reply};
-use crate::{EXIT_NOT_CONFIRMED, preview};
+use crate::ui::stream::{Output, Stream};
 
 /// why a question did not confirm the run. nothing has changed yet, so every reason ends with exit
 /// code 3 and says that nothing was erased.
@@ -13,7 +16,8 @@ use crate::{EXIT_NOT_CONFIRMED, preview};
 pub(crate) enum NotConfirmed {
     /// an answer other than yes.
     Declined,
-    /// a typed name (or device path) that is not the one asked for; the word names what was asked.
+    /// a typed name, number or device path that is not the one asked for; the word names what was
+    /// asked.
     Mismatch(&'static str),
     /// end of input or a read error.
     NoAnswer,
@@ -26,12 +30,12 @@ impl NotConfirmed {
     pub(crate) fn stop(self) -> ExitCode {
         match self {
             Self::Declined | Self::Interrupted => {
-                crate::ui::message!(warning, "nothing was erased");
+                crate::ui::message!(plain, "nothing was erased");
             }
             Self::Mismatch(what) => {
-                crate::ui::message!(warning, "the {what} did not match; nothing was erased");
+                crate::ui::message!(plain, "the {what} did not match; nothing was erased");
             }
-            Self::NoAnswer => crate::ui::message!(warning, "nothing was erased (no answer)"),
+            Self::NoAnswer => crate::ui::message!(plain, "nothing was erased (no answer)"),
         }
         ExitCode::from(EXIT_NOT_CONFIRMED)
     }
@@ -48,6 +52,10 @@ fn ask(question: &str) -> Result<(), NotConfirmed> {
 }
 
 /// asks for `expected` to be typed exactly; `what` names it in the mismatch line.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "the device erase is linux only")
+)]
 pub(crate) fn typed(
     prompt: &str,
     expected: &OsStr,
@@ -61,87 +69,73 @@ pub(crate) fn typed(
     }
 }
 
-// a recursive erase of one path above either limit needs the directory name typed instead of "y".
-const STRICT_OBJECTS: u64 = 1000;
-const STRICT_BYTES: u64 = 10 * 1024 * 1024 * 1024;
-
-// the confirmation lists this many paths in full; the rest are counted, so a long list stays readable.
-const LISTED_PATHS: usize = 20;
-
-/// true when a recursive erase of one path is large enough to need its name typed instead of "y".
-fn needs_strict_confirmation(objects: u64, bytes: u64) -> bool {
-    objects > STRICT_OBJECTS || bytes > STRICT_BYTES
+/// prints the card on stderr, with the depth view under `-v`, and asks its question. `?` prints
+/// the depth view and asks again; any other answer is the one answer. without a typed name or
+/// count only `y` or `yes` confirms; a typed one gets one try.
+pub(crate) fn confirm_card(card: &Card<'_>, verbose: bool) -> Result<(), NotConfirmed> {
+    let stderr = Output::probe(Stream::Stderr);
+    let mut lines = card.lines(Mode::Question);
+    if verbose {
+        lines.push(Line::Blank);
+        lines.extend(card.depth());
+    }
+    lines.push(Line::Blank);
+    crate::ui::block(Stream::Stderr, &card::render(&lines, &stderr));
+    let question = card.question();
+    loop {
+        match prompt::read_line(&format!("{} ", question.text)) {
+            Reply::Line(answer) if answer == "?" => {
+                let mut depth = card.depth();
+                depth.push(Line::Blank);
+                crate::ui::block(Stream::Stderr, &card::render(&depth, &stderr));
+            }
+            Reply::Line(answer) => {
+                return match &question.typed {
+                    None if prompt::is_yes(&answer) => Ok(()),
+                    None => Err(NotConfirmed::Declined),
+                    Some(typed) if matches(typed, &answer, cfg!(windows)) => Ok(()),
+                    Some(typed) => Err(NotConfirmed::Mismatch(if typed.number {
+                        "number"
+                    } else {
+                        "name"
+                    })),
+                };
+            }
+            Reply::NoAnswer => return Err(NotConfirmed::NoAnswer),
+            Reply::Interrupted => return Err(NotConfirmed::Interrupted),
+        }
+    }
 }
 
-/// the paths whose names are typed before a recursive erase. a path above the limits by itself asks
-/// for its own name. when only the total is above them, the path with the most objects asks instead.
-pub fn strict_paths<'a>(
-    paths: &'a [PathBuf],
-    parts: &'a [preview::Summary],
-) -> Vec<(&'a PathBuf, &'a preview::Summary)> {
-    let own: Vec<_> = paths
-        .iter()
-        .zip(parts)
-        .filter(|(_, part)| needs_strict_confirmation(part.objects(), part.bytes))
-        .collect();
-    if !own.is_empty() {
-        return own;
+/// whether a typed answer is what was asked for. the answer loses spaces and a `\r` at its end,
+/// a count may be typed without its commas, and windows compares a name without case, as its
+/// filesystems do.
+fn matches(typed: &Typed, answer: &str, ignore_case: bool) -> bool {
+    let answer = composed(answer.trim_end_matches([' ', '\t', '\r']));
+    if typed.number {
+        return answer == typed.expected || answer == typed.expected.replace(',', "");
     }
-    let total = preview::total(parts);
-    if needs_strict_confirmation(total.objects(), total.bytes) {
-        paths
-            .iter()
-            .zip(parts)
-            .max_by_key(|(_, part)| part.objects())
-            .into_iter()
-            .collect()
+    if ignore_case {
+        answer.eq_ignore_ascii_case(&typed.expected)
     } else {
-        Vec::new()
+        answer == typed.expected
     }
 }
 
-/// with no strict path the run asks "continue?". with strict paths the names come first, and
-/// "continue?" follows when some path was not named, so the whole run is confirmed.
-/// a cut list ends with the number of paths left out, so the total is still known.
-pub fn confirm(
-    paths: &[PathBuf],
-    summary: &[String],
-    strict: &[(&PathBuf, &preview::Summary)],
-    notes: &[String],
-) -> Result<(), NotConfirmed> {
-    crate::ui::section("targets, erased permanently", true);
-    for path in paths.iter().take(LISTED_PATHS) {
-        crate::ui::message!(plain, "  {}", crate::ui::shown(path));
-    }
-    if paths.len() > LISTED_PATHS {
-        crate::ui::message!(plain, "  ... and {} more", paths.len() - LISTED_PATHS);
-    }
-    crate::ui::section("summary", true);
-    for line in summary {
-        crate::ui::message!(plain, "  {line}");
-    }
-    crate::ui::risks(notes, true);
-    crate::ui::message!();
-    for (path, part) in strict {
-        confirm_name(path, part)?;
-    }
-    if strict.len() == paths.len() {
-        return Ok(());
-    }
-    ask("continue?")
-}
-
-/// a large path is confirmed by typing its last path component, exactly as it is named.
-fn confirm_name(path: &Path, part: &preview::Summary) -> Result<(), NotConfirmed> {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    let kind = if part.dirs > 0 { "directory" } else { "file" };
-    let question = format!(
-        "this is a large erase ({} objects, {}): type the name of the {kind} ({}) to continue:",
-        part.objects(),
-        preview::human_bytes(part.bytes),
-        crate::ui::shown_str(&name.to_string_lossy())
-    );
-    typed(&format!("{question} "), name, "name")
+/// the answer in unicode normalization form c, as far as it can equal the ascii text it is
+/// compared with: the only characters whose canonical form is ascii are three singletons. any
+/// other character outside ascii stays outside it in every normalization form, so it can never
+/// match, and needs no table.
+fn composed(answer: &str) -> String {
+    answer
+        .chars()
+        .map(|ch| match ch {
+            '\u{212a}' => 'K',
+            '\u{037e}' => ';',
+            '\u{1fef}' => '`',
+            ch => ch,
+        })
+        .collect()
 }
 
 pub fn confirm_wipe(dir: &Path, space: &[String]) -> Result<(), NotConfirmed> {
@@ -178,17 +172,45 @@ mod tests {
         }
     }
 
-    #[test]
-    fn strict_confirmation_starts_above_a_thousand_objects() {
-        assert!(!needs_strict_confirmation(1000, 0));
-        assert!(needs_strict_confirmation(1001, 0));
+    fn name(expected: &str) -> Typed {
+        Typed {
+            expected: expected.to_owned(),
+            number: false,
+        }
     }
 
     #[test]
-    fn strict_confirmation_starts_above_ten_gib() {
-        const GIB: u64 = 1024 * 1024 * 1024;
+    fn a_typed_name_matches_exactly_after_trailing_spaces_and_cr_go() {
+        let typed = name("2023");
+        assert!(matches(&typed, "2023", false));
+        assert!(matches(&typed, "2023 \r", false));
+        assert!(!matches(&typed, "2024", false));
+        assert!(!matches(&typed, "y", false));
+        assert!(!matches(&typed, "", false));
+        let backups = name("Backups");
+        assert!(!matches(&backups, "backups", false));
+        assert!(matches(&backups, "backups", true));
+        assert!(matches(&backups, "BACKUPS", true));
+    }
 
-        assert!(!needs_strict_confirmation(0, 10 * GIB));
-        assert!(needs_strict_confirmation(0, 10 * GIB + 1));
+    #[test]
+    fn a_count_may_be_typed_with_or_without_commas() {
+        let typed = Typed {
+            expected: "1,295".to_owned(),
+            number: true,
+        };
+        assert!(matches(&typed, "1,295", false));
+        assert!(matches(&typed, "1295", false));
+        assert!(!matches(&typed, "1,294", false));
+        assert!(!matches(&typed, "12,95", false));
+    }
+
+    #[test]
+    fn an_answer_is_compared_in_normalization_form_c() {
+        // the kelvin sign is canonically the letter k; a k with a combining accent is not.
+        assert!(matches(&name("Kit"), "\u{212a}it", false));
+        assert!(matches(&name("a;b`"), "a\u{037e}b\u{1fef}", false));
+        assert!(!matches(&name("Kit"), "K\u{301}it", false));
+        assert!(!matches(&name("cafe"), "caf\u{e9}", false));
     }
 }

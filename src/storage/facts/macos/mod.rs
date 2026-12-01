@@ -9,8 +9,10 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(test)]
+use super::PlaceholderEntry;
 use super::cache::Cache;
-use super::{Evidence, Placeholder, PlaceholderEntry, Protection, Source, VolumeFacts, VolumeId};
+use super::{Evidence, Placeholder, Protection, Source, VolumeFacts, VolumeId};
 use crate::advisory;
 
 // the darwin sys/stat.h flag is not yet exported by libc.
@@ -85,6 +87,7 @@ pub(crate) fn without_materializing<T>(f: impl FnOnce() -> T) -> Result<T, Ungua
     Ok(f())
 }
 
+#[cfg(test)]
 pub(super) fn entry_at(path: &Path) -> Option<PlaceholderEntry> {
     let stat = without_materializing(|| nix::sys::stat::lstat(path))
         .ok()?

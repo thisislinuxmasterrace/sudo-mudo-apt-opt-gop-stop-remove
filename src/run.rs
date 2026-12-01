@@ -1,6 +1,8 @@
 //! the two runs: erase of paths and `--wipe-free` (`free_space`), from validation to the exit code.
 
 mod free_space;
+mod refusal;
+mod screen;
 
 pub use free_space::run_wipe_free;
 
@@ -8,21 +10,33 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::assessment::known_copies;
-use crate::assessment::report::TargetReport;
+use crate::card::{Card, Mode, layout::Line};
 use crate::cli::Cli;
-use crate::confirm::{NotConfirmed, confirm, strict_paths};
+use crate::confirm::{NotConfirmed, confirm_card};
 use crate::document::{self, Code, Refusal};
-use crate::{
-    EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, NAME, device, erase, explain, log, preview, safety,
-    storage,
-};
+use crate::ui::error::Error;
+use crate::ui::shown;
+use crate::ui::stream::Stream;
+use crate::{EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, NAME, device, erase, log, preview, safety};
+use screen::{leftovers, print_dry_run, print_lines};
 
-/// prints a refusal or a failure as `<name>: <text>` and records it for the json document.
+/// prints a refusal or a failure as `<name>: <text>` and records it for the json document. the
+/// free-space and device runs still use this form; the erase of paths prints `error:`.
 pub(crate) fn fail(code: Code, path: Option<&Path>, text: impl fmt::Display) {
     let text = crate::ui::error_reason(&text);
     crate::ui::failure!("{NAME}: {text}");
     document::error(code, path, text);
+}
+
+/// prints an error of the erase run in the `error:` shape and records it for the json document.
+fn refuse(code: Code, path: Option<&Path>, error: &Error) {
+    crate::ui::refusal(code, path, error);
+}
+
+/// ends a run that changed nothing: after its errors, one line says so.
+fn stopped() -> ExitCode {
+    crate::ui::message!(plain, "nothing was erased");
+    ExitCode::from(EXIT_STOPPED)
 }
 
 /// a mount point given as a target is refused up front; inside a tree the erase skips it instead.
@@ -33,21 +47,15 @@ fn target_is_mount_point(path: &Path) -> bool {
     match preview::is_target_boundary(path) {
         Ok(false) => false,
         Ok(true) => {
-            fail(
-                Code::MountPoint,
-                Some(path),
-                format!(
-                    "{}: is a mount point or on another filesystem, refusing to erase it",
-                    crate::ui::shown(path)
-                ),
-            );
+            refuse(Code::MountPoint, Some(path), &refusal::mount_point(path));
             true
         }
         Err(err) => {
-            fail(
+            let text = format!("{}: {}", shown(path), crate::ui::error_reason(&err));
+            refuse(
                 Code::of_io(&err, Code::Io),
                 Some(path),
-                format!("{}: {err}", crate::ui::shown(path)),
+                &refusal::plain(text),
             );
             true
         }
@@ -59,26 +67,48 @@ fn target_is_mount_point(_path: &Path) -> bool {
     false
 }
 
-/// the document's targets, from the counts of each target's walk, one read of its facts and one
-/// copies pass over all of them, so each repository keeps one git time budget for the run.
-fn document_targets(paths: &[PathBuf], parts: &[preview::Summary]) -> Vec<document::Target> {
-    let mut copies = known_copies::Pass::default();
-    paths
+/// the document's targets, from the same reports and copies as the card.
+fn document_targets(card: &Card<'_>) -> Vec<document::Target> {
+    card.targets
         .iter()
-        .zip(parts)
-        .map(|(path, summary)| {
-            let facts = crate::assessment::target::observe(path);
-            let known = copies.find(path, facts.kind, summary);
-            let report = TargetReport::from_facts(
-                path,
-                facts,
-                summary,
-                known.found(),
-                known.could_not_check.clone(),
-            );
-            document::Target::erase(&report, summary, &known)
-        })
+        .map(|target| document::Target::erase(&target.report, target.summary, &target.copies))
         .collect()
+}
+
+/// checks every path before anything is touched: one bad path stops the whole run, and every
+/// refusal is printed.
+fn validate(paths: &[PathBuf], cli: &Cli) -> bool {
+    let mut valid = true;
+    for path in paths {
+        match safety::validate_target(path, cli.recursive, cli.allow_protected) {
+            Ok(protected) => {
+                if protected {
+                    crate::ui::warning(
+                        &format!(
+                            "{}: protected system path, erasing it because --i-know-what-i-am-doing was given",
+                            shown(path)
+                        ),
+                        true,
+                    );
+                }
+                if let Err(err) = erase::validate_hard_link(path, cli.allow_protected) {
+                    refuse(Code::HardLink, Some(path), &refusal::hard_link(path, err));
+                    valid = false;
+                }
+                if target_is_mount_point(path) {
+                    valid = false;
+                }
+            }
+            Err(err) => {
+                refuse(err.code, Some(path), &refusal::of_target(path, &err));
+                if err.code == Code::NotFound && cli.number_after_n.as_deref() == Some(path) {
+                    crate::ui::error_note(crate::cli::N_NOTE);
+                }
+                valid = false;
+            }
+        }
+    }
+    valid
 }
 
 pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCode {
@@ -102,37 +132,8 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         }
     }
 
-    // validate every path before touching any file: one bad path aborts the whole run.
-    let mut invalid = false;
-    for path in paths {
-        match safety::validate_target(path, cli.recursive, cli.allow_protected) {
-            Ok(protected) => {
-                if protected {
-                    crate::ui::message!(
-                        flag_warning,
-                        "{NAME}: warning: {}: protected system path, erasing it because --i-know-what-i-am-doing was given",
-                        crate::ui::shown(path)
-                    );
-                }
-                if let Err(err) = erase::validate_hard_link(path, cli.allow_protected) {
-                    fail(Code::HardLink, Some(path), err);
-                    invalid = true;
-                }
-                if target_is_mount_point(path) {
-                    invalid = true;
-                }
-            }
-            Err(err) => {
-                fail(err.code, Some(path), &err);
-                if err.code == Code::NotFound && cli.number_after_n.as_deref() == Some(path) {
-                    crate::ui::error_note(crate::cli::N_NOTE);
-                }
-                invalid = true;
-            }
-        }
-    }
-    if invalid {
-        return ExitCode::from(EXIT_STOPPED);
+    if !validate(paths, cli) {
+        return stopped();
     }
     #[cfg(unix)]
     let selected = {
@@ -145,12 +146,16 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             match retained {
                 Ok(retained) => selected.push(retained),
                 Err(err) => {
-                    fail(
+                    let text = format!(
+                        "could not retain selected paths: {}",
+                        crate::ui::error_reason(&err)
+                    );
+                    refuse(
                         Code::of_io(&err, Code::Io),
                         Some(path),
-                        format!("could not retain selected paths: {err}"),
+                        &refusal::plain(text),
                     );
-                    return ExitCode::from(EXIT_STOPPED);
+                    return stopped();
                 }
             }
         }
@@ -160,120 +165,69 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         && !cli.dry_run
         && let Err(err) = log::check_path(log_path, paths)
     {
-        fail(err.code, Some(log_path), &err);
-        return ExitCode::from(EXIT_STOPPED);
+        refuse(err.code, Some(log_path), &refusal::plain(err.text));
+        return stopped();
     }
 
-    // the volume probes run while the warnings are read and the tree is counted, and are joined
-    // below before anything is printed or written.
+    // the volume probes run while the tree is counted, and are joined before anything is printed
+    // or written. every run counts: the card is printed for the question, a dry run and -y alike.
     let probes = crate::probes::start(paths);
-
-    // warnings about these paths are always shown; the general notes below are left out by `-q -f`.
-    let mut warnings: Vec<_> = storage::warnings(paths)
-        .into_iter()
-        .map(|warning| format!("warning: {warning}"))
-        .collect();
-
-    // counting walks the whole tree, so it only happens when someone is going to read it: the
-    // question, a dry run or the json document. only the advice shows the assessment of each entry.
-    let counted = if cli.dry_run || !cli.yes || cli.json {
-        Some(preview::summarize(
-            paths,
-            cli.recursive,
-            &cli.exclude,
-            cli.allow_protected,
-            cli.explain,
-        ))
-    } else {
-        None
-    };
+    let parts = preview::summarize(
+        paths,
+        cli.recursive,
+        &cli.exclude,
+        cli.allow_protected,
+        false,
+    );
     probes.join();
-    // the preview walk counts flagged files; a `-f` run without it counts them during the erase.
-    if let Some(parts) = &counted {
-        let flagged: Vec<_> = paths
-            .iter()
-            .zip(parts)
-            .map(|(path, part)| (path.as_path(), part.placeholders))
-            .collect();
-        warnings.extend(
-            storage::placeholder_warning(storage::placeholder_kind(), &flagged)
-                .map(|warning| format!("warning: {warning}")),
-        );
-    }
-    let total = counted.as_deref().map(preview::total);
-    if cli.json
-        && let (Some(parts), Some(total)) = (&counted, &total)
-    {
+    let card = Card::build(
+        paths,
+        &parts,
+        &cli.exclude,
+        cli.dry_run && cli.log.is_some(),
+    );
+    if cli.json {
         document::set_targets(
-            document_targets(paths, parts),
-            Some(document::Totals::of(paths.len(), total)),
+            document_targets(&card),
+            Some(document::Totals::of(paths.len(), &preview::total(&parts))),
         );
     }
-    let summary = total.as_ref().map_or_else(Vec::new, |total| total.lines(1));
 
     if cli.dry_run {
-        for warning in &warnings {
-            crate::ui::message!(warning, "{warning}");
-        }
-        if cli.log.is_some() {
-            crate::ui::message!(warning, "note: --log is not written by --dry-run");
-        }
-        if cli.json {
-            return ExitCode::from(EXIT_DONE);
-        }
-        crate::ui::section("dry run: would erase", false);
-        for path in paths {
-            crate::ui::stdout_line(format_args!("  {}", crate::ui::shown(path)));
-        }
-        crate::ui::section("summary", false);
-        for line in &summary {
-            crate::ui::stdout_line(format_args!("  {line}"));
-        }
-        if cli.explain
-            && let Some(total) = &total
-        {
-            crate::ui::section("advice", false);
-            let targets = explain::Targets {
-                paths,
-                recursive: cli.recursive,
-                excludes: &cli.exclude,
-            };
-            for line in explain::lines(&targets, &total.assessments) {
-                crate::ui::stdout_line(format_args!("{line}"));
-            }
+        if !cli.json {
+            print_dry_run(&card, cli.verbose);
         }
         return ExitCode::from(EXIT_DONE);
     }
 
-    if erase::running_as_root()
-        && !cli.allow_protected
-        && total.as_ref().is_some_and(|total| total.hard_linked > 0)
-    {
-        warnings.push(
-            "note: under root, hard-linked files are refused unless every name is inside the same erased tree; --i-know-what-i-am-doing allows other links"
-        .to_owned());
+    if !cli.yes && card.nothing_to_erase() {
+        print_lines(Stream::Stderr, &card.nothing_to_erase_lines());
+        return ExitCode::from(EXIT_DONE);
     }
-    let mut notes = warnings.clone();
-    notes.push("note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.".to_owned());
-    if cli.read_back {
-        notes.push(
-            "note: --read-back checks the new contents, not whether old copies are gone".to_owned(),
-        );
-    }
-    let strict = match &counted {
-        Some(parts) if cli.recursive => strict_paths(paths, parts),
-        _ => Vec::new(),
-    };
     // from here a signal is recorded instead of killing the process: at the question and before the
     // first change it ends the run with nothing erased.
     let _interrupts = match start_interrupt_guard() {
         Ok(guard) => guard,
         Err(code) => return code,
     };
-    if cli.yes {
-        crate::ui::risks(if cli.quiet { &warnings } else { &notes }, false);
-    } else if let Err(reason) = confirm(paths, &summary, &strict, &notes) {
-        return reason.stop();
+    if !cli.yes {
+        if let Err(reason) = confirm_card(&card, cli.verbose) {
+            return reason.stop();
+        }
+    } else if !cli.quiet {
+        // -y skips the question, never the card: it records what the run was based on. the screen
+        // is the dry run's; the erase still runs, so the document and the log keep what it kept.
+        let lines = if card.nothing_to_erase() {
+            card.nothing_to_erase_lines()
+        } else {
+            let mut lines = card.lines(Mode::NoQuestion);
+            if cli.verbose {
+                lines.push(Line::Blank);
+                lines.extend(card.depth());
+            }
+            lines
+        };
+        print_lines(Stream::Stderr, &lines);
     }
     if erase::interrupted() {
         return NotConfirmed::Interrupted.stop();
@@ -295,21 +249,19 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     let mut failed = false;
     let mut erased = 0;
     let mut kept = 0;
-    let mut flagged: Vec<(&Path, u64)> = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         if log_file.as_ref().is_some_and(|log| log.failed()) {
-            crate::ui::failure!(
-                "{NAME}: the log could not be written: the remaining paths were not erased"
-            );
+            crate::ui::print_error(&refusal::during(
+                "the log could not be written: the remaining paths were not erased",
+            ));
             break;
         }
         if erase::interrupted() {
-            return interrupted_before(index, path, counted.is_none(), &flagged);
+            return interrupted_before(index, path);
         }
         if cli.verbose {
-            crate::ui::message!(info, "erasing {} (1 pass)", crate::ui::shown(path));
+            crate::ui::message!(info, "erasing {} (1 pass)", shown(path));
         }
-        erase::take_placeholders();
         erase::take_changed();
         erase::take_tally();
         let errors_before = document::error_count();
@@ -324,7 +276,6 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         #[cfg(not(unix))]
         let result = erase::erase_path(path, opts, &cli.exclude, log_file.as_ref());
         let changed = erase::take_changed();
-        flagged.push((path, erase::take_placeholders()));
         // a target that an interrupt stopped before any change keeps a null result.
         let untouched = !changed
             && result
@@ -334,15 +285,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         // counted as a mismatch like an entry of a tree.
         let failure = match &result {
             Err(err) if err.kind() != std::io::ErrorKind::Interrupted => {
-                let text = format!(
-                    "{NAME}: {}: {err}",
-                    crate::ui::shown(path),
-                    err = crate::ui::error_reason(err)
-                );
+                let text = format!("{}: {}", shown(path), crate::ui::error_reason(err));
                 // the entries of a tree name their own errors; a target without them gets this one.
                 if document::error_count() == errors_before {
-                    let message = text.strip_prefix(&format!("{NAME}: ")).unwrap_or(&text);
-                    document::error(Code::of_io(err, Code::Io), Some(path), message);
+                    document::error(Code::of_io(err, Code::Io), Some(path), &text);
                 }
                 Some(text)
             }
@@ -362,20 +308,17 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             // an interrupt in the hard-link inventory or before the first entry left this path as
             // it was.
             if !changed {
-                return interrupted_before(index, path, counted.is_none(), &flagged);
-            }
-            if counted.is_none() {
-                warn_erased_placeholders(&flagged);
+                return interrupted_before(index, path);
             }
             let text = if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
                 format!(
                     "interrupted: {}: an entry may be partly overwritten, the rest was kept",
-                    crate::ui::shown(path)
+                    shown(path)
                 )
             } else {
                 format!(
                     "interrupted: {}: {err}",
-                    crate::ui::shown(path),
+                    shown(path),
                     err = crate::ui::error_reason(&err)
                 )
             };
@@ -385,17 +328,15 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             return ExitCode::from(EXIT_INCOMPLETE);
         }
         if let Some(text) = failure {
-            crate::ui::failure!("{text}");
+            crate::ui::print_error(&refusal::during(text));
             failed = true;
         }
     }
 
     // a line that could not be written leaves its object erased without a line: that is not a success.
     let failed = failed || log_file.as_ref().is_some_and(|log| log.failed());
-    if counted.is_none() {
-        warn_erased_placeholders(&flagged);
-    }
-    crate::ui::result(paths, erased, kept, failed, cli.quiet, !cli.yes);
+    crate::ui::result(paths, erased, kept, failed, cli.quiet, false);
+    leftovers(&card, cli.quiet && cli.yes);
     if failed {
         ExitCode::from(EXIT_INCOMPLETE)
     } else {
@@ -424,34 +365,18 @@ fn record_result(index: usize, read_back: bool, errors_before: usize) {
 /// ends the run after an interrupt that came before anything in `paths[index]` was changed: with
 /// nothing erased yet it ends like a question that was not confirmed (exit code 3), otherwise this
 /// and the later paths are not erased (exit code 4).
-fn interrupted_before(
-    index: usize,
-    path: &Path,
-    unpreviewed: bool,
-    flagged: &[(&Path, u64)],
-) -> ExitCode {
+fn interrupted_before(index: usize, path: &Path) -> ExitCode {
     if index == 0 {
         return NotConfirmed::Interrupted.stop();
     }
-    if unpreviewed {
-        warn_erased_placeholders(flagged);
-    }
     let text = format!(
         "interrupted: {}: not erased, the remaining paths were skipped",
-        crate::ui::shown(path)
+        shown(path)
     );
     crate::ui::failure!("{text}");
     document::error(Code::Interrupted, Some(path), text);
     document::interrupted();
     ExitCode::from(EXIT_INCOMPLETE)
-}
-
-/// without a preview, flagged files are only known after the erase. one line for the whole run, shown
-/// with -q like the other path warnings, and named like the other warnings printed after work starts.
-fn warn_erased_placeholders(flagged: &[(&Path, u64)]) {
-    if let Some(warning) = storage::placeholder_warning(storage::placeholder_kind(), flagged) {
-        crate::ui::message!(warning, "{NAME}: warning: {warning}");
-    }
 }
 
 /// routes ctrl+c, sigterm and sighup to the interrupt flag from the question to the end of the erase.
@@ -482,10 +407,7 @@ pub fn open_log(
         fail(
             Code::LogCreateFailed,
             Some(path),
-            format!(
-                "{}: could not create the log: {err}",
-                crate::ui::shown(path)
-            ),
+            format!("{}: could not create the log: {err}", shown(path)),
         );
         ExitCode::from(EXIT_STOPPED)
     })?;
@@ -494,7 +416,7 @@ pub fn open_log(
             fail(
                 Code::Io,
                 Some(path),
-                format!("{}: could not remove the log", crate::ui::shown(path)),
+                format!("{}: could not remove the log", shown(path)),
             );
         }
         fail(err.code, Some(path), &err);

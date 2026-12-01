@@ -14,7 +14,15 @@ fn dry_run_lists_files_and_keeps_them() {
     let out = run(&["--dry-run", path_str(&file)], "");
 
     assert_exit(&out, 0);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("would erase"));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.starts_with(&format!("  {}  14 bytes\n", file.display())),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with("\ndry run: nothing was erased\n"),
+        "{stdout}"
+    );
     assert!(file.exists());
 }
 
@@ -117,20 +125,23 @@ fn repeated_path_is_erased_once() {
 }
 
 #[test]
-fn erase_prints_the_note_once_and_dry_run_does_not() {
+fn yes_prints_the_card_once_and_no_general_note() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
-    let note = "note: overwriting is best effort";
 
     let dry = run(&["--dry-run", path_str(&file)], "");
-    assert!(!String::from_utf8_lossy(&dry.stderr).contains(note));
+    assert!(
+        dry.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
 
     let out = run(&["-f", path_str(&file)], "");
     assert_exit(&out, 0);
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr).matches(note).count(),
-        1
-    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(stderr.matches("  not checked: ").count(), 1, "{stderr}");
+    assert!(!stderr.contains("best effort"), "{stderr}");
+    assert!(!stderr.contains("--explain"), "{stderr}");
 }
 
 #[test]

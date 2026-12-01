@@ -1,7 +1,13 @@
 //! the one shape of an error: `error:` with what happened (the path first when there is one), then
 //! `note:` with why, when that is not obvious, then `help:` with the fix. a full command to copy goes
 //! on a line of its own. only the labels and commands are colored.
-#![cfg_attr(not(test), expect(dead_code, reason = "no message uses it yet"))]
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a command inside the error line comes with the free-space and device errors"
+    )
+)]
 
 use std::fmt;
 use std::path::Path;

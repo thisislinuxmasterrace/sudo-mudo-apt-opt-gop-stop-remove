@@ -52,10 +52,14 @@ fn mount_point_target_is_refused_before_anything_is_erased() {
         "",
     );
     assert_exit(&dry, 1);
+    let stderr = String::from_utf8_lossy(&dry.stderr);
     assert!(
-        String::from_utf8_lossy(&dry.stderr).contains("is a mount point or on another filesystem")
+        stderr.contains("error: /proc is a mount point (another filesystem starts here)\n"),
+        "{stderr}"
     );
-    assert!(!String::from_utf8_lossy(&dry.stdout).contains("would erase"));
+    assert!(stderr.contains("--wipe-free /proc\n"), "{stderr}");
+    assert!(stderr.ends_with("nothing was erased\n"), "{stderr}");
+    assert!(dry.stdout.is_empty());
 
     let out = run(
         &[
@@ -88,7 +92,18 @@ fn hard_linked_file_is_refused_only_under_root() {
     if nix::unistd::geteuid().is_root() {
         // refused before the confirmation, so nothing is erased and no question is asked.
         assert_exit(&out, 1);
-        assert!(String::from_utf8_lossy(&out.stderr).contains("hard-linked file under root"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "error: {} has 1 other name (hard links)\n",
+                file.display()
+            )),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("  help: add --i-know-what-i-am-doing to erase it anyway\n"),
+            "{stderr}"
+        );
         assert!(file.exists());
 
         let allowed = run(&["-f", "--i-know-what-i-am-doing", path_str(&file)], "");
@@ -292,7 +307,7 @@ fn nested_lower_overlay_tree_is_removed_from_the_merged_view() {
     assert_exit(&out, 0);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("lower copy is never overwritten"),
+        stderr.contains("overlay copies the file up; the lower layer is never written"),
         "{stderr}"
     );
     assert!(!stderr.contains("cross-device"), "{stderr}");

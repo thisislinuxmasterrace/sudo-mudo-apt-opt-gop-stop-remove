@@ -84,7 +84,13 @@ pub(crate) enum Placeholder {
     },
 }
 
+/// what one entry reports without its data being opened. windows reads it before opening a handle;
+/// macos reads it in the tests of the flag decoding.
 #[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "only the tests read the macos entry")
+)]
 pub(crate) struct PlaceholderEntry {
     pub(crate) evidence: Evidence<Placeholder>,
     #[cfg(windows)]
@@ -160,6 +166,7 @@ impl VolumeFacts {
     }
 
     /// the windows seek-penalty hint, `None` elsewhere or when the disks do not agree.
+    #[cfg(any(windows, test))]
     pub(crate) fn seek_penalty(&self) -> Option<bool> {
         #[cfg(windows)]
         if let Evidence::Reported { value, .. } = self.seek_penalty {
@@ -274,17 +281,6 @@ pub(crate) fn volume_of_open_directory(file: &std::fs::File) -> VolumeFacts {
     #[cfg(windows)]
     let facts = windows::volume_of_open_directory(file);
     facts.unwrap_or_default()
-}
-
-/// inspects the entry without opening or materializing its data.
-#[cfg(target_os = "macos")]
-pub(crate) fn placeholder_entry_at(path: &Path) -> Option<PlaceholderEntry> {
-    macos::entry_at(path)
-}
-
-#[cfg(windows)]
-pub(crate) fn placeholder_entry_at(path: &Path) -> Option<PlaceholderEntry> {
-    windows::entry_at(path)
 }
 
 /// the placeholder flags in metadata the caller already holds, without another lookup.

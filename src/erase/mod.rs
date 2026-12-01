@@ -84,12 +84,14 @@ thread_local! {
 }
 
 /// counts a flagged file the erase handled: removed by name only (macos) or overwritten (windows).
-/// the run and its erase share one thread, so `-f` can warn without walking the tree twice.
+/// every run now counts them before the erase for its card, so only the tests read this count,
+/// to see which branch the erase took.
 pub(crate) fn note_placeholder() {
     PLACEHOLDERS.set(PLACEHOLDERS.get() + 1);
 }
 
 /// the flagged files handled on this thread since the last call.
+#[cfg(test)]
 pub(crate) fn take_placeholders() -> u64 {
     PLACEHOLDERS.replace(0)
 }

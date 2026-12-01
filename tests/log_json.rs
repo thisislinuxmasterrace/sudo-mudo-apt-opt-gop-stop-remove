@@ -212,7 +212,9 @@ fn dry_run_does_not_write_the_log() {
     assert!(!log.exists());
     assert!(file.exists());
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("note: --log is not written by --dry-run")
+        String::from_utf8_lossy(&out.stdout).contains("\n  --log is not written in a dry run\n"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
     );
 }
 

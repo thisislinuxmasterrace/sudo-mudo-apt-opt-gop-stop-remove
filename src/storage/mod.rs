@@ -53,10 +53,7 @@ pub(crate) use layers::Layers;
 pub(crate) use layers::LuksContainer;
 #[cfg(target_os = "linux")]
 pub(crate) use layers::below as layers_below;
-pub(crate) use placeholder::{
-    PlaceholderFlags, PlaceholderKind, placeholder_advice, placeholder_kind, placeholder_of,
-    placeholder_warning,
-};
+pub(crate) use placeholder::{PlaceholderFlags, PlaceholderKind, placeholder_kind, placeholder_of};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use space::free_and_reserved_bytes_of_open;
 #[cfg(unix)]

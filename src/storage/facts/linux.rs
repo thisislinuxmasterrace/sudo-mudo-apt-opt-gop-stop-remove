@@ -63,7 +63,7 @@ struct MountProbe {
     members: Option<BtrfsMembers>,
 }
 
-/// the topology facts of each mount, read once per run. `--explain` reads the volume of every
+/// the topology facts of each mount, read once per run. the card reads the volume of every
 /// command-line target, and the topology rereads sysfs and may start `zpool status`.
 static PROBES: Cache<mountinfo::Entry, MountProbe, ()> = Cache::new();
 

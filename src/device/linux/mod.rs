@@ -72,7 +72,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
             fail(Code::Device, Some(&target.shown), format!("{shown}: {err}"));
             return ExitCode::from(EXIT_STOPPED);
         }
-        if cli.explain {
+        if cli.verbose {
             crate::ui::section("device advice", true);
             crate::ui::message!(plain, "  {}:", crate::ui::shown(&target.shown));
             for line in super::advice::lines(target.partition, !facts.reported_rotating()) {

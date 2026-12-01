@@ -1,135 +1,123 @@
-// --explain prints advice after the dry run and changes nothing.
+// the details that -v and `?` add to the card, which took the place of --explain: every copy with
+// its command, the facts of each volume and what reaches the old blocks. nothing is changed.
 mod common;
 
 use common::*;
 use std::fs;
 
+fn details(args: &[&str]) -> String {
+    let mut all = vec!["-n", "-v"];
+    all.extend(args);
+    let out = run(&all, "");
+    assert_exit(&out, 0);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("\n  details\n"), "{text}");
+    assert!(text.ends_with("\ndry run: nothing was erased\n"), "{text}");
+    text
+}
+
 #[test]
-fn explain_prints_advice_and_erases_nothing() {
+fn verbose_names_every_copy_with_its_command_and_erases_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "secret.txt");
-    fs::write(dir.path().join("secret.txt~"), b"older").unwrap();
-    let out = run(&["--explain", path_str(&file)], "");
-    assert_exit(&out, 0);
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("would erase"), "{text}");
-    assert!(text.contains("an overwrite is best effort"), "{text}");
     let backup = dir.path().join("secret.txt~");
+    fs::write(&backup, b"older").unwrap();
+    let text = details(&[path_str(&file)]);
     assert!(
-        text.contains(&format!("editor backup: {} may hold", backup.display())),
+        text.contains(&format!("    editor backup: {}\n", backup.display())),
         "{text}"
     );
-    assert!(text.contains("nothing printed here proves"), "{text}");
-    assert!(
-        text.trim_end()
-            .ends_with("nothing printed here proves that data is unrecoverable."),
-        "the general limits come last: {text}"
-    );
+    assert!(text.contains("      -> to erase it too:\n"), "{text}");
+    // the card says it once, the details again with every place that is never checked.
+    assert_eq!(text.matches("editor backup: ").count(), 2, "{text}");
+    assert!(text.contains("; hibernation\n"), "{text}");
+    for banned in ["unrecoverable", "guarantee", "securely", "hard disk"] {
+        assert!(!text.contains(banned), "{banned}: {text}");
+    }
     assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
-    assert!(dir.path().join("secret.txt~").exists());
+    assert!(backup.exists());
 }
 
-/// macos and windows name their own tools; the linux `lsblk` line never appears there.
+/// macos and windows name their own tools; the linux ones never appear there.
 #[cfg(any(target_os = "macos", windows))]
 #[test]
-fn explain_uses_the_platform_volume_tools() {
+fn verbose_uses_the_platform_tools() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
-    let out = run(&["--explain", path_str(&file)], "");
-    assert_exit(&out, 0);
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(!text.contains("lsblk"), "{text}");
-    let (listed, none) = if cfg!(windows) {
-        ("`vssadmin list shadows", "no shadow copies were reported")
+    let text = details(&[path_str(&file)]);
+    for linux in ["lsblk", "fstrim", "btrfs", "zfs list"] {
+        assert!(!text.contains(linux), "{linux}: {text}");
+    }
+    let encryption = if cfg!(windows) {
+        "bitlocker"
     } else {
-        (
-            "`diskutil apfs listSnapshots ",
-            "no local snapshots were reported",
-        )
+        "filevault"
     };
     assert!(
-        text.lines().any(|line| line.starts_with("  - snapshots: ")
-            && (line.contains(listed) || line.contains(none))),
+        text.contains(&format!("{encryption} o")) || text.contains("encryption: not reported"),
         "{text}"
     );
     assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
 }
 
 #[test]
-fn explain_does_not_ask_a_question() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = write_file(dir.path(), "a.txt");
-    // stdin is empty: a question would be declined and end with code 3.
-    let out = run(&["--explain", path_str(&file)], "");
-    assert_exit(&out, 0);
-    assert!(file.exists());
-}
-
-#[test]
-fn explain_works_on_a_tree_and_names_each_condition_once() {
+fn a_tree_that_holds_its_repository_says_the_history_goes_with_it_once() {
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 3);
     fs::create_dir(tree.join(".git")).unwrap();
-    let out = run(&["--explain", "-r", path_str(&tree)], "");
-    assert_exit(&out, 0);
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(text.matches("  - git:").count(), 1, "{text}");
-    assert!(text.contains("is erased with its history"), "{text}");
-    assert!(!text.contains("does not touch"), "{text}");
+    let text = details(&["-r", path_str(&tree)]);
+    // once in the card, once in the details.
+    assert_eq!(
+        text.matches(" is erased with its history; clones and remotes keep theirs")
+            .count(),
+        2,
+        "{text}"
+    );
+    assert!(!text.contains("rotate"), "{text}");
     assert_eq!(fs::read_dir(&tree).unwrap().count(), 4);
 }
 
 #[test]
-fn explain_keeps_git_history_advice_when_git_is_excluded_or_outside() {
+fn a_repository_kept_by_exclude_is_not_erased_with_the_tree() {
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 1);
     fs::create_dir(tree.join(".git")).unwrap();
-    let out = run(
-        &["--explain", "-r", "--exclude", ".git", path_str(&tree)],
-        "",
-    );
-    assert_exit(&out, 0);
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("does not touch it"), "{text}");
-    assert!(!text.contains("is erased with its history"), "{text}");
+    let kept = details(&["-r", "--exclude", ".git", path_str(&tree)]);
+    assert!(!kept.contains("is erased with its history"), "{kept}");
+    assert!(kept.contains("kept by --exclude: .git"), "{kept}");
 
-    let out = run(
-        &["--explain", "-r", "--exclude", "*.pack", path_str(&tree)],
-        "",
-    );
-    assert_exit(&out, 0);
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        text.contains("erased with its history (`.git`), except entries that --exclude keeps"),
-        "{text}"
-    );
-
-    let file = tree.join("f0.txt");
-    let out = run(&["--explain", path_str(&file)], "");
-    assert_exit(&out, 0);
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("does not touch it"), "{text}");
+    // a pattern that only matches inside `.git` still walks into it.
+    let walked = details(&["-r", "--exclude", "*.pack", path_str(&tree)]);
+    assert!(walked.contains("is erased with its history"), "{walked}");
 }
 
 #[cfg(unix)]
 #[test]
-fn explain_tells_that_a_link_is_not_its_target() {
+fn a_link_is_not_its_target() {
     let dir = tempfile::tempdir().unwrap();
     let target = write_file(dir.path(), "target");
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&target, &link).unwrap();
-    let out = run(&["--explain", path_str(&link)], "");
-    assert_exit(&out, 0);
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("symbolic link:"), "{text}");
+    let text = details(&[path_str(&link)]);
+    assert!(
+        text.contains(&format!(
+            "  - removes the link only; {} is not touched\n",
+            target.display()
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("  {}  link\n", link.display())),
+        "{text}"
+    );
     assert!(target.exists() && fs::symlink_metadata(&link).is_ok());
 }
 
-/// a file on tmpfs: the dry run warns that old pages may sit in swap, and --explain says so in one line.
+/// a file on tmpfs: the card says that old pages may sit in swap, and the details what reaches them.
 /// needs root to mount; without it the test is skipped locally and fails under CI.
 #[cfg(target_os = "linux")]
 #[test]
-fn tmpfs_target_gets_the_memory_filesystem_warning_and_advice() {
+fn a_file_in_memory_gets_the_swap_verdict() {
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
@@ -172,41 +160,29 @@ fn tmpfs_target_gets_the_memory_filesystem_warning_and_advice() {
     let _mounted = Mounted(mount.clone());
     let file = write_file(&mount, "secret.txt");
 
-    let out = run(&["--explain", path_str(&file)], "");
+    let text = details(&[path_str(&file)]);
 
-    assert_exit(&out, 0);
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(text.contains("memory filesystem (tmpfs, ramfs)"), "{text}");
-    assert!(text.contains("old pages may sit in swap"), "{text}");
-    assert!(stderr.contains("tmpfs is a memory filesystem"), "{stderr}");
-    assert!(!text.contains("verdict\":\"effective"), "{text}");
+    assert!(
+        text.contains(
+            "  ! overwrite may miss old copies: tmpfs lives in ram; old pages may be in swap\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("    -> what reaches old pages: "), "{text}");
+    assert!(
+        text.contains("  not checked: backup tools, swap\n"),
+        "{text}"
+    );
     assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
 }
 
 #[test]
-fn explain_conflicts_with_json() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = write_file(dir.path(), "a.txt");
-    assert_exit(&run(&["--explain", "--json", path_str(&file)], ""), 2);
-    assert_exit(
-        &run(
-            &["--explain", "--wipe-free", path_str(dir.path()), "--json"],
-            "",
-        ),
-        2,
-    );
-    assert!(file.exists());
-}
-
-#[test]
-fn explain_wipe_free_describes_the_volume_and_writes_nothing() {
+fn wipe_free_with_n_and_v_describes_the_volume_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     // a question would read this answer and start the fill.
-    let out = run(&["--explain", "--wipe-free", path_str(dir.path())], "y\n");
+    let out = run(&["-n", "-v", "--wipe-free", path_str(dir.path())], "y\n");
     assert_exit(&out, 0);
     let text = String::from_utf8(out.stdout).unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         text.contains("dry run: would fill the free space of"),
         "{text}"
@@ -223,17 +199,18 @@ fn explain_wipe_free_describes_the_volume_and_writes_nothing() {
             .is_some_and(|line| line.starts_with("  - a fill is best effort")),
         "{text}"
     );
-    assert!(!stderr.contains("continue?"), "{stderr}");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    // without -v the volume is not described.
+    let plain = run(&["-n", "--wipe-free", path_str(dir.path())], "");
+    assert_exit(&plain, 0);
+    assert!(!String::from_utf8_lossy(&plain.stdout).contains("advice"));
 }
 
 #[test]
-fn explain_wipe_free_with_force_still_writes_nothing() {
+fn wipe_free_with_n_v_and_y_still_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let out = run(
-        &["--explain", "--wipe-free", path_str(dir.path()), "-f"],
-        "",
-    );
+    let out = run(&["-n", "-v", "-y", "--wipe-free", path_str(dir.path())], "");
     assert_exit(&out, 0);
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("  1 pass\n"), "{text}");

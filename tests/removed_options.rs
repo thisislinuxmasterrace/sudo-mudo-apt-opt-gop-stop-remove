@@ -12,6 +12,8 @@ const PASSES: &str = "error: --passes was removed in 0.4\n  \
                       note: one pass of random data is written; more passes reach nothing it misses\n";
 const ZERO: &str = "error: --zero was removed in 0.4\n  note: the final bytes are random\n";
 const VERIFY: &str = "error: --verify was renamed in 0.4\n  help: --read-back\n";
+const EXPLAIN: &str = "error: --explain was removed in 0.4: every preview shows the verdict and copies\n  \
+                       help: sudo mudo apt opt gop stop remove -n -v <paths>\n";
 const N_NOTE: &str = "  note: -n now means --dry-run; --passes was removed in 0.4\n";
 
 fn stderr(out: &Output) -> String {
@@ -34,6 +36,9 @@ fn each_removed_option_is_a_usage_error_with_its_message() {
         (vec!["-y", "--zero", file], ZERO),
         (vec!["-y", "--verify", file], VERIFY),
         (vec!["-n", "--verify", file], VERIFY),
+        (vec!["--explain", file], EXPLAIN),
+        (vec!["-r", "--explain", file], EXPLAIN),
+        (vec!["--explain", "--wipe-free", file], EXPLAIN),
         // the first removed option is the one reported.
         (vec!["--zero", "--verify", "-y", file], ZERO),
     ] {
@@ -92,6 +97,11 @@ fn the_json_document_names_the_removed_option() {
             "--verify was renamed in 0.4",
             Value::from("--read-back"),
         ),
+        (
+            "--explain",
+            "--explain was removed in 0.4: every preview shows the verdict and copies",
+            Value::from("sudo mudo apt opt gop stop remove -n -v <paths>"),
+        ),
     ] {
         let out = run(&["--json", flag, "x"], "");
         assert_exit(&out, 2);
@@ -125,10 +135,13 @@ fn n_is_the_dry_run_and_wins_over_y() {
         let out = run(&args, "");
         assert_exit(&out, 0);
         assert!(
-            stdout(&out).starts_with("dry run: would erase\n"),
+            stdout(&out).starts_with(&format!("  {}  14 bytes\n", file.display())),
             "{args:?}"
         );
-        assert!(stdout(&out).contains(", 1 pass\n"), "{args:?}");
+        assert!(
+            stdout(&out).ends_with("\ndry run: nothing was erased\n"),
+            "{args:?}"
+        );
         assert_eq!(std::fs::read(&file).unwrap(), b"sensitive data", "{args:?}");
     }
 }
@@ -146,7 +159,11 @@ fn a_missing_number_after_n_says_what_n_means_now() {
         assert_exit(&out, 1);
         let text = stderr(&out);
         assert!(text.contains("3: no such file or directory\n"), "{text}");
-        assert!(text.ends_with(N_NOTE), "{text}");
+        // the note belongs to the error; the line that nothing was erased ends the run.
+        assert!(
+            text.ends_with(&format!("{N_NOTE}nothing was erased\n")),
+            "{text}"
+        );
         assert_eq!(text.matches("note:").count(), 1, "{text}");
         assert_eq!(std::fs::read(&file).unwrap(), b"sensitive data");
     }
@@ -261,9 +278,18 @@ fn read_back_checks_the_written_file() {
     let out = run(&["-y", "--read-back", path_str(&file)], "");
     assert_exit(&out, 0);
     assert!(!file.exists());
+    // a match proves what the filesystem returns now; the help says so, and no line claims more.
+    let text = stderr(&out);
+    for claim in ["verified", "unrecoverable", "old copies are gone"] {
+        assert!(!text.contains(claim), "{claim}: {text}");
+    }
+    let help = run(&["--help"], "");
     assert!(
-        stderr(&out)
-            .contains("note: --read-back checks the new contents, not whether old copies are gone")
+        stdout(&help).contains(
+            "a match shows what the filesystem returns now, not that old copies are gone"
+        ),
+        "{}",
+        stdout(&help)
     );
 }
 
@@ -280,7 +306,7 @@ fn help_shows_the_new_names_and_hides_the_removed_ones() {
         assert!(text.contains("-n, --dry-run"), "{text}");
         assert!(text.contains("show the same screen as the question; change nothing"));
         assert!(text.contains("--read-back"), "{text}");
-        for gone in ["--passes", "--zero", "--verify"] {
+        for gone in ["--passes", "--zero", "--verify", "--explain"] {
             assert!(!text.contains(gone), "{gone}: {text}");
         }
     }

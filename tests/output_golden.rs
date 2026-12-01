@@ -154,8 +154,9 @@ fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool)
         "exclude" => &["-rf", "--exclude", "f0.txt", "--log", log, tree],
         "exclude-dry" => &["-r", "--exclude", "f0.txt", "--dry-run", tree],
         "exclude-json" => &["-r", "--exclude", "f0.txt", "--dry-run", "--json", tree],
-        "explain-file" => &["--explain", file],
-        "explain-tree" => &["-r", "--explain", tree],
+        "details-file" => &["-n", "-v", file],
+        "details-tree" => &["-r", "-n", "-v", tree],
+        "explain-removed" => &["--explain", file],
         "wipe-dry" => &["--wipe-free", dir, "--dry-run"],
         "wipe-decline" => &["--wipe-free", dir],
         "wipe-memory" => &["--wipe-free", dir, "--dry-run"],
@@ -193,7 +194,7 @@ fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool)
         "json-with-wipe" => &["--dry-run", "--json", "--wipe-free", dir],
         "log-with-wipe" => &["--log", log, "--wipe-free", dir],
         // the fixture is the tmpfs, so the refusal comes before any advice.
-        "explain-wipe-memory" => &["--explain", "--wipe-free", dir],
+        "details-wipe-memory" => &["-n", "-v", "--wipe-free", dir],
         "stdin-needs-force" => &["--files-from", "-"],
         // -f, so the pipe mode also reaches the list instead of stopping for want of a terminal.
         "missing-list" => &["-f", "--files-from", path_str(&list)],
@@ -338,7 +339,7 @@ fn blessing() -> bool {
 
 const FIELDS: [&str; 4] = ["exit", "stdout", "stderr", "log"];
 
-const CASES: [&str; 38] = [
+const CASES: [&str; 39] = [
     "dry",
     "decline",
     "erase-file",
@@ -346,8 +347,9 @@ const CASES: [&str; 38] = [
     "exclude",
     "exclude-dry",
     "exclude-json",
-    "explain-file",
-    "explain-tree",
+    "details-file",
+    "details-tree",
+    "explain-removed",
     "wipe-dry",
     "wipe-decline",
     "wipe-memory",
@@ -370,7 +372,7 @@ const CASES: [&str; 38] = [
     "json-without-dry",
     "json-with-wipe",
     "log-with-wipe",
-    "explain-wipe-memory",
+    "details-wipe-memory",
     "stdin-needs-force",
     "missing-list",
     "direct",

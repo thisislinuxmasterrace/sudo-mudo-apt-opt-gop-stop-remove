@@ -30,7 +30,7 @@ pub(crate) struct WipeVolumeFacts {
     pub(crate) reserved_bytes: Option<u64>,
 }
 
-/// read only for `--explain --wipe-free`: on macos and windows it may start diskutil, tmutil or
+/// read only for `--wipe-free -n -v`: on macos and windows it may start diskutil, tmutil or
 /// powershell queries.
 pub(crate) fn inspect(directory: &Directory) -> WipeVolumeFacts {
     let file = &directory.file;

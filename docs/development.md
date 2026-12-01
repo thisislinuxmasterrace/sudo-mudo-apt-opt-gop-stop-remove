@@ -100,6 +100,7 @@ measurements and campaigns, run by hand outside `cargo test`. the guest runs bui
 | `tests/interrupts/` | sends sigint, sigterm and sighup after seeded random delays to real erases on fresh ext4 and vfat loop mounts, plus the seam test at each erase stage | `tests/fs-matrix/run.sh interrupts` (`MUDO_INTERRUPT_ITERATIONS`, `MUDO_INTERRUPT_SEED`) |
 | `tests/performance/` | `files.py`: overwrite, 100,000-file dry-run walk and `--verify` timings on ext4 `/var/tmp`; `free-space.sh`: `--wipe-free` timings in the guest | `python3 tests/performance/files.py <binary>` (uses `sudo -n`); `tests/fs-matrix/run.sh performance` |
 | `tests/parser-campaign.py <test binary> <property> [seconds]` | repeats one parser property test with fresh seeds, ten minutes by default | the `parser campaigns` workflow, or by hand with the `cargo test --no-run` binary |
+| `tests/sanitizers/run.sh [miri\|asan\|tsan\|layout]...` | miri on the unit tests it can interpret (the `default-miri` profile in `.config/nextest.toml` says why the others are left out), address and thread sanitizers on the whole linux suite with `-Zbuild-std`, and the suite with `-Zrandomize-layout` (needs nightly with `miri` and `rust-src`, and cargo-nextest; runs as root like the checks) | by hand on linux; not a ci gate |
 
 ## ci
 
@@ -115,6 +116,6 @@ every action is pinned to a full commit sha with a version comment, and dependab
 
 ## conventions
 
-tracked prose and messages are public, english and lowercase; identifiers and external names keep their case. comments explain intent or constraints; each `unsafe` block needs a `// safety:` invariant. no `unwrap()` or `expect()` outside tests, `todo!`, `dbg!` or `TODO`. use rustfmt defaults and clippy `-D warnings`.
+tracked prose and messages are public, english and lowercase; identifiers and external names keep their case. comments explain intent or constraints; each `unsafe` block needs a `// safety:` invariant and a test that reaches it. no `unwrap()` or `expect()` outside tests, `todo!`, `dbg!` or `TODO`. use rustfmt defaults and clippy `-D warnings`.
 
 update the relevant docs when flags, refusals or `-f` behaviour change. errors should name the path and reason; clean temporary files on error and kill. keep tests grouped by topic and split large files by responsibility.

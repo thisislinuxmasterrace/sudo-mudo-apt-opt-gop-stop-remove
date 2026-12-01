@@ -3,8 +3,20 @@
 mod common;
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use common::*;
+
+/// like `make_tree`, `entries` children plus the directory itself. the limit counts files and
+/// directories alike, and each erased file costs an fsync, so all but ten children are empty
+/// directories. `large_recursive_erase_needs_the_directory_name` keeps a tree of files only.
+fn make_light_tree(root: &Path, name: &str, entries: usize) -> PathBuf {
+    let tree = make_tree(root, name, entries.min(10));
+    for index in 10..entries {
+        fs::create_dir(tree.join(format!("d{index}"))).unwrap();
+    }
+    tree
+}
 
 #[test]
 fn large_recursive_erase_needs_the_directory_name() {
@@ -61,7 +73,7 @@ fn confirmation_lists_the_first_twenty_paths_and_counts_the_rest() {
 #[test]
 fn one_thousand_objects_take_yes() {
     let dir = tempfile::tempdir().unwrap();
-    let tree = make_tree(dir.path(), "tree", 999);
+    let tree = make_light_tree(dir.path(), "tree", 999);
 
     let out = run(&["-r", path_str(&tree)], "y\n");
 
@@ -72,7 +84,7 @@ fn one_thousand_objects_take_yes() {
 #[test]
 fn one_thousand_one_objects_need_the_name() {
     let dir = tempfile::tempdir().unwrap();
-    let tree = make_tree(dir.path(), "tree", 1000);
+    let tree = make_light_tree(dir.path(), "tree", 1000);
 
     let answered_yes = run(&["-r", path_str(&tree)], "y\n");
 
@@ -89,7 +101,7 @@ fn one_thousand_one_objects_need_the_name() {
 #[test]
 fn mixed_run_asks_continue_after_the_large_name() {
     let dir = tempfile::tempdir().unwrap();
-    let big = make_tree(dir.path(), "big", 1001);
+    let big = make_light_tree(dir.path(), "big", 1001);
     let small = make_tree(dir.path(), "small", 2);
 
     let without_continue = run(&["-r", path_str(&big), path_str(&small)], "big\n");
@@ -110,8 +122,8 @@ fn mixed_run_asks_continue_after_the_large_name() {
 fn total_over_the_limit_asks_the_name_of_the_largest_path() {
     let dir = tempfile::tempdir().unwrap();
     // each path is under the limit (602 and 501 objects), the run is over it (1103).
-    let big = make_tree(dir.path(), "big", 601);
-    let small = make_tree(dir.path(), "small", 500);
+    let big = make_light_tree(dir.path(), "big", 601);
+    let small = make_light_tree(dir.path(), "small", 500);
     let args = ["-r", path_str(&big), path_str(&small)];
 
     let wrong_name = run(&args, "small\ny\n");

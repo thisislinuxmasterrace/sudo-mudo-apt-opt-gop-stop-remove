@@ -1,6 +1,7 @@
 //! volume answers kept for the whole run, so the flash warning, the preview, the erase log and the
-//! advice ask each volume once. the medium tier is cheap; the detail tier may start slower tools and
-//! runs only when asked for.
+//! advice ask each volume once. on macos and windows the medium tier is cheap and the detail tier may
+//! start slower tools and runs only when asked for. linux keeps its topology probe here, which may
+//! start `zpool status`, so `--explain` builds it once per mount.
 
 use std::sync::{Mutex, PoisonError};
 

@@ -39,9 +39,31 @@ pub(crate) fn medium(path: &Path) -> Medium {
     block_dir(path).map_or(Medium::Unknown, |dir| medium_of(&dir, 0))
 }
 
+/// the medium of a mount. a btrfs volume over several devices has one only when every member
+/// reports the same.
 #[cfg(target_os = "linux")]
-pub(crate) fn medium_for_mount(mount: &super::mountinfo::Entry) -> Medium {
-    block_dir_for_mount(mount).map_or(Medium::Unknown, |dir| medium_of(&dir, 0))
+pub(crate) fn medium_for_mount(
+    mount: &super::mountinfo::Entry,
+    members: Option<&super::facts::BtrfsMembers>,
+) -> Medium {
+    match members {
+        Some(members) => medium_of_members(members.block_dirs()),
+        None => block_dir_for_mount(mount).map_or(Medium::Unknown, |dir| medium_of(&dir, 0)),
+    }
+}
+
+/// unknown when the member list is incomplete or the members do not agree.
+#[cfg(target_os = "linux")]
+fn medium_of_members(dirs: Option<Vec<PathBuf>>) -> Medium {
+    dirs.and_then(|dirs| agreed(dirs.iter().map(|dir| medium_of(dir, 0))))
+        .unwrap_or(Medium::Unknown)
+}
+
+/// the one answer that every item gives, `None` when they differ or there are none.
+#[cfg(target_os = "linux")]
+pub(super) fn agreed<T: PartialEq>(mut answers: impl Iterator<Item = T>) -> Option<T> {
+    let first = answers.next()?;
+    answers.all(|answer| answer == first).then_some(first)
 }
 
 #[cfg(target_os = "linux")]
@@ -222,6 +244,27 @@ mod tests {
         std::os::unix::fs::symlink(disk.join("sda1"), dm.join("slaves").join("sda1")).unwrap();
 
         assert_eq!(medium_of(&dm, 0), Medium::Flash);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn btrfs_members_give_a_medium_only_when_they_agree() {
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let flash = disk_with(first.path(), "0\n");
+        let spinning = disk_with(second.path(), "1\n");
+        assert_eq!(
+            medium_of_members(Some(vec![flash.clone(), flash.clone()])),
+            Medium::Flash
+        );
+        assert_eq!(
+            medium_of_members(Some(vec![spinning, flash])),
+            Medium::Unknown
+        );
+        assert_eq!(medium_of_members(Some(vec![])), Medium::Unknown);
+        // an incomplete member list is unknown, whatever the listed members say.
+        assert_eq!(medium_of_members(None), Medium::Unknown);
+        assert_eq!(agreed([1, 1, 1].into_iter()), Some(1));
+        assert_eq!(agreed([1, 2].into_iter()), None);
     }
 
     #[cfg(target_os = "linux")]

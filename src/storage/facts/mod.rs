@@ -12,7 +12,7 @@ mod windows;
 #[cfg(all(target_os = "linux", test))]
 pub(crate) use linux::DiscardStack;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{DiscardFacts, MountDiscard};
+pub(crate) use linux::{BtrfsMembers, DiscardFacts, MountDiscard};
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{Unguarded, is_dataless, without_materializing};
 
@@ -114,6 +114,10 @@ pub(crate) struct VolumeFacts {
     pub(crate) protection: Evidence<Protection>,
     #[cfg(target_os = "linux")]
     pub(crate) discard: linux::DiscardFacts,
+    /// a btrfs volume over more than one device: the medium and dm-crypt are taken from every
+    /// member, not from the mount source alone.
+    #[cfg(target_os = "linux")]
+    pub(crate) btrfs_members: Option<linux::BtrfsMembers>,
 }
 
 impl VolumeFacts {

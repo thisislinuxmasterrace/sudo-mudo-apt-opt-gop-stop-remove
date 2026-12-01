@@ -52,8 +52,8 @@ pub(crate) fn inspect(directory: &Directory) -> WipeVolumeFacts {
             .as_ref()
             .map_or((Medium::Unknown, Encryption::NotChecked, None), |entry| {
                 (
-                    storage::medium_for_mount(entry),
-                    storage::encryption_for_mount(entry),
+                    storage::medium_for_mount(entry, volume.btrfs_members.as_ref()),
+                    storage::encryption_for_mount(entry, volume.btrfs_members.as_ref()),
                     (Some(entry.fs_type.as_str()) == filesystem.as_deref())
                         .then_some(entry.options.as_str()),
                 )

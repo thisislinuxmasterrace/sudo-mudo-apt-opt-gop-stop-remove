@@ -217,20 +217,27 @@ impl Log {
             Some(&assessment.unattempted()), 0);
     }
 
-    /// records a file with no local data whose name was removed without writing anything.
+    /// records a file with no local data whose name was removed without writing anything. a
+    /// `warning` the erase gave for the file, such as the hard-link override, follows the detail.
     #[cfg(unix)]
     pub(crate) fn record_name_only(
         &self,
         path: &Path,
         size: u64,
+        warning: &str,
         assessment: &crate::assessment::Assessment,
     ) {
+        let detail = if warning.is_empty() {
+            NAME_ONLY_DETAIL.to_owned()
+        } else {
+            format!("{NAME_ONLY_DETAIL}; {warning}")
+        };
         self.record_assessed_with_passes(
             path,
             Kind::File,
             size,
             Outcome::Ok,
-            NAME_ONLY_DETAIL,
+            &detail,
             Some(&assessment.unattempted()),
             0,
         );

@@ -305,6 +305,42 @@ fn a_file_with_no_local_data_loses_only_its_name() {
     );
 }
 
+/// under root, the hard-link override warning stays in the line of a file that lost only its name.
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_file_with_no_local_data_keeps_the_override_warning() {
+    if !super::running_as_root() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_file(dir.path(), "data", b"linked");
+    fs::hard_link(&path, dir.path().join("other")).unwrap();
+    let memory = Memory::default();
+    let log = Log::new(Path::new("erase.log"), 3, Box::new(memory.clone()));
+    let opts = Options {
+        allow_protected: true,
+        ..options(3)
+    };
+    super::take_placeholders();
+
+    let result = crate::fault::with_failure("dataless", 1, 0, || {
+        super::erase_path(&path, &opts, &[], Some(&log))
+    });
+
+    assert!(!result.unwrap());
+    assert!(!path.exists());
+    assert_eq!(super::take_placeholders(), 1);
+    let text = memory.text();
+    assert!(text.contains("\"passes\":0,\"result\":\"ok\""), "{text}");
+    assert!(
+        text.contains(&format!(
+            "{}; hard-linked file under root, erased because --i-know-what-i-am-doing was given",
+            crate::log::NAME_ONLY_DETAIL
+        )),
+        "{text}"
+    );
+}
+
 /// runs `action` while every renamed entry reports the dataless flag, which only the kernel sets.
 #[cfg(unix)]
 fn with_dataless_flag<T>(action: impl FnOnce() -> T) -> T {

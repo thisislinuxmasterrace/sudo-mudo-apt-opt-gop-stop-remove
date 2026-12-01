@@ -142,7 +142,7 @@ fn erase_object(
         check_interrupted().and_then(|()| erase_entry(parent, name, st, shown, real, walk, opts));
     if matches!(handled, Ok(Handled::NameOnly)) {
         if let Some(log) = walk.log {
-            log.record_name_only(shown, size, &assessment);
+            log.record_name_only(shown, size, warning, &assessment);
         }
         return Ok(false);
     }

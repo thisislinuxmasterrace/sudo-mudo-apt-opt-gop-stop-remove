@@ -94,32 +94,48 @@ function Get-PlainEntries([string]$Path) {
     }
 }
 
-function Assert-Log([string]$Path, [hashtable]$Before, [string[]]$Removed, [int]$ExpectedErrors) {
+function Assert-Log([string]$Path, [hashtable]$Before, [string[]]$Removed, [int]$ExpectedErrors, [bool]$MayLackEnd) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'erase log is missing' }
     $content = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false, $true))
     $successful = @{}
     $seen = @{}
     $errors = 0
+    # schema 2: `start`, a `target` before the entries of each target, and `end` once the run returns
+    # its exit code. windows ends a run on a console close as soon as its handler returns, which can
+    # come before `end`, also after `interrupted:` was printed.
+    $types = @()
     if ($content.Length -ne 0) {
         if (-not $content.EndsWith("`n")) { throw 'erase log ends in a partial line' }
         foreach ($line in $content.Substring(0, $content.Length - 1).Split("`n")) {
             if ([string]::IsNullOrWhiteSpace($line)) { throw 'empty erase log line' }
             $record = ConvertFrom-Json -InputObject $line
-            if ($record.schema_version -ne 1 -or $null -eq $record.time -or -not $Before.ContainsKey($record.path) -or
-                $record.detail -isnot [string] -or $seen.ContainsKey($record.path) -or $record.kind -cne 'file' -or
-                $record.size -ne $Before[$record.path].Size -or $record.passes -ne 1) {
+            if ($record.schema_version -ne 2) { throw "unexpected erase log record: $line" }
+            $types += [string]$record.type
+            if ($record.type -cne 'entry') {
+                if ($record.type -cnotin @('start', 'target', 'end')) { throw "unexpected erase log record: $line" }
+                continue
+            }
+            if ($null -eq $record.time -or -not $Before.ContainsKey($record.path) -or
+                ($null -ne $record.detail -and $record.detail -isnot [string]) -or $seen.ContainsKey($record.path) -or
+                $record.kind -cne 'file' -or $record.size -ne $Before[$record.path].Size) {
                 throw "unexpected erase log record: $line"
             }
             $seen[$record.path] = $true
-            if ($record.result -ceq 'ok' -and $record.path -in $Removed) {
+            if ($record.result -ceq 'erased' -and $record.overwritten -eq $true -and $record.path -in $Removed) {
                 $successful[$record.path] = $true
-            } elseif ($ExpectedErrors -ne 0 -and $record.result -ceq 'error' -and
-                      $record.detail -ceq 'interrupted' -and $record.path -notin $Removed) {
+            } elseif ($ExpectedErrors -ne 0 -and $record.result -ceq 'failed' -and
+                      $record.detail -ceq 'interrupted' -and $null -eq $record.overwritten -and
+                      $record.path -notin $Removed) {
                 $errors++
             } else {
                 throw "erase log outcome disagrees with the fixture: $line"
             }
         }
+    }
+    $ends = @($types | Where-Object { $_ -ceq 'end' }).Count
+    if ($types.Count -eq 0 -or $types[0] -cne 'start' -or $ends -gt 1 -or
+        ($ends -eq 1 -and $types[-1] -cne 'end') -or (-not $MayLackEnd -and $ends -ne 1)) {
+        throw "erase log records are not start, targets, entries and end: $($types -join ',')"
     }
     if ($errors -gt 1 -or ($ExpectedErrors -ge 0 -and $errors -ne $ExpectedErrors) -or
         $successful.Count -ne $Removed.Count) {
@@ -280,7 +296,7 @@ function Invoke-Case([string]$Scenario, [string]$EventName, [int]$Iteration, [in
             $expectedErrors = if ($interruptMessage) {
                 [int]($output -notmatch 'not erased, the remaining paths were skipped')
             } elseif ($outcome -eq 'console') { -1 } else { 0 }
-            Assert-Log $log $before $removed $expectedErrors
+            Assert-Log $log $before $removed $expectedErrors ($outcome -eq 'console')
         }
         if ($outcome -in @('aborted', 'interrupted', 'diagnostic', 'console')) {
             $interruptedPairs["$Scenario/$EventName"] = $true

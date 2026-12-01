@@ -97,7 +97,11 @@ const EXIT_SECOND_SIGNAL: u8 = 130;
 // `--json` is looked for before anything else, so even the sudo refusal is a document.
 fn main() -> ExitCode {
     document::start(document::asked(std::env::args_os()));
-    document::finish(run())
+    let code = run();
+    // the log's `end` record carries the same outcome and exit code as the document; an `end` that
+    // cannot be written turns a finished run into an unfinished one.
+    let code = log::finish(code);
+    document::finish(code)
 }
 
 // the order of checks: sudo (1), the five words (2), every other usage error (2), the paths (1). so

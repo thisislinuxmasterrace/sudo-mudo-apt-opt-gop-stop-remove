@@ -25,15 +25,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::GitWorkTree => "git_work_tree",
-            Self::SyncFolder => "sync_folder",
-            Self::Trash => "trash",
-            Self::EditorBackup => "editor_backup",
-        }
-    }
-
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Self::GitWorkTree => {

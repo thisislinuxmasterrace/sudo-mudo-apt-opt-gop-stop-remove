@@ -69,8 +69,14 @@ fn an_emptied_lower_directory_is_removed_by_name() {
     assert!(!tree.exists());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     let text = memory.text();
-    assert!(record(&text, &sub).contains("\"result\":\"ok\""), "{text}");
-    assert!(record(&text, &tree).contains("\"result\":\"ok\""), "{text}");
+    assert!(
+        record(&text, &sub).contains("\"result\":\"removed\""),
+        "{text}"
+    );
+    assert!(
+        record(&text, &tree).contains("\"result\":\"removed\""),
+        "{text}"
+    );
 }
 
 #[test]
@@ -107,7 +113,7 @@ fn exdev_outside_an_overlay_keeps_the_directory_with_an_error() {
     assert_eq!(fs::read_dir(&sub).unwrap().count(), 0);
     let text = memory.text();
     assert!(
-        record(&text, &sub).contains("\"result\":\"error\""),
+        record(&text, &sub).contains("\"result\":\"failed\""),
         "{text}"
     );
 }
@@ -135,7 +141,7 @@ fn a_directory_swapped_before_the_removal_is_kept() {
     assert!(moved.is_dir());
     let text = memory.text();
     assert!(
-        record(&text, &sub).contains("entry changed while it was being erased"),
+        record(&text, &sub).contains("\"result\":\"failed\",\"overwritten\":false"),
         "{text}"
     );
 }
@@ -163,6 +169,6 @@ fn a_lower_directory_that_is_not_empty_is_kept() {
     assert!(!sub.join("file.txt").exists());
     let text = memory.text();
     let line = record(&text, &sub);
-    assert!(line.contains("\"result\":\"error\""), "{text}");
-    assert!(line.contains("not empty"), "{text}");
+    assert!(line.contains("\"result\":\"failed\""), "{text}");
+    assert!(line.contains("\"detail\":\"io\""), "{text}");
 }

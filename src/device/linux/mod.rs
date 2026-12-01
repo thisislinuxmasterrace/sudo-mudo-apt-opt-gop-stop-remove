@@ -19,7 +19,7 @@ use crate::cli::Cli;
 use crate::confirm::{self, NotConfirmed};
 use crate::document::{self, Code};
 use crate::erase::{self, Options};
-use crate::log::{Kind, Outcome};
+use crate::log::{self, Done, Kind};
 use crate::prompt;
 use crate::run::fail;
 use crate::ui::error::{Help, Message};
@@ -199,10 +199,18 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
     }
 
     let log_file = match &cli.log {
-        Some(path) => match crate::run::open_log(path, |log| check_open_log(path, log, &targets)) {
-            Ok(log) => Some(log),
-            Err(code) => return code,
-        },
+        Some(path) => {
+            let start = log::Start {
+                mode: document::Mode::Device.as_str(),
+                read_back: false,
+                paths,
+                volume: None,
+            };
+            match crate::run::open_log(path, &start, |log| check_open_log(path, log, &targets)) {
+                Ok(log) => Some(log),
+                Err(code) => return code,
+            }
+        }
         None => None,
     };
 
@@ -274,17 +282,39 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         } else {
             Kind::Device
         };
+        // the device's own record comes right before its entry, as the target of a file erase does.
+        if let Some(log) = &log_file {
+            log.target(&document::Target::device(
+                &target.shown,
+                target.partition,
+                facts.size,
+            ));
+            if log.failed() {
+                crate::ui::failure!("{NAME}: the log could not be written: {rest}");
+                // before the first device nothing has been written yet.
+                return ExitCode::from(if index == 0 {
+                    EXIT_STOPPED
+                } else {
+                    EXIT_INCOMPLETE
+                });
+            }
+        }
+        let entry = |done, overwritten, detail| log::Entry {
+            path: &target.shown,
+            kind,
+            size: facts.size,
+            done,
+            overwritten,
+            read_back: None,
+            name_at_reboot: false,
+            detail,
+        };
         let mut buf = match fault_io!("device_buffer", buffer_for(facts.logical_block)) {
             Ok(buf) => buf,
             Err(err) => {
                 if let Some(log) = &log_file {
-                    log.record(
-                        &target.shown,
-                        kind,
-                        facts.size,
-                        Outcome::Error,
-                        &err.to_string(),
-                    );
+                    let code = Code::of_io(&err, Code::Io).as_str();
+                    log.entry(&entry(Done::Failed, Some(false), Some(code)));
                 }
                 fail(
                     Code::of_io(&err, Code::Io),
@@ -304,7 +334,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         match overwrite(file, facts.size, buf.as_mut_slice(), opts) {
             Ok(()) => {
                 if let Some(log) = &log_file {
-                    log.record(&target.shown, kind, facts.size, Outcome::Ok, "");
+                    log.entry(&entry(Done::Erased, Some(true), None));
                 }
                 document::set_result(
                     index,
@@ -318,7 +348,8 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {
                 if let Some(log) = &log_file {
-                    log.record_interrupted(&target.shown, kind, facts.size);
+                    let interrupted = Some(Code::Interrupted.as_str());
+                    log.interrupted_entry(&entry(Done::Failed, None, interrupted));
                 }
                 failed_device(index);
                 interrupted(
@@ -331,13 +362,8 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
             }
             Err(err) => {
                 if let Some(log) = &log_file {
-                    log.record(
-                        &target.shown,
-                        kind,
-                        facts.size,
-                        Outcome::Error,
-                        &err.to_string(),
-                    );
+                    let code = Code::of_io(&err, Code::Io).as_str();
+                    log.entry(&entry(Done::Failed, None, Some(code)));
                 }
                 failed_device(index);
                 fail(

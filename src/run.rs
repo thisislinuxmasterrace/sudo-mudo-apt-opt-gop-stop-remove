@@ -9,6 +9,7 @@ pub use free_space::run_wipe_free;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use crate::card::{Card, Mode, layout::Line};
 use crate::cli::Cli;
@@ -186,9 +187,15 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         &cli.exclude,
         cli.dry_run && cli.log.is_some(),
     );
+    // the log's target records repeat the document's targets, from the same reports as the card.
+    let planned = if cli.json || (cli.log.is_some() && !cli.dry_run) {
+        document_targets(&card)
+    } else {
+        Vec::new()
+    };
     if cli.json {
         document::set_targets(
-            document_targets(&card),
+            planned.clone(),
             Some(document::Totals::of(paths.len(), &preview::total(&parts))),
         );
     }
@@ -233,8 +240,14 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         return NotConfirmed::Interrupted.stop();
     }
 
+    let start = log::Start {
+        mode: document::Mode::Erase.as_str(),
+        read_back: cli.read_back,
+        paths,
+        volume: None,
+    };
     let log_file = match &cli.log {
-        Some(log_path) => match open_log(log_path, |log| {
+        Some(log_path) => match open_log(log_path, &start, |log| {
             log.check_open_location(
                 paths,
                 #[cfg(unix)]
@@ -251,13 +264,27 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     let mut kept = 0;
     for (index, path) in paths.iter().enumerate() {
         if log_file.as_ref().is_some_and(|log| log.failed()) {
-            crate::ui::print_error(&refusal::during(
-                "the log could not be written: the remaining paths were not erased",
-            ));
+            log_stopped_run();
             break;
         }
         if erase::interrupted() {
             return interrupted_before(index, path);
+        }
+        // the target's record goes before its entries.
+        if let Some(log) = &log_file
+            && let Some(target) = planned.get(index)
+        {
+            log.target(target);
+            if log.failed() {
+                // before the first target nothing has changed yet, so the run stops like a log
+                // that could not be created (exit code 1).
+                if index == 0 {
+                    crate::ui::print_error(&refusal::during("the log could not be written"));
+                    return stopped();
+                }
+                log_stopped_run();
+                break;
+            }
         }
         if cli.verbose {
             crate::ui::message!(info, "erasing {} (1 pass)", shown(path));
@@ -271,10 +298,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             &selected[index],
             opts,
             &cli.exclude,
-            log_file.as_ref(),
+            log_file.as_deref(),
         );
         #[cfg(not(unix))]
-        let result = erase::erase_path(path, opts, &cli.exclude, log_file.as_ref());
+        let result = erase::erase_path(path, opts, &cli.exclude, log_file.as_deref());
         let changed = erase::take_changed();
         // a target that an interrupt stopped before any change keeps a null result.
         let untouched = !changed
@@ -344,6 +371,13 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     }
 }
 
+/// a log record failed after an earlier target was erased.
+fn log_stopped_run() {
+    crate::ui::print_error(&refusal::during(
+        "the log could not be written: the remaining paths were not erased",
+    ));
+}
+
 /// the json result of the target at `index`, from what its erase counted. with read-back, a file
 /// kept because its bytes differed is one of the errors this target recorded.
 fn record_result(index: usize, read_back: bool, errors_before: usize) {
@@ -392,11 +426,14 @@ pub fn start_interrupt_guard() -> Result<erase::InterruptGuard, ExitCode> {
 }
 
 /// creates the `--log` file once the erase is confirmed. the note comes first: the log holds names.
-/// the location is checked again once the file exists; if the check fails, the new file is removed.
+/// the location is checked again once the file exists, then the `start` record is written; if
+/// either fails, the new file is removed and nothing was changed (exit code 1). the log stays open
+/// for the `end` record that `log::finish` writes.
 pub fn open_log(
     path: &Path,
+    start: &log::Start<'_>,
     check_location: impl FnOnce(&log::Log) -> Result<(), Refusal>,
-) -> Result<log::Log, ExitCode> {
+) -> Result<Rc<log::Log>, ExitCode> {
     if cfg!(unix) {
         crate::ui::message!(
             warning,
@@ -422,6 +459,25 @@ pub fn open_log(
         fail(err.code, Some(path), &err);
         return Err(ExitCode::from(EXIT_STOPPED));
     }
+    if let Err(err) = created.start(start) {
+        let removed = if created.discard().is_ok() {
+            ""
+        } else {
+            "; the file is left in place"
+        };
+        fail(
+            Code::LogCreateFailed,
+            Some(path),
+            format!(
+                "{}: could not write the log: {err}{removed}",
+                crate::ui::shown(path),
+                err = crate::ui::error_reason(&err)
+            ),
+        );
+        return Err(ExitCode::from(EXIT_STOPPED));
+    }
+    let created = Rc::new(created);
+    log::keep_open(Rc::clone(&created));
     Ok(created)
 }
 
@@ -446,7 +502,9 @@ mod tests {
         #[cfg(windows)]
         let denied = windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32;
         let result = crate::fault::with_failure("open", 1, denied, || {
-            open_log(&log_path, |_| panic!("a failed open has no location"))
+            open_log(&log_path, &start(&[]), |_| {
+                panic!("a failed open has no location")
+            })
         });
 
         assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
@@ -472,7 +530,8 @@ mod tests {
             )
         };
         let mut rechecked = false;
-        let result = open_log(&log_path, |created| {
+        let targets = [target.clone()];
+        let result = open_log(&log_path, &start(&targets), |created| {
             rechecked = true;
             assert!(log_path.is_file());
             let error = check(created).unwrap_err();
@@ -488,8 +547,44 @@ mod tests {
         assert!(rechecked);
         assert!(!log_path.exists());
         let accepted = dir.path().join("erase.log");
-        drop(open_log(&accepted, check).unwrap());
+        drop(open_log(&accepted, &start(&targets), check).unwrap());
         assert!(accepted.is_file());
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep this file");
+        // the accepted log starts with its `start` record, and nothing else is written yet.
+        let text = std::fs::read_to_string(&accepted).unwrap();
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.starts_with("{\"schema_version\":2,\"type\":\"start\","));
+    }
+
+    #[test]
+    fn a_log_that_cannot_take_its_start_record_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("erase.log");
+        // the first write of the new file fails, the way a full disk does.
+        let result = crate::fault::with_failure("log_write", 1, disk_full(), || {
+            open_log(&log_path, &start(&[]), |_| Ok(()))
+        });
+
+        assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
+        assert!(!log_path.exists());
+    }
+
+    fn start(paths: &[PathBuf]) -> log::Start<'_> {
+        log::Start {
+            mode: "erase",
+            read_back: false,
+            paths,
+            volume: None,
+        }
+    }
+
+    #[cfg(unix)]
+    fn disk_full() -> i32 {
+        libc::ENOSPC
+    }
+
+    #[cfg(windows)]
+    fn disk_full() -> i32 {
+        windows_sys::Win32::Foundation::ERROR_DISK_FULL as i32
     }
 }

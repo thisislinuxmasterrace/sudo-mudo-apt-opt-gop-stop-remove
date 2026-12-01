@@ -166,9 +166,15 @@ try {
         Show-Result $Name $result
         $holderExited = $holder.WaitForExit(10000)
         $gone = -not (Test-Path -LiteralPath $file)
-        $record = Get-Content -LiteralPath $log -Raw -Encoding utf8 | ConvertFrom-Json
-        $logOk = $record.path -ceq $expectedPath -and $record.result -ceq 'ok' -and
-            $record.kind -ceq 'file' -and $record.verdict -ceq 'weak'
+        # schema 2: the target record carries the verdict, the entry what was done to the file.
+        $records = @(Get-Content -LiteralPath $log -Encoding utf8 | ForEach-Object { $_ | ConvertFrom-Json })
+        $target = @($records | Where-Object { $_.type -ceq 'target' })
+        $entry = @($records | Where-Object { $_.type -ceq 'entry' })
+        $end = @($records | Where-Object { $_.type -ceq 'end' })
+        $logOk = $target.Count -eq 1 -and $null -ne $target[0].verdict.level -and
+            $entry.Count -eq 1 -and $entry[0].path -ceq $expectedPath -and $entry[0].result -ceq 'erased' -and
+            $entry[0].kind -ceq 'file' -and $entry[0].read_back -ceq 'match' -and
+            $end.Count -eq 1 -and $end[0].exit_code -eq 0
         if ($result.ExitCode -eq 0 -and $gone -and $holderExited -and $logOk) {
             Add-Result $Name 'PASS' 'exit 0, file removed, holder exited, log matches'
         } else {

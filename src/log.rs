@@ -1,73 +1,24 @@
-//! `--log`: one json line per object the erase handles. file contents are never written here.
+//! `--log`: json lines, schema version 2. a `start` record, then for each target a `target` record
+//! with its assessment followed by one `entry` per object the erase handles, and an `end` record
+//! once the run has its exit code. a log without `end` belongs to a process that was killed or
+//! crashed. file contents are never written here.
 
 use std::cell::{Cell, RefCell};
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::ExitCode;
+use std::rc::Rc;
 
 use crate::document::{Code, Refusal};
-use crate::json;
 
 mod opened;
+mod record;
 
-/// the detail of a file with no local data: only its name was removed.
-#[cfg(unix)]
-pub(crate) const NAME_ONLY_DETAIL: &str = "cloud placeholder with no local data: name removed, nothing overwritten; the cloud copy is not erased";
-
-/// the kind of object a line is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    File,
-    Dir,
-    Link,
-    /// fifos, sockets and devices, and entries that could not be inspected.
-    Other,
-    /// a whole disk erased as a block device (linux only for now).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    Device,
-    /// a partition erased as a block device (linux only for now).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    Partition,
-}
-
-impl Kind {
-    fn name(self) -> &'static str {
-        match self {
-            Kind::File => "file",
-            Kind::Dir => "dir",
-            Kind::Link => "link",
-            Kind::Other => "other",
-            Kind::Device => "device",
-            Kind::Partition => "partition",
-        }
-    }
-}
-
-/// what the erase did with the object.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    Ok,
-    Error,
-    Skipped,
-    Kept,
-    Refused,
-}
-
-impl Outcome {
-    fn name(self) -> &'static str {
-        match self {
-            Outcome::Ok => "ok",
-            Outcome::Error => "error",
-            Outcome::Skipped => "skipped",
-            Outcome::Kept => "kept",
-            Outcome::Refused => "refused",
-        }
-    }
-}
+use record::Totals;
+pub(crate) use record::{Counts, Done, Entry, Kind, ReadBack, Start};
 
 /// where the lines go: a file in a run, memory in the tests.
 pub(crate) trait Sink: Write {
@@ -105,6 +56,39 @@ pub struct Log {
     len: Cell<u64>,
     failed: Cell<bool>,
     interrupted: Cell<bool>,
+    /// whether files are read back, from the `start` record.
+    read_back: Cell<bool>,
+    /// a free-space run: its `end` gives the bytes written instead of the entry counts.
+    free_space: Cell<bool>,
+    counts: Cell<Counts>,
+    written: Cell<Option<u64>>,
+}
+
+thread_local! {
+    /// the log of this run once its `start` is written, so that `finish` writes its `end` whichever
+    /// way the run returns. the run and its erase share one thread.
+    static OPEN: RefCell<Option<Rc<Log>>> = const { RefCell::new(None) };
+}
+
+/// makes `log` the log whose `end` record `finish` writes.
+pub(crate) fn keep_open(log: Rc<Log>) {
+    OPEN.set(Some(log));
+}
+
+/// writes the `end` record of the open log, if there is one, with the run's exit code. a process
+/// that is killed never gets here, so its log has no `end`. returns the exit code of the run: a
+/// finished run whose `end` could not be written is not finished (exit code 4), while a run that
+/// stopped with nothing changed keeps its code.
+pub(crate) fn finish(code: ExitCode) -> ExitCode {
+    let Some(log) = OPEN.take() else {
+        return code;
+    };
+    let (outcome, number) = crate::document::outcome(code);
+    if log.end(outcome, number) || number != crate::EXIT_DONE {
+        code
+    } else {
+        ExitCode::from(crate::EXIT_INCOMPLETE)
+    }
 }
 
 impl Log {
@@ -128,12 +112,21 @@ impl Log {
             len: Cell::new(0),
             failed: Cell::new(false),
             interrupted: Cell::new(false),
+            read_back: Cell::new(false),
+            free_space: Cell::new(false),
+            counts: Cell::new(Counts::default()),
+            written: Cell::new(None),
         }
     }
 
     /// true once a line could not be written. the erase then stops, so nothing is erased without its log.
     pub fn failed(&self) -> bool {
         self.failed.get()
+    }
+
+    /// whether the run reads files back, as its `start` record says.
+    pub(crate) fn read_back(&self) -> bool {
+        self.read_back.get()
     }
 
     /// runs `check` on the open log file, so a check of where the log is sees the file that was created.
@@ -176,128 +169,99 @@ impl Log {
         check_directory_chain(&crate::ui::shown(&self.path), &chain, targets, identify)
     }
 
-    /// appends one line and flushes it, so the lines written so far survive the process being killed.
-    /// `detail` is the error or warning text, empty when there is none. the first write error is
-    /// reported, the partly written line is cut off, and the log takes no more lines.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub fn record(&self, path: &Path, kind: Kind, size: u64, outcome: Outcome, detail: &str) {
-        self.record_assessed(path, kind, size, outcome, detail, None);
+    /// writes the `start` record, before anything is changed. its error is the caller's to report:
+    /// a log that cannot take its first line was never usable, so the run stops with nothing changed.
+    pub(crate) fn start(&self, start: &Start<'_>) -> io::Result<()> {
+        self.read_back.set(start.read_back);
+        self.free_space.set(start.volume.is_some());
+        self.write(&record::start(start, &record::run_id()))
     }
 
-    pub(crate) fn record_assessed(
-        &self,
-        path: &Path,
-        kind: Kind,
-        size: u64,
-        outcome: Outcome,
-        detail: &str,
-        assessment: Option<&crate::assessment::Assessment>,
-    ) {
-        // the schema 1 field stays until the log moves to schema 2: one pass for what is written.
-        let passes = u32::from(matches!(kind, Kind::File | Kind::Device | Kind::Partition));
-        self.record_assessed_with_passes(path, kind, size, outcome, detail, assessment, passes);
+    /// writes the `target` record of the target the run is about to erase: the fields of its json
+    /// document target, without the result.
+    pub(crate) fn target(&self, target: &crate::document::Target) {
+        self.write_or_stop(&record::target(target.fields()));
     }
 
-    /// records a redundant internal name without claiming that its data was overwritten.
-    #[cfg(unix)]
-    pub(crate) fn record_unlinked(
-        &self,
-        path: &Path,
-        size: u64,
-        assessment: &crate::assessment::Assessment,
-    ) {
-        self.record_assessed_with_passes(path, Kind::File, size, Outcome::Ok,
-            "internal hard link removed; not overwritten here; remaining name scheduled for overwrite",
-            Some(&assessment.unattempted()), 0);
+    /// appends one `entry` record and flushes it, so the lines written so far survive the process
+    /// being killed. the first write error is reported, the partly written line is cut off, and the
+    /// log takes no more lines.
+    pub(crate) fn entry(&self, entry: &Entry<'_>) {
+        let mut counts = self.counts.get();
+        counts.add(entry.done);
+        self.counts.set(counts);
+        self.write_or_stop(&record::entry(entry));
     }
 
-    /// records a file with no local data whose name was removed without writing anything. a
-    /// `warning` the erase gave for the file, such as the hard-link override, follows the detail.
-    #[cfg(unix)]
-    pub(crate) fn record_name_only(
-        &self,
-        path: &Path,
-        size: u64,
-        warning: &str,
-        assessment: &crate::assessment::Assessment,
-    ) {
-        let detail = if warning.is_empty() {
-            NAME_ONLY_DETAIL.to_owned()
+    /// writes the entry of the object an interrupt stopped. only the first one is written: the
+    /// directories above it are stopped by the same interrupt, and their lines would repeat it.
+    pub(crate) fn interrupted_entry(&self, entry: &Entry<'_>) {
+        if !self.interrupted.replace(true) {
+            self.entry(entry);
+        }
+    }
+
+    /// the bytes a free-space fill wrote, for its `end` record.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn set_written(&self, written: u64) {
+        self.written.set(Some(written));
+    }
+
+    /// writes the `end` record; false when it could not be written, or an earlier line failed.
+    fn end(&self, outcome: &str, exit_code: u8) -> bool {
+        let totals = if self.free_space.get() {
+            Totals::Written(self.written.get())
         } else {
-            format!("{NAME_ONLY_DETAIL}; {warning}")
+            Totals::Entries(self.counts.get())
         };
-        self.record_assessed_with_passes(
-            path,
-            Kind::File,
-            size,
-            Outcome::Ok,
-            &detail,
-            Some(&assessment.unattempted()),
-            0,
-        );
+        self.write_or_stop(&record::end(outcome, exit_code, totals));
+        !self.failed.get()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn record_assessed_with_passes(
-        &self,
-        path: &Path,
-        kind: Kind,
-        size: u64,
-        outcome: Outcome,
-        detail: &str,
-        assessment: Option<&crate::assessment::Assessment>,
-        passes: u32,
-    ) {
+    /// a failed write is reported once, as an error of the run (exit code 4 when the erase stops).
+    fn write_or_stop(&self, line: &str) {
         if self.failed.get() {
             return;
         }
-        let mut line = line(path, kind, size, passes, outcome, detail);
-        if let Some(assessment) = assessment {
-            line.truncate(line.len() - 2);
-            assessment.write_fields(&mut line);
-            line.push_str("}\n");
+        if let Err((err, cut)) = self.write_line(line) {
+            let note = if cut {
+                ""
+            } else {
+                "; the last line may be partly written"
+            };
+            let text = format!(
+                "could not write the log {}: {err}{note}",
+                crate::ui::shown(&self.path),
+                err = crate::ui::error_reason(&err)
+            );
+            crate::ui::failure!("{}: {text}", crate::NAME);
+            crate::document::error(Code::LogWriteFailed, Some(&self.path), text);
+        }
+    }
+
+    fn write(&self, line: &str) -> io::Result<()> {
+        self.write_line(line).map_err(|(err, _)| err)
+    }
+
+    /// appends `line`. on an error the log takes no more lines, and the partly written line is cut
+    /// off; the flag says whether that worked.
+    fn write_line(&self, line: &str) -> Result<(), (io::Error, bool)> {
+        if self.failed.get() {
+            return Err((io::Error::other("an earlier line failed"), true));
         }
         let mut sink = self.sink.borrow_mut();
-        match sink.write_all(line.as_bytes()).and_then(|()| sink.flush()) {
+        let written = sink.write_all(line.as_bytes()).and_then(|()| sink.flush());
+        match fault_io!("log_write", written) {
             Ok(()) => {
                 let line_len = u64::try_from(line.len()).unwrap_or(u64::MAX);
                 self.len.set(self.len.get().saturating_add(line_len));
+                Ok(())
             }
             Err(err) => {
                 self.failed.set(true);
-                let cut = sink.cut_to(self.len.get());
-                let note = if cut.is_ok() {
-                    ""
-                } else {
-                    "; the last line may be partly written"
-                };
-                let text = format!(
-                    "could not write the log {}: {err}{note}",
-                    crate::ui::shown(&self.path),
-                    err = crate::ui::error_reason(&err)
-                );
-                crate::ui::failure!("{}: {text}", crate::NAME);
-                crate::document::error(Code::LogWriteFailed, Some(&self.path), text);
+                let cut = sink.cut_to(self.len.get()).is_ok();
+                Err((err, cut))
             }
-        }
-    }
-
-    /// writes the line of the object an interrupt stopped. only the first one is written: the
-    /// directories above it are stopped by the same interrupt, and their lines would repeat it.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub fn record_interrupted(&self, path: &Path, kind: Kind, size: u64) {
-        self.record_interrupted_assessed(path, kind, size, None);
-    }
-
-    pub(crate) fn record_interrupted_assessed(
-        &self,
-        path: &Path,
-        kind: Kind,
-        size: u64,
-        assessment: Option<&crate::assessment::Assessment>,
-    ) {
-        if !self.interrupted.replace(true) {
-            self.record_assessed(path, kind, size, Outcome::Error, "interrupted", assessment);
         }
     }
 }
@@ -402,62 +366,6 @@ fn identity(_path: &Path) -> io::Result<Identity> {
     ))
 }
 
-fn line(path: &Path, kind: Kind, size: u64, passes: u32, outcome: Outcome, detail: &str) -> String {
-    let mut out = String::from("{");
-    json::push_schema_version(&mut out);
-    out.push_str("\"time\":");
-    json::push_str(&mut out, &rfc3339_utc(now_secs()));
-    out.push(',');
-    json::push_path_fields(&mut out, path);
-    out.push_str(",\"kind\":");
-    json::push_str(&mut out, kind.name());
-    out.push_str(",\"size\":");
-    json::push_u64(&mut out, size);
-    out.push_str(",\"passes\":");
-    json::push_u64(&mut out, u64::from(passes));
-    out.push_str(",\"result\":");
-    json::push_str(&mut out, outcome.name());
-    out.push_str(",\"detail\":");
-    json::push_str(&mut out, detail);
-    out.push_str("}\n");
-    out
-}
-
-/// seconds since the epoch. a clock before 1970 counts as 0, so it is written as 1970-01-01T00:00:00Z.
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
-}
-
-/// RFC 3339 in UTC with whole seconds, such as `2023-11-14T22:13:20Z`.
-fn rfc3339_utc(secs: u64) -> String {
-    let (year, month, day) = civil_from_days((secs / 86_400) as i64);
-    let rest = secs % 86_400;
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3_600,
-        rest % 3_600 / 60,
-        rest % 60
-    )
-}
-
-/// year, month and day (proleptic gregorian) of a day count since 1970-01-01. this is the
-/// days-from-civil algorithm run backwards: the era is 400 years, so leap days are exact.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    // march is month 0, so the year changes after february.
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month as u32, day as u32)
-}
-
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::cell::{Cell, RefCell};
@@ -473,6 +381,15 @@ pub(crate) mod test_support {
     impl Memory {
         pub(crate) fn text(&self) -> String {
             String::from_utf8(self.0.borrow().clone()).unwrap()
+        }
+
+        /// the records of one type, parsed.
+        pub(crate) fn records(&self, kind: &str) -> Vec<serde_json::Value> {
+            self.text()
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .filter(|record| record["type"] == kind)
+                .collect()
         }
     }
 

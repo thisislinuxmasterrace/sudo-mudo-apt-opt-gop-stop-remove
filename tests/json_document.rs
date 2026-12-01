@@ -300,9 +300,10 @@ fn an_entry_that_is_kept_makes_the_run_incomplete() {
     let document = parsed(&out);
     assert_eq!(document["outcome"], "incomplete");
     let result = &document["targets"][0]["result"];
-    // the fifo is refused, and the directory that holds it cannot be removed.
+    // the fifo is refused, and the directory that holds it is kept.
     assert_eq!(result["erased"], 1, "{document}");
-    assert_eq!(result["failed"], 2, "{document}");
+    assert_eq!(result["failed"], 1, "{document}");
+    assert_eq!(result["kept"], 1, "{document}");
     assert_eq!(error_codes(&document), ["special_file"]);
     assert_eq!(document["errors"][0]["path"], path_str(&pipe), "{document}");
     // the error lines are still printed; the rest of stderr is the document's.
@@ -318,8 +319,11 @@ fn a_log_that_cannot_be_written_is_an_error_of_the_document() {
     let tree = make_tree(dir.path(), "tree", 40);
     let log = dir.path().join("erase.log");
 
-    let out =
-        run_with_one_block_file_limit(&["-rf", "--json", "--log", path_str(&log), path_str(&tree)]);
+    // room for the start and target records and a few entries, not for all forty.
+    let out = run_with_file_limit(
+        8,
+        &["-rf", "--json", "--log", path_str(&log), path_str(&tree)],
+    );
 
     assert_exit(&out, 4);
     let document = parsed(&out);
@@ -328,6 +332,39 @@ fn a_log_that_cannot_be_written_is_an_error_of_the_document() {
         error_codes(&document).contains(&"log_write_failed".to_owned()),
         "{document}"
     );
+}
+
+/// a log that takes its start but not the first target record stops before anything is erased.
+#[cfg(unix)]
+#[test]
+fn a_log_that_cannot_take_the_first_target_stops_with_nothing_changed() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let tree = make_tree(dir.path(), "tree", 3);
+    let log = dir.path().join("erase.log");
+
+    let out =
+        run_with_one_block_file_limit(&["-rf", "--json", "--log", path_str(&log), path_str(&tree)]);
+
+    assert_exit(&out, 1);
+    assert_eq!(fs::read_dir(&tree).unwrap().count(), 3);
+    let document = parsed(&out);
+    assert_eq!(document["outcome"], "refused");
+    assert!(
+        error_codes(&document).contains(&"log_write_failed".to_owned()),
+        "{document}"
+    );
+    // stderr keeps only errors with --json; that nothing was erased is left to the document.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("error: the log could not be written"),
+        "{stderr}"
+    );
+    // the start record stays, the cut target record does not.
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains("\"type\":\"start\""), "{text}");
 }
 
 #[test]

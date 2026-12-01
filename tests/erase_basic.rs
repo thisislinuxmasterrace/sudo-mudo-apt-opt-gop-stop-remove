@@ -171,6 +171,7 @@ fn relative_path_sees_a_sync_folder_above_the_current_directory() {
     );
     assert_exit(&erased, 0);
     assert!(!file.exists());
-    let record = fs::read_to_string(log).unwrap();
-    assert!(record.contains("\"kind\":\"sync_folder\""), "{record}");
+    // the log's target record finds the same sync folder from the relative path.
+    let target = &log_records_of(&log, "target")[0];
+    assert_eq!(target["copies"][0], *copy, "{target}");
 }

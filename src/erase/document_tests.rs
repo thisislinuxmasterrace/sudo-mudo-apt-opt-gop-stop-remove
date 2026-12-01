@@ -88,8 +88,9 @@ fn an_entry_whose_read_back_differs_counts_as_a_mismatch() {
     let document = erase_with_json(&tree, true);
 
     let result = &document["targets"][0]["result"];
-    // the kept file and the directory that still holds it.
-    assert_eq!(result["failed"], 2, "{document}");
+    // the file failed; the directory that still holds it is kept.
+    assert_eq!(result["failed"], 1, "{document}");
+    assert_eq!(result["kept"], 1, "{document}");
     assert_eq!(
         result["read_back"],
         serde_json::json!({"match": 0, "mismatch": 1}),

@@ -37,7 +37,8 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    fn as_str(self) -> &'static str {
+    /// the `mode` value, also written in the `start` record of the log.
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
             Self::Erase => "erase",
@@ -275,6 +276,17 @@ pub(crate) fn finish(code: ExitCode) -> ExitCode {
         let _ = writeln!(std::io::stdout().lock(), "{line}");
     }
     code
+}
+
+/// the `outcome` and the number of an exit code, as the document gives them: the log's `end`
+/// record says the same.
+pub(crate) fn outcome(code: ExitCode) -> (&'static str, u8) {
+    let number = number(code);
+    let document = document();
+    (
+        Outcome::of(number, document.dry_run, document.interrupted).as_str(),
+        number,
+    )
 }
 
 /// the document as `finish` prints it, for the tests that run an erase in a process of their own.

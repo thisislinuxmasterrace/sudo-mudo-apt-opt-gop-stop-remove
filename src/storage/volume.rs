@@ -47,17 +47,4 @@ impl VolumeView {
         snapshot_kind: SnapshotKind::Local,
         protection: None,
     };
-
-    /// the json value of `facts.volume.protection`. off means key protection is reported off,
-    /// not that the data is plaintext.
-    #[cfg(any(target_os = "macos", windows, test))]
-    pub(crate) fn protection_str(&self) -> &'static str {
-        match self.protection {
-            Some((VolumeEncryption::FileVault, Protection::Enabled)) => "filevault_on",
-            Some((VolumeEncryption::FileVault, Protection::Disabled)) => "filevault_off",
-            Some((VolumeEncryption::BitLocker, Protection::Enabled)) => "bitlocker_on",
-            Some((VolumeEncryption::BitLocker, Protection::Disabled)) => "bitlocker_off",
-            None => "unknown",
-        }
-    }
 }

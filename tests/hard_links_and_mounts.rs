@@ -186,26 +186,26 @@ fn cargo_style_internal_hard_links_are_erased_recursively() {
     observer.read_to_end(&mut contents).unwrap();
     assert_eq!(contents.len(), b"sensitive data".len());
     assert_ne!(contents, b"sensitive data");
-    let records = fs::read_to_string(log).unwrap();
-    assert_eq!(
-        records
-            .matches("internal hard link removed; not overwritten here")
-            .count(),
-        2
-    );
-    for line in records
-        .lines()
-        .filter(|line| line.contains("internal hard link removed"))
-    {
-        assert!(line.contains("\"passes\":0"), "{line}");
+    let files: Vec<_> = log_records_of(&log, "entry")
+        .into_iter()
+        .filter(|entry| entry["kind"] == "file")
+        .collect();
+    let unlinked: Vec<_> = files
+        .iter()
+        .filter(|entry| entry["detail"] == "internal_hard_link")
+        .collect();
+    assert_eq!(unlinked.len(), 2, "{files:?}");
+    for entry in unlinked {
+        assert_eq!(entry["result"], "removed", "{entry}");
+        assert_eq!(entry["overwritten"], false, "{entry}");
     }
-    assert_eq!(
-        records
-            .lines()
-            .filter(|line| line.contains("\"kind\":\"file\"") && line.contains("\"passes\":1"))
-            .count(),
-        1
-    );
+    let written: Vec<_> = files
+        .iter()
+        .filter(|entry| entry["overwritten"] == true)
+        .collect();
+    assert_eq!(written.len(), 1, "{files:?}");
+    assert_eq!(written[0]["result"], "erased");
+    assert_eq!(written[0]["read_back"], "match");
 }
 
 #[test]

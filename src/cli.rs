@@ -104,8 +104,9 @@ pub struct Cli {
 
     /// record every erased object in FILE as json lines; FILE must not exist
     ///
-    /// one object per line: time, path, kind, size, passes (1 for a written file), result and
-    /// assessment. no file contents. a record, not proof of erasure.
+    /// a start record, one target record per target with its verdict and copies, one entry per
+    /// object (path, kind, size, result, overwritten, read_back, detail) and an end record with the
+    /// exit code. no file contents. a record, not proof of erasure.
     #[arg(
         long,
         value_name = "FILE",

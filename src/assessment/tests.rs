@@ -7,12 +7,7 @@ fn file_and_directory_are_weak_and_report_unknowns() {
     std::fs::write(&file, b"data").unwrap();
     let file_assessment = Assessment::for_path(&file, &std::fs::symlink_metadata(&file).unwrap());
     assert!(file_assessment.line().starts_with("weak:"));
-    let mut fields = String::new();
-    file_assessment.write_fields(&mut fields);
-    // the value depends on the filesystem under the temporary directory.
-    assert!(fields.contains("\"compression\":\""));
-    assert!(fields.contains("\"snapshots\":\"unknown\""));
-    assert!(fields.contains("\"other_copies\":\"none_found\",\"copies\":[]"));
+    assert_eq!(file_assessment.copies, Some(Vec::new()));
     assert!(file_assessment.line().contains("others may exist"));
     let directory =
         Assessment::for_path(dir.path(), &std::fs::symlink_metadata(dir.path()).unwrap());
@@ -56,12 +51,6 @@ fn unreadable_object_is_unknown() {
 
 const PLACEHOLDER_REASON: &str = "placeholder flag reported";
 
-/// the end of `facts`: macos and windows add the volume facts as the last key.
-#[cfg(any(target_os = "macos", windows))]
-const FACTS_END: &str = ",\"volume\":{\"snapshots\":null,\"protection\":\"unknown\"}}";
-#[cfg(not(any(target_os = "macos", windows)))]
-const FACTS_END: &str = "}";
-
 fn local_file() -> Assessment {
     Assessment::from_facts(
         Some("apfs".to_owned()),
@@ -75,53 +64,27 @@ fn local_file() -> Assessment {
 }
 
 #[test]
-fn no_placeholder_flag_adds_no_field_and_no_reason() {
+fn no_placeholder_flag_adds_no_reason() {
     let assessment = local_file().with_placeholder(storage::PlaceholderFlags::default());
-    let mut fields = String::new();
-    assessment.write_fields(&mut fields);
-    assert!(!fields.contains("placeholder"), "{fields}");
-    assert!(
-        fields.ends_with(&format!("\"copies\":[]{FACTS_END}")),
-        "{fields}"
-    );
+    assert!(!assessment.line().contains(PLACEHOLDER_REASON));
     assert_eq!(assessment, local_file());
 }
 
 #[test]
-fn placeholder_flags_are_listed_in_fixed_order_with_one_reason() {
+fn placeholder_flags_are_kept_with_one_reason() {
     let flags = storage::PlaceholderFlags {
         offline: true,
         recall_on_data_access: true,
         ..storage::PlaceholderFlags::default()
     };
     let assessment = local_file().with_placeholder(flags);
-    let mut fields = String::new();
-    assessment.write_fields(&mut fields);
-    assert!(
-        fields.ends_with(&format!(
-            "\"copies\":[],\"placeholder\":[\"recall_on_data_access\",\"offline\"]{FACTS_END}"
-        )),
-        "{fields}"
-    );
     assert_eq!(assessment.line().matches(PLACEHOLDER_REASON).count(), 1);
     assert_eq!(assessment.placeholder(), flags);
     // an entry that is not scheduled for overwrite keeps its flags.
-    let mut unattempted = String::new();
-    assessment.unattempted().write_fields(&mut unattempted);
-    assert!(unattempted.contains("\"placeholder\":[\"recall_on_data_access\",\"offline\"]"));
-    let dataless = local_file().with_placeholder(storage::PlaceholderFlags {
-        dataless: true,
-        ..storage::PlaceholderFlags::default()
-    });
-    let mut fields = String::new();
-    dataless.write_fields(&mut fields);
-    assert!(
-        fields.ends_with(&format!(",\"placeholder\":[\"dataless\"]{FACTS_END}")),
-        "{fields}"
-    );
+    assert_eq!(assessment.unattempted().placeholder(), flags);
 }
 
-/// only a flagged regular file counts for the warning and the explain line; the json is the same.
+/// only a flagged regular file counts for the warning and the explain line; the flags are the same.
 #[test]
 fn only_flagged_regular_files_count_as_placeholder_files() {
     let flags = storage::PlaceholderFlags {
@@ -133,10 +96,7 @@ fn only_flagged_regular_files_count_as_placeholder_files() {
     assert!(file.placeholder_file());
     assert!(file.unattempted().placeholder_file());
     assert!(!other.placeholder_file());
-    let (mut file_fields, mut other_fields) = (String::new(), String::new());
-    file.write_fields(&mut file_fields);
-    other.write_fields(&mut other_fields);
-    assert_eq!(file_fields, other_fields);
+    assert_eq!(file.placeholder(), other.placeholder());
     assert!(
         !local_file()
             .with_placeholder_file(storage::PlaceholderFlags::default())
@@ -215,14 +175,10 @@ fn found_copies_are_listed_and_never_raise_the_verdict() {
     let assessment = Assessment::for_path(&file, &std::fs::symlink_metadata(&file).unwrap());
     assert_eq!(assessment.verdict, Verdict::Weak);
     assert!(assessment.line().contains("editor backup"));
-    let mut fields = String::new();
-    assessment.write_fields(&mut fields);
-    assert!(fields.contains("\"other_copies\":\"found\""), "{fields}");
-    assert!(
-        fields.contains("{\"kind\":\"editor_backup\",\"path\":"),
-        "{fields}"
-    );
-    assert!(fields.contains("notes.txt~"), "{fields}");
+    let found: Vec<_> = assessment.copies.iter().flatten().collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].kind, copies::Kind::EditorBackup);
+    assert!(found[0].path.ends_with("notes.txt~"), "{found:?}");
 }
 
 #[test]
@@ -272,9 +228,7 @@ fn encryption_is_a_fact_and_a_reason_and_never_a_verdict() {
         true,
         None,
     );
-    let mut fields = String::new();
-    assessment.write_fields(&mut fields);
-    assert!(fields.contains("\"encryption\":\"dm_crypt\""), "{fields}");
+    assert_eq!(assessment.encryption, Encryption::DmCrypt);
     assert!(
         assessment
             .line()
@@ -290,26 +244,17 @@ fn encryption_is_a_fact_and_a_reason_and_never_a_verdict() {
         true,
         None,
     );
-    let mut fields = String::new();
-    plain.write_fields(&mut fields);
-    assert!(
-        fields.contains("\"encryption\":\"not_checked\""),
-        "{fields}"
-    );
+    assert_eq!(plain.encryption, Encryption::NotChecked);
+    assert!(plain.line().contains("encryption is not checked"));
 }
 
 #[test]
 fn compression_is_a_fact_and_a_reason_and_never_a_verdict() {
-    for (compression, text, reason) in [
-        (Compression::Enabled, "enabled", "smaller extents"),
-        (
-            Compression::NotSupported,
-            "not_supported",
-            "no transparent compression",
-        ),
+    for (compression, reason) in [
+        (Compression::Enabled, "smaller extents"),
+        (Compression::NotSupported, "no transparent compression"),
         (
             Compression::Unknown,
-            "unknown",
             "compression and snapshots are unknown",
         ),
     ] {
@@ -322,12 +267,7 @@ fn compression_is_a_fact_and_a_reason_and_never_a_verdict() {
             true,
             None,
         );
-        let mut fields = String::new();
-        assessment.write_fields(&mut fields);
-        assert!(
-            fields.contains(&format!("\"compression\":\"{text}\"")),
-            "{fields}"
-        );
+        assert_eq!(assessment.compression, compression);
         assert!(assessment.line().contains(reason), "{}", assessment.line());
         assert_eq!(assessment.verdict, Verdict::Weak);
         assert!(assessment.line().contains("snapshots are unknown"));
@@ -419,63 +359,5 @@ fn a_positive_volume_snapshot_count_adds_one_reason() {
         for snapshots in [Some(0), None] {
             assert!(!reason(kind, snapshots).contains("the volume has"));
         }
-    }
-    // the per-object fact stays unknown: the count is not linked to the object.
-    let mut fields = String::new();
-    with_volume(
-        Encryption::NotChecked,
-        VolumeView {
-            snapshots: Some(3),
-            ..VolumeView::UNKNOWN
-        },
-    )
-    .write_fields(&mut fields);
-    assert!(fields.contains("\"snapshots\":\"unknown\""), "{fields}");
-}
-
-#[test]
-fn volume_json_has_a_count_or_null_and_a_protection_word() {
-    let rendered = |volume: VolumeView| {
-        let mut out = String::new();
-        push_volume(&mut out, &volume);
-        out
-    };
-    assert_eq!(
-        rendered(VolumeView {
-            snapshots: Some(3),
-            ..protected(VolumeEncryption::FileVault, Protection::Enabled)
-        }),
-        ",\"volume\":{\"snapshots\":3,\"protection\":\"filevault_on\"}"
-    );
-    assert_eq!(
-        rendered(VolumeView::UNKNOWN),
-        ",\"volume\":{\"snapshots\":null,\"protection\":\"unknown\"}"
-    );
-    assert_eq!(
-        rendered(VolumeView {
-            snapshots: Some(0),
-            ..protected(VolumeEncryption::BitLocker, Protection::Disabled)
-        }),
-        ",\"volume\":{\"snapshots\":0,\"protection\":\"bitlocker_off\"}"
-    );
-    assert!(
-        rendered(protected(VolumeEncryption::FileVault, Protection::Disabled))
-            .contains("\"filevault_off\"")
-    );
-    assert!(
-        rendered(protected(VolumeEncryption::BitLocker, Protection::Enabled))
-            .contains("\"bitlocker_on\"")
-    );
-    // facts.volume is the last key of facts, on macos and windows only.
-    let mut fields = String::new();
-    with_volume(Encryption::NotChecked, VolumeView::UNKNOWN).write_fields(&mut fields);
-    if cfg!(any(target_os = "macos", windows)) {
-        assert!(
-            fields.ends_with(",\"volume\":{\"snapshots\":null,\"protection\":\"unknown\"}}"),
-            "{fields}"
-        );
-    } else {
-        assert!(!fields.contains("\"volume\""), "{fields}");
-        assert!(fields.ends_with("\"copies\":[]}"), "{fields}");
     }
 }

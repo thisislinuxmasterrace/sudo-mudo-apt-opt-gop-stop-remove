@@ -4,9 +4,9 @@ use std::fs::Metadata;
 use std::path::Path;
 
 use crate::copies::{self, Found};
+use crate::storage;
 pub(crate) use crate::storage::VolumeView;
 use crate::storage::{Compression, Encryption, Medium, Protection, SnapshotKind, VolumeEncryption};
-use crate::{json, storage};
 
 pub(crate) mod key;
 pub(crate) mod known_copies;
@@ -17,8 +17,8 @@ pub(crate) mod verdict;
 #[cfg(windows)]
 mod windows;
 
-/// how far an erase can be trusted for one entry, in the 0.3 json and log records. it is never
-/// better than weak. the per-target levels in `verdict` keep the same rule: none is positive.
+/// how far an erase can be trusted for one entry. it is never better than weak. the per-target
+/// levels in `verdict` keep the same rule: none is positive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verdict {
     /// removing a link changes the name only.
@@ -27,6 +27,7 @@ pub(crate) enum Verdict {
 }
 
 impl Verdict {
+    #[cfg(test)]
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Cosmetic => "cosmetic",
@@ -262,6 +263,7 @@ impl Assessment {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn unknown() -> Self {
         Self {
             verdict: Verdict::Weak,
@@ -289,63 +291,6 @@ impl Assessment {
     pub(crate) fn line(&self) -> String {
         format!("{}: {}", self.verdict.as_str(), self.reasons.join("; "))
     }
-
-    pub(crate) fn write_fields(&self, out: &mut String) {
-        out.push_str(",\"verdict\":");
-        json::push_str(out, self.verdict.as_str());
-        out.push_str(",\"reasons\":[");
-        for (i, reason) in self.reasons.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            json::push_str(out, reason);
-        }
-        out.push_str("],\"facts\":{\"filesystem\":");
-        if let Some(name) = &self.filesystem {
-            json::push_str(out, name);
-        } else {
-            out.push_str("null");
-        }
-        out.push_str(",\"medium\":");
-        json::push_str(out, self.medium.as_str());
-        out.push_str(",\"compression\":");
-        json::push_str(out, self.compression.as_str());
-        out.push_str(",\"snapshots\":\"unknown\",\"encryption\":");
-        json::push_str(out, self.encryption.as_str());
-        out.push_str(",\"other_copies\":");
-        let state = match &self.copies {
-            None => "not_checked",
-            Some(found) if found.is_empty() => "none_found",
-            Some(_) => "found",
-        };
-        json::push_str(out, state);
-        out.push_str(",\"copies\":[");
-        for (i, copy) in self.copies.iter().flatten().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            out.push_str("{\"kind\":");
-            json::push_str(out, copy.kind.as_str());
-            out.push(',');
-            json::push_path_fields(out, &copy.path);
-            out.push('}');
-        }
-        out.push(']');
-        // present only when a flag is reported: absence does not prove the data is local.
-        if !self.placeholder.is_empty() {
-            out.push_str(",\"placeholder\":[");
-            for (i, name) in self.placeholder.names().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                json::push_str(out, name);
-            }
-            out.push(']');
-        }
-        #[cfg(any(target_os = "macos", windows))]
-        push_volume(out, &self.volume);
-        out.push('}');
-    }
 }
 
 /// a reported protection state, in place of "encryption is not checked". off never reads as
@@ -366,20 +311,6 @@ fn protection_reason(protection: (VolumeEncryption, Protection)) -> &'static str
             "bitlocker protection is reported off for the volume; other encryption is not checked"
         }
     }
-}
-
-/// `,"volume":{...}`, the last key of `facts` on macos and windows. the count is for the volume and
-/// is not linked to the object.
-#[cfg(any(target_os = "macos", windows, test))]
-fn push_volume(out: &mut String, volume: &VolumeView) {
-    out.push_str(",\"volume\":{\"snapshots\":");
-    match volume.snapshots {
-        Some(count) => out.push_str(&count.to_string()),
-        None => out.push_str("null"),
-    }
-    out.push_str(",\"protection\":");
-    json::push_str(out, volume.protection_str());
-    out.push('}');
 }
 
 /// the filesystem name, the medium, the compression and encryption facts and the volume facts for

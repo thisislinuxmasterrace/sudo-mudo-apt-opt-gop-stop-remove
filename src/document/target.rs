@@ -120,6 +120,11 @@ impl Target {
         }
     }
 
+    /// the fields without the braces and the result, which the log's `target` record repeats.
+    pub(crate) fn fields(&self) -> &str {
+        &self.fields
+    }
+
     pub(super) fn write(&self, out: &mut String) {
         out.push('{');
         out.push_str(&self.fields);

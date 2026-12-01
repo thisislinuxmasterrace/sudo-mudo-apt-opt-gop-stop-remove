@@ -75,7 +75,7 @@ class Fixture:
 def make_fixture(root, scenario, profile):
     (root / "sentinel.bin").write_bytes(SENTINEL)
     objects = {}
-    # one pass of random data: the log records passes 1 for every written file.
+    # one pass of random data: the log records every written file as overwritten.
     options = ["-f", "-v"]
     log = root / "erase.jsonl" if scenario.startswith("logged-") else None
     if log:
@@ -319,15 +319,30 @@ def check_log(fixture, run, kept):
     # an interrupt before anything in a path was changed ends with exit code 3 on the first path and
     # with `not erased` on a later one. its record, if any, names an entry that was left as it was.
     untouched_stop = run.code == 3 or between_targets
-    for line in data.splitlines():
-        record = json.loads(line, parse_constant=invalid_json_constant)
-        require(isinstance(record, dict) and type(record.get("schema_version")) is int
-                and record["schema_version"] == 1
-                and isinstance(record.get("path"), str) and isinstance(record.get("detail"), str)
+    records = [json.loads(line, parse_constant=invalid_json_constant) for line in data.splitlines()]
+    require(all(isinstance(record, dict) and type(record.get("schema_version")) is int
+                and record["schema_version"] == 2 for record in records),
+            "invalid json log record")
+    # schema 2: `start`, a `target` before the entries of each target, and `end` with the exit
+    # code, since every run here ends by returning one.
+    kinds = [record.get("type") for record in records]
+    require(kinds[:1] == ["start"] and kinds[-1:] == ["end"]
+            and kinds.count("start") == 1 and kinds.count("end") == 1
+            and set(kinds) <= {"start", "target", "entry", "end"},
+            "log records are not start, targets, entries and end")
+    require(records[-1].get("exit_code") == run.code, "log end does not carry the exit code")
+    target_paths = [record.get("path") for record in records if record.get("type") == "target"]
+    require(target_paths == [str(target) for target in fixture.targets[:len(target_paths)]],
+            "log target records do not follow the targets")
+    for record in records:
+        if record.get("type") != "entry":
+            continue
+        require(isinstance(record.get("path"), str)
+                and (record.get("detail") is None or isinstance(record.get("detail"), str))
                 and isinstance(record.get("time"), str)
                 and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
                                  record["time"]),
-                "invalid json log record")
+                "invalid json log entry")
         original = Path(record["path"])
         require(original in fixture.objects and original not in seen
                 and record["path"] == str(original), f"unrelated or duplicate log entry: {original}")
@@ -337,7 +352,7 @@ def check_log(fixture, run, kept):
         # logged on the target directory, leaves the whole tree untouched and aborts the run.
         if (original in fixture.targets and size is None and run.code == 3
                 and record.get("kind") == "dir" and record.get("size") == 0
-                and record.get("passes") == 0 and record.get("result") == "error"
+                and record.get("overwritten") is False and record.get("result") == "failed"
                 and record.get("detail") == "interrupted"
                 and kept == fixture.objects.keys()):
             require_unmodified_files(fixture)
@@ -345,15 +360,19 @@ def check_log(fixture, run, kept):
             errors += 1
             continue
         require(record.get("kind") == ("dir" if size is None else "file")
-                and type(record.get("size")) is int and record["size"] == (size or 0)
-                and record.get("passes") == (0 if size is None else 1),
+                and type(record.get("size")) is int and record["size"] == (size or 0),
                 f"log metadata mismatch: {original}")
-        if record.get("result") == "ok":
+        # a written file is `erased` and overwritten, a directory `removed` without an overwrite.
+        if record.get("result") == ("removed" if size is None else "erased"):
+            require(record.get("overwritten") is (size is not None),
+                    f"log overwrite mismatch: {original}")
             require(original not in kept, f"log reports removing a retained entry: {original}")
             successes.add(original)
         else:
-            require(run.code in {3, 4} and record.get("result") == "error"
-                    and record.get("detail") == "interrupted" and original in kept,
+            # the file an interrupt stopped may be partly written, so its overwrite is unknown.
+            require(run.code in {3, 4} and record.get("result") == "failed"
+                    and record.get("detail") == "interrupted" and original in kept
+                    and record.get("overwritten") is (False if size is None else None),
                     f"unexpected log outcome: {original}")
             if untouched_stop and size is not None:
                 require_unmodified_file(original)

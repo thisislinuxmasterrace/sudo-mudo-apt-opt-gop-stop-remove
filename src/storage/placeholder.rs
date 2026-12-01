@@ -17,18 +17,6 @@ impl PlaceholderFlags {
     pub(crate) fn is_empty(self) -> bool {
         self == Self::default()
     }
-
-    /// the names of the reported flags, always in the same order.
-    pub(crate) fn names(self) -> impl Iterator<Item = &'static str> {
-        [
-            (self.dataless, "dataless"),
-            (self.recall_on_open, "recall_on_open"),
-            (self.recall_on_data_access, "recall_on_data_access"),
-            (self.offline, "offline"),
-        ]
-        .into_iter()
-        .filter_map(|(set, name)| set.then_some(name))
-    }
 }
 
 /// the flags in `meta`, without another lookup and without opening the entry.
@@ -92,30 +80,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flag_names_keep_a_fixed_order() {
-        let all = PlaceholderFlags {
-            dataless: true,
-            recall_on_open: true,
-            recall_on_data_access: true,
-            offline: true,
-        };
-        assert_eq!(
-            all.names().collect::<Vec<_>>(),
-            [
-                "dataless",
-                "recall_on_open",
-                "recall_on_data_access",
-                "offline"
-            ]
-        );
+    fn any_flag_makes_the_set_non_empty() {
         assert!(PlaceholderFlags::default().is_empty());
-        assert_eq!(PlaceholderFlags::default().names().count(), 0);
         let offline = PlaceholderFlags {
             offline: true,
             ..PlaceholderFlags::default()
         };
         assert!(!offline.is_empty());
-        assert_eq!(offline.names().collect::<Vec<_>>(), ["offline"]);
     }
 
     #[test]

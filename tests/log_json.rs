@@ -1,59 +1,188 @@
-// --log json lines. the --json document is in json_document.rs.
+// --log json lines, schema version 2. the --json document is in json_document.rs.
 // run in the vm only (tests erase files): cargo test --locked --test log_json
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use common::*;
+use serde_json::Value;
 
-fn log_lines(path: &Path) -> Vec<String> {
-    fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .map(str::to_owned)
+fn types(records: &[Value]) -> Vec<&str> {
+    records
+        .iter()
+        .map(|record| record["type"].as_str().unwrap())
         .collect()
 }
 
-/// true when the line parses as exactly one json object.
-fn is_json_object(line: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(line).is_ok_and(|value| value.is_object())
-}
-
 #[test]
-fn log_has_one_line_per_object_and_no_contents() {
+fn log_has_start_target_one_entry_per_object_and_end() {
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 3);
     let log = dir.path().join("erase.log");
 
-    let out = run(&["-r", "-f", "--log", path_str(&log), path_str(&tree)], "");
+    let out = run(&["-r", "-y", "--log", path_str(&log), path_str(&tree)], "");
 
     assert_exit(&out, 0);
     assert!(!tree.exists());
     let text = fs::read_to_string(&log).unwrap();
     assert!(!text.contains("sensitive data"));
-    let lines = log_lines(&log);
-    assert_eq!(lines.len(), 4, "{text}");
-    assert!(lines.iter().all(|line| is_json_object(line)), "{text}");
     assert!(
-        lines
-            .iter()
-            .all(|line| line.starts_with("{\"schema_version\":1,")),
+        text.lines()
+            .all(|line| line.starts_with("{\"schema_version\":2,\"type\":\"")),
         "{text}"
     );
-    assert!(lines.iter().all(|line| line.contains("\"result\":\"ok\"")));
-    let files: Vec<&String> = lines
+    let records = log_records(&log);
+    assert_eq!(
+        types(&records),
+        ["start", "target", "entry", "entry", "entry", "entry", "end"],
+        "{text}"
+    );
+
+    let start = &records[0];
+    let run_id = start["run_id"].as_str().unwrap();
+    assert_eq!(run_id.len(), 32, "{start}");
+    assert!(
+        run_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    );
+    assert_eq!(start["mode"], "erase");
+    assert_eq!(start["read_back"], false);
+    assert_eq!(start["paths"], serde_json::json!([path_str(&tree)]));
+    assert_eq!(start["tool_version"], env!("CARGO_PKG_VERSION"));
+
+    // the target record carries the assessment once, as the json document's target does.
+    let target = &records[1];
+    assert_eq!(target["path"], path_str(&tree));
+    assert_eq!(target["kind"], "dir");
+    assert_eq!(target["counts"]["files"], 3);
+    assert!(target["verdict"]["level"].is_string(), "{target}");
+    assert!(target["facts"].is_object(), "{target}");
+    assert!(target["copies"].is_array(), "{target}");
+    assert!(target["not_checked"].is_array(), "{target}");
+    assert!(target["could_not_check"].is_array(), "{target}");
+    assert!(target.get("result").is_none(), "{target}");
+
+    let entries = &records[2..6];
+    let files: Vec<_> = entries
         .iter()
-        .filter(|line| line.contains("\"kind\":\"file\""))
+        .filter(|entry| entry["kind"] == "file")
         .collect();
     assert_eq!(files.len(), 3);
-    assert!(
-        files
-            .iter()
-            .all(|line| line.contains("\"size\":14,\"passes\":1,"))
+    for file in files {
+        assert_eq!(file["size"], 14);
+        assert_eq!(file["result"], "erased");
+        assert_eq!(file["overwritten"], true);
+        assert_eq!(file["read_back"], Value::Null);
+        assert_eq!(file["detail"], Value::Null);
+        // per-entry assessments are gone: the target record has them.
+        assert!(file.get("verdict").is_none() && file.get("facts").is_none());
+        assert!(file.get("name_removal").is_none());
+    }
+    // a directory is logged after the entries inside it, removed without an overwrite.
+    let last = &entries[3];
+    assert_eq!(last["kind"], "dir");
+    assert_eq!(last["result"], "removed");
+    assert_eq!(last["overwritten"], false);
+
+    let end = &records[6];
+    assert_eq!(end["outcome"], "done");
+    assert_eq!(end["exit_code"], 0);
+    assert_eq!(
+        [
+            &end["erased"],
+            &end["removed"],
+            &end["kept"],
+            &end["failed"]
+        ],
+        [3, 1, 0, 0]
     );
-    // a directory is logged after the entries inside it.
-    assert!(lines.last().unwrap().contains("\"kind\":\"dir\""));
+    for record in [start, &records[2], end] {
+        let time = record["time"].as_str().unwrap();
+        let shape: String = time
+            .chars()
+            .map(|ch| if ch.is_ascii_digit() { '0' } else { ch })
+            .collect();
+        assert_eq!(shape, "0000-00-00T00:00:00Z");
+    }
+}
+
+#[test]
+fn every_run_has_its_own_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ids = Vec::new();
+    for name in ["a", "b"] {
+        let file = write_file(dir.path(), name);
+        let log = dir.path().join(format!("{name}.log"));
+        assert_exit(
+            &run(&["-y", "--log", path_str(&log), path_str(&file)], ""),
+            0,
+        );
+        ids.push(log_records_of(&log, "start")[0]["run_id"].clone());
+    }
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn read_back_is_recorded_in_start_and_in_each_erased_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "a.txt");
+    let log = dir.path().join("erase.log");
+
+    let out = run(
+        &[
+            "-y",
+            "--read-back",
+            "--log",
+            path_str(&log),
+            path_str(&file),
+        ],
+        "",
+    );
+
+    assert_exit(&out, 0);
+    assert_eq!(log_records_of(&log, "start")[0]["read_back"], true);
+    let entries = log_records_of(&log, "entry");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["result"], "erased");
+    assert_eq!(entries[0]["read_back"], "match");
+}
+
+#[test]
+fn every_target_record_comes_before_its_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = write_file(dir.path(), "first.txt");
+    let tree = make_tree(dir.path(), "tree", 1);
+    let log = dir.path().join("erase.log");
+
+    let out = run(
+        &[
+            "-r",
+            "-y",
+            "--log",
+            path_str(&log),
+            path_str(&first),
+            path_str(&tree),
+        ],
+        "",
+    );
+
+    assert_exit(&out, 0);
+    let records = log_records(&log);
+    assert_eq!(
+        types(&records),
+        [
+            "start", "target", "entry", "target", "entry", "entry", "end"
+        ]
+    );
+    assert_eq!(records[1]["path"], path_str(&first));
+    assert_eq!(records[1]["kind"], "file");
+    assert_eq!(records[3]["path"], path_str(&tree));
+    assert_eq!(
+        records[0]["paths"],
+        serde_json::json!([path_str(&first), path_str(&tree)])
+    );
 }
 
 #[test]
@@ -68,7 +197,7 @@ fn log_records_excluded_entries_as_skipped_and_their_directory_as_kept() {
     let out = run(
         &[
             "-r",
-            "-f",
+            "-y",
             "--exclude",
             "*.log",
             "--log",
@@ -79,24 +208,57 @@ fn log_records_excluded_entries_as_skipped_and_their_directory_as_kept() {
     );
 
     assert_exit(&out, 0);
-    let lines = log_lines(&log);
-    assert_eq!(lines.len(), 3, "{lines:?}");
-    assert!(
-        lines
+    let entries = log_records_of(&log, "entry");
+    assert_eq!(entries.len(), 3, "{entries:?}");
+    let entry = |name: &str| {
+        entries
             .iter()
-            .any(|line| line.contains("a.log\",\"kind\":\"file\"")
-                && line.contains("\"result\":\"skipped\""))
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("c.txt\"") && line.contains("\"result\":\"ok\""))
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("\"kind\":\"dir\"") && line.contains("\"result\":\"kept\""))
-    );
+            .find(|entry| entry["path"] == path_str(&tree.join(name)))
+            .unwrap()
+    };
+    assert_eq!(entry("a.log")["kind"], "file");
+    assert_eq!(entry("a.log")["result"], "skipped");
+    assert_eq!(entry("a.log")["detail"], "excluded");
+    assert_eq!(entry("a.log")["overwritten"], false);
+    assert_eq!(entry("c.txt")["result"], "erased");
+    let kept = entries.iter().find(|entry| entry["kind"] == "dir").unwrap();
+    assert_eq!(kept["result"], "kept");
+    assert_eq!(kept["detail"], "holds_excluded");
+    let end = &log_records_of(&log, "end")[0];
+    assert_eq!([&end["erased"], &end["kept"]], [1, 2]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_special_file_is_refused_and_the_run_ends_incomplete() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = make_tree(dir.path(), "tree", 1);
+    let fifo = tree.join("pipe");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRUSR).unwrap();
+    let log = dir.path().join("erase.log");
+
+    let out = run(&["-r", "-y", "--log", path_str(&log), path_str(&tree)], "");
+
+    assert_exit(&out, 4);
+    let entries = log_records_of(&log, "entry");
+    let pipe = entries
+        .iter()
+        .find(|entry| entry["path"] == path_str(&fifo))
+        .unwrap();
+    assert_eq!(pipe["kind"], "other");
+    assert_eq!(pipe["result"], "refused");
+    assert_eq!(pipe["detail"], "special_file");
+    let tree_entry = entries
+        .iter()
+        .find(|entry| entry["path"] == path_str(&tree))
+        .unwrap();
+    // the directory had no error of its own: it is kept because of the pipe.
+    assert_eq!(tree_entry["result"], "kept");
+    assert_eq!(tree_entry["detail"], "holds_failed");
+    let end = &log_records_of(&log, "end")[0];
+    assert_eq!(end["outcome"], "incomplete");
+    assert_eq!(end["exit_code"], 4);
+    assert_eq!([&end["erased"], &end["kept"], &end["failed"]], [1, 1, 1]);
 }
 
 #[cfg(unix)]
@@ -108,7 +270,7 @@ fn log_is_created_with_mode_0600() {
     let file = write_file(dir.path(), "a.txt");
     let log = dir.path().join("erase.log");
 
-    let out = run(&["-f", "--log", path_str(&log), path_str(&file)], "");
+    let out = run(&["-y", "--log", path_str(&log), path_str(&file)], "");
 
     assert_exit(&out, 0);
     assert_eq!(
@@ -128,13 +290,14 @@ fn log_escapes_quotes_and_backslashes_in_names() {
     let file = write_file(dir.path(), r#"a"b\c.txt"#);
     let log = dir.path().join("erase.log");
 
-    let out = run(&["-f", "--log", path_str(&log), path_str(&file)], "");
+    let out = run(&["-y", "--log", path_str(&log), path_str(&file)], "");
 
     assert_exit(&out, 0);
-    let lines = log_lines(&log);
-    assert_eq!(lines.len(), 1);
-    assert!(is_json_object(&lines[0]), "{}", lines[0]);
-    assert!(lines[0].contains(r#"a\"b\\c.txt"#), "{}", lines[0]);
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(text.lines().count(), 4, "{text}");
+    assert!(text.contains(r#"a\"b\\c.txt"#), "{text}");
+    let entries = log_records_of(&log, "entry");
+    assert_eq!(entries[0]["path"], path_str(&file));
 }
 
 #[test]
@@ -143,7 +306,7 @@ fn existing_log_is_never_overwritten() {
     let file = write_file(dir.path(), "a.txt");
     let log = write_file(dir.path(), "erase.log");
 
-    let out = run(&["-f", "--log", path_str(&log), path_str(&file)], "");
+    let out = run(&["-y", "--log", path_str(&log), path_str(&file)], "");
 
     assert_exit(&out, 1);
     assert!(file.exists());
@@ -156,7 +319,7 @@ fn log_inside_the_erased_tree_is_refused_before_anything_is_erased() {
     let tree = make_tree(dir.path(), "tree", 1);
     let log = tree.join("erase.log");
 
-    let out = run(&["-r", "-f", "--log", path_str(&log), path_str(&tree)], "");
+    let out = run(&["-r", "-y", "--log", path_str(&log), path_str(&tree)], "");
 
     assert_exit(&out, 1);
     assert!(!log.exists());
@@ -173,7 +336,7 @@ fn log_inside_the_erased_tree_is_refused_for_other_spellings() {
     ];
 
     for log in &spellings {
-        let out = run(&["-r", "-f", "--log", path_str(log), path_str(&tree)], "");
+        let out = run(&["-r", "-y", "--log", path_str(log), path_str(&tree)], "");
 
         assert_exit(&out, 1);
         assert!(!tree.join("erase.log").exists());
@@ -188,16 +351,41 @@ fn log_write_failure_stops_the_erase_with_exit_four() {
     let tree = make_tree(dir.path(), "tree", 40);
     let log = dir.path().join("erase.log");
 
-    let out =
-        run_with_one_block_file_limit(&["-r", "-f", "--log", path_str(&log), path_str(&tree)]);
+    // room for the start and target records and a few entries, not for all forty.
+    let out = run_with_file_limit(8, &["-r", "-y", "--log", path_str(&log), path_str(&tree)]);
 
     assert_exit(&out, 4);
     assert!(String::from_utf8_lossy(&out.stderr).contains("could not write the log"));
     let left = fs::read_dir(&tree).unwrap().count();
     assert!(left > 0 && left < 40, "{left} entries left");
-    // the line that failed is cut off, so the log ends with a complete line or is empty.
+    // the line that failed is cut off, so the log ends with a complete line. no `end` follows a
+    // failed line.
     let text = fs::read_to_string(&log).unwrap();
-    assert!(text.is_empty() || text.ends_with("}\n"), "{text}");
+    assert!(text.ends_with("}\n"), "{text}");
+    let records = log_records(&log);
+    assert_eq!(types(&records)[..2], ["start", "target"]);
+    assert!(!types(&records).contains(&"end"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_log_without_room_for_its_start_stops_with_nothing_erased() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("erase.log");
+    // a path longer than one block makes the start record too long to write.
+    let mut deep = dir.path().to_path_buf();
+    for _ in 0..6 {
+        deep.push("x".repeat(200));
+    }
+    fs::create_dir_all(&deep).unwrap();
+    let target = write_file(&deep, "data");
+
+    let out = run_with_file_limit(1, &["-y", "--log", path_str(&log), path_str(&target)]);
+
+    assert_exit(&out, 1);
+    assert_eq!(fs::read(&target).unwrap(), b"sensitive data");
+    assert!(!log.exists());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("could not write the log"));
 }
 
 #[test]
@@ -238,6 +426,7 @@ fn log_with_wipe_free_is_an_argument_error() {
 fn non_utf8_paths_stay_distinct_in_dry_run_and_log() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
 
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join(OsStr::from_bytes(b"a\xffb"));
@@ -261,7 +450,7 @@ fn non_utf8_paths_stay_distinct_in_dry_run_and_log() {
         .output()
         .unwrap();
     assert_exit(&dry, 0);
-    let document: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    let document: Value = serde_json::from_slice(&dry.stdout).unwrap();
     let bytes: Vec<_> = document["targets"]
         .as_array()
         .unwrap()
@@ -272,8 +461,8 @@ fn non_utf8_paths_stay_distinct_in_dry_run_and_log() {
         bytes,
         [
             None,
-            Some(serde_json::Value::from(first_hex.as_str())),
-            Some(serde_json::Value::from(second_hex.as_str()))
+            Some(Value::from(first_hex.as_str())),
+            Some(Value::from(second_hex.as_str()))
         ],
         "{document}"
     );
@@ -281,17 +470,19 @@ fn non_utf8_paths_stay_distinct_in_dry_run_and_log() {
 
     let log = dir.path().join("erase.log");
     let erased = command()
-        .args(["-f", "--log"])
+        .args(["-y", "--log"])
         .arg(&log)
         .args([&plain, &first, &second])
         .output()
         .unwrap();
     assert_exit(&erased, 0);
-    let lines = log_lines(&log);
-    assert_eq!(lines.len(), 3);
-    assert!(!lines[0].contains("path_bytes"));
-    for (line, expected) in lines[1..].iter().zip([first_hex, second_hex]) {
-        assert!(line.contains(&format!("\"path_bytes\":\"{expected}\"")));
+    for kind in ["target", "entry"] {
+        let records = log_records_of(&log, kind);
+        assert_eq!(records.len(), 3, "{kind}");
+        assert!(records[0].get("path_bytes").is_none());
+        for (record, expected) in records[1..].iter().zip([&first_hex, &second_hex]) {
+            assert_eq!(record["path_bytes"], expected.as_str(), "{kind}");
+        }
     }
     assert!(!first.exists() && !second.exists());
 }

@@ -1,12 +1,60 @@
-//! log lines for the objects an erase handles, the stop of an erase once the log cannot be written,
-//! and the count of what happened to the entries, for the json result of each target.
+//! log entries for the objects an erase handles, the stop of an erase once the log cannot be
+//! written, and the count of what happened to the entries, for the json result of each target.
 
 use std::cell::Cell;
 use std::io;
 use std::path::Path;
 
-use crate::assessment::Assessment;
-use crate::log::{Kind, Log, Outcome};
+use crate::document::Code;
+use crate::log::{Done, Entry, Kind, Log, ReadBack};
+
+// the `detail` codes of the log entries that are not error codes of the json document.
+/// matched by `--exclude`, so not walked.
+pub(super) const EXCLUDED: &str = "excluded";
+/// a mount point or another filesystem: refused as a target, skipped inside a tree.
+pub(super) const MOUNT_BOUNDARY: &str = "mount_boundary";
+/// a fifo, socket, device node or unsupported reparse point, refused.
+pub(super) const SPECIAL_FILE: &str = "special_file";
+/// another name of a file inside the tree, removed while the last name is overwritten.
+#[cfg(unix)]
+pub(super) const INTERNAL_HARD_LINK: &str = "internal_hard_link";
+/// a file with no local data: its name was removed and nothing was written. on windows a refused
+/// placeholder.
+pub(super) const CLOUD_PLACEHOLDER: &str = "cloud_placeholder";
+/// a hard-linked file erased under root because `--i-know-what-i-am-doing` allowed it: its other
+/// names now hold the new bytes.
+#[cfg(unix)]
+pub(super) const HARD_LINK_ALLOWED: &str = "hard_link_allowed";
+/// a directory kept because entries inside it failed or were refused. those entries carry their
+/// own codes; the directory itself had no error.
+const HOLDS_FAILED: &str = "holds_failed";
+
+/// the error of a directory kept because entries inside it failed. it prints as its text alone,
+/// so the human message stays the same, and its log entry is `kept` instead of an i/o failure.
+#[derive(Debug)]
+struct HeldFailures(String);
+
+impl std::fmt::Display for HeldFailures {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HeldFailures {}
+
+/// the error of the directory `shown`, kept because `failed` entries inside it were not erased.
+pub(super) fn held_failures(failed: usize, shown: &Path) -> io::Error {
+    io::Error::other(HeldFailures(format!(
+        "{} could not be erased, {} was kept",
+        crate::ui::count(failed as u64, "entry", "entries"),
+        crate::ui::shown(shown)
+    )))
+}
+
+fn is_held_failures(err: &io::Error) -> bool {
+    err.get_ref()
+        .is_some_and(|inner| inner.is::<HeldFailures>())
+}
 
 /// what the erase did with the entries it handled on this thread since the last `take_tally`. the
 /// run and its erase share one thread, as for the placeholder count.
@@ -34,6 +82,9 @@ thread_local! {
             names_at_reboot: 0,
         })
     };
+    /// set when the file being erased had its name removal queued for the next reboot, and taken
+    /// by its log entry.
+    static AT_REBOOT: Cell<bool> = const { Cell::new(false) };
 }
 
 fn add(change: impl FnOnce(&mut Tally)) {
@@ -42,25 +93,20 @@ fn add(change: impl FnOnce(&mut Tally)) {
     TALLY.set(tally);
 }
 
-fn count(kind: Kind, outcome: Outcome) {
-    add(|tally| match (outcome, kind) {
-        (Outcome::Ok, Kind::File) => tally.erased += 1,
-        (Outcome::Ok, _) => tally.removed += 1,
-        (Outcome::Kept | Outcome::Skipped, _) => tally.kept += 1,
-        (Outcome::Error | Outcome::Refused, _) => tally.failed += 1,
+fn count(done: Done) {
+    add(|tally| match done {
+        Done::Erased => tally.erased += 1,
+        Done::Removed => tally.removed += 1,
+        Done::Kept | Done::Skipped => tally.kept += 1,
+        Done::Refused | Done::Failed => tally.failed += 1,
     });
-}
-
-/// an entry whose name went without an overwrite, outside `log_object`.
-#[cfg(unix)]
-pub(super) fn count_removed() {
-    add(|tally| tally.removed += 1);
 }
 
 /// a file whose name removal was queued for the next reboot.
 #[cfg(windows)]
 pub(super) fn count_name_at_reboot() {
     add(|tally| tally.names_at_reboot += 1);
+    AT_REBOOT.set(true);
 }
 
 /// the entries handled on this thread since the last call.
@@ -68,91 +114,115 @@ pub(crate) fn take_tally() -> Tally {
     TALLY.replace(Tally::default())
 }
 
-/// writes one line to the log, when there is one. `passes` is recorded for regular files only.
+/// counts one object and writes its entry, when there is a log. only an erased regular file was
+/// overwritten; every other result wrote nothing.
 pub(super) fn log_object(
     log: Option<&Log>,
     shown: &Path,
     kind: Kind,
     size: u64,
-    outcome: Outcome,
-    detail: &str,
-    assessment: &Assessment,
+    done: Done,
+    detail: Option<&'static str>,
 ) {
-    count(kind, outcome);
-    let assessment = if matches!(outcome, Outcome::Skipped | Outcome::Refused) {
-        assessment.unattempted()
-    } else {
-        assessment.clone()
-    };
+    count(done);
+    let erased = done == Done::Erased;
+    let name_at_reboot = AT_REBOOT.replace(false) && erased;
     if let Some(log) = log {
-        log.record_assessed(shown, kind, size, outcome, detail, Some(&assessment));
+        log.entry(&Entry {
+            path: shown,
+            kind,
+            size,
+            done,
+            overwritten: Some(erased),
+            read_back: (erased && log.read_back()).then_some(ReadBack::Match),
+            name_at_reboot,
+            detail,
+        });
     }
 }
 
-/// writes the line of an object whose erase returned `result`. `refused` marks an object the erase
-/// refused before touching it; `warning` is the note for an erase that went ahead anyway.
-#[allow(clippy::too_many_arguments)]
+/// writes the entry of an object whose erase returned `result`. `refused` is the detail of an
+/// object the erase refuses before touching it, `None` for one it handles; `detail` is the code for
+/// an erase that went ahead with a warning.
 pub(super) fn log_done(
     log: Option<&Log>,
     shown: &Path,
     kind: Kind,
     size: u64,
     result: &io::Result<bool>,
-    refused: bool,
-    warning: &str,
-    assessment: &Assessment,
+    refused: Option<&'static str>,
+    detail: Option<&'static str>,
 ) {
     match result {
-        Ok(false) => log_object(log, shown, kind, size, Outcome::Ok, warning, assessment),
-        Ok(true) => log_object(
-            log,
-            shown,
-            kind,
-            size,
-            Outcome::Kept,
-            "kept: an entry inside is excluded by --exclude",
-            assessment,
-        ),
+        Ok(false) => {
+            let done = if kind == Kind::File {
+                Done::Erased
+            } else {
+                Done::Removed
+            };
+            log_object(log, shown, kind, size, done, detail);
+        }
+        Ok(true) => log_object(log, shown, kind, size, Done::Kept, Some("holds_excluded")),
         Err(err) if err.kind() == io::ErrorKind::Interrupted => {
             // the entry the interrupt stopped may be partly overwritten; the directories above it
             // are only stopped and keep their entries.
             if kind == Kind::File {
-                count(kind, Outcome::Error);
+                count(Done::Failed);
             }
             if let Some(log) = log {
-                log.record_interrupted_assessed(shown, kind, size, Some(assessment));
+                log.interrupted_entry(&Entry {
+                    path: shown,
+                    kind,
+                    size,
+                    done: Done::Failed,
+                    overwritten: if kind == Kind::File {
+                        None
+                    } else {
+                        Some(false)
+                    },
+                    read_back: None,
+                    name_at_reboot: false,
+                    detail: Some(Code::Interrupted.as_str()),
+                });
             }
         }
-        Err(err) => {
-            let outcome = if refused {
-                Outcome::Refused
-            } else {
-                Outcome::Error
-            };
-            log_object(
-                log,
-                shown,
-                kind,
-                size,
-                outcome,
-                &err.to_string(),
-                assessment,
-            );
+        Err(err) if is_held_failures(err) => {
+            log_object(log, shown, kind, size, Done::Kept, Some(HOLDS_FAILED));
         }
+        Err(_) if refused.is_some() => {
+            log_object(log, shown, kind, size, Done::Refused, refused);
+        }
+        Err(err) => failed(log, shown, kind, size, err),
     }
 }
 
-/// writes the line of an entry that could not be inspected, so its kind is not known.
+/// a regular file that failed may have been written part way, unless the read-back found the
+/// written bytes changed: then every byte was written.
+fn failed(log: Option<&Log>, shown: &Path, kind: Kind, size: u64, err: &io::Error) {
+    count(Done::Failed);
+    let code = Code::of_io(err, Code::Io);
+    let mismatch = code == Code::ReadBackMismatch;
+    if let Some(log) = log {
+        log.entry(&Entry {
+            path: shown,
+            kind,
+            size,
+            done: Done::Failed,
+            overwritten: match kind {
+                Kind::File if mismatch => Some(true),
+                Kind::File => None,
+                _ => Some(false),
+            },
+            read_back: mismatch.then_some(ReadBack::Mismatch),
+            name_at_reboot: false,
+            detail: Some(code.as_str()),
+        });
+    }
+}
+
+/// writes the entry of an entry that could not be inspected, so its kind is not known.
 pub(super) fn unseen(log: Option<&Log>, shown: &Path, err: io::Error) -> io::Error {
-    log_object(
-        log,
-        shown,
-        Kind::Other,
-        0,
-        Outcome::Error,
-        &err.to_string(),
-        &Assessment::unknown(),
-    );
+    failed(log, shown, Kind::Other, 0, &err);
     err
 }
 
@@ -172,20 +242,124 @@ mod tests {
     use crate::log::test_support::Memory;
 
     #[test]
-    fn object_log_keeps_assessment_fields() {
+    fn an_erased_file_is_overwritten_and_other_objects_are_removed() {
         let memory = Memory::default();
         let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
-        log_object(
+        take_tally();
+        for (path, kind) in [
+            ("file", Kind::File),
+            ("dir", Kind::Dir),
+            ("link", Kind::Link),
+        ] {
+            log_done(Some(&log), Path::new(path), kind, 1, &Ok(false), None, None);
+        }
+
+        let entries = memory.records("entry");
+        assert_eq!(entries[0]["result"], "erased");
+        assert_eq!(entries[0]["overwritten"], true);
+        assert_eq!(entries[0]["read_back"], serde_json::Value::Null);
+        assert_eq!(entries[0]["detail"], serde_json::Value::Null);
+        for entry in &entries[1..] {
+            assert_eq!(entry["result"], "removed");
+            assert_eq!(entry["overwritten"], false);
+        }
+        let tally = take_tally();
+        assert_eq!((tally.erased, tally.removed), (1, 2));
+    }
+
+    #[test]
+    fn a_refusal_a_failure_and_a_mismatch_have_their_codes() {
+        let memory = Memory::default();
+        let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
+        take_tally();
+        let refused = Err(io::Error::other("not a regular file"));
+        log_done(
             Some(&log),
-            Path::new("file"),
-            Kind::File,
-            1,
-            Outcome::Ok,
-            "",
-            &Assessment::unknown(),
+            Path::new("pipe"),
+            Kind::Other,
+            0,
+            &refused,
+            Some("special_file"),
+            None,
         );
-        assert!(memory.text().contains("\"result\":\"ok\""));
-        assert!(memory.text().contains("\"verdict\":\"weak\""));
+        let denied = Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        log_done(
+            Some(&log),
+            Path::new("a"),
+            Kind::File,
+            3,
+            &denied,
+            None,
+            None,
+        );
+        let mismatch = Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "read-back found different bytes",
+        ));
+        log_done(
+            Some(&log),
+            Path::new("b"),
+            Kind::File,
+            3,
+            &mismatch,
+            None,
+            None,
+        );
+
+        let entries = memory.records("entry");
+        assert_eq!(entries[0]["result"], "refused");
+        assert_eq!(entries[0]["detail"], "special_file");
+        assert_eq!(entries[0]["overwritten"], false);
+        assert_eq!(entries[1]["result"], "failed");
+        assert_eq!(entries[1]["detail"], "io");
+        assert_eq!(entries[1]["overwritten"], serde_json::Value::Null);
+        assert_eq!(entries[2]["detail"], "read_back_mismatch");
+        assert_eq!(entries[2]["overwritten"], true);
+        assert_eq!(entries[2]["read_back"], "mismatch");
+        assert_eq!(take_tally().failed, 3);
+    }
+
+    #[test]
+    fn a_directory_kept_for_failed_entries_is_kept_not_failed() {
+        let memory = Memory::default();
+        let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
+        take_tally();
+        let held = Err(held_failures(2, Path::new("dir")));
+        assert_eq!(
+            held.as_ref().unwrap_err().to_string(),
+            "2 entries could not be erased, dir was kept"
+        );
+        log_done(
+            Some(&log),
+            Path::new("dir"),
+            Kind::Dir,
+            0,
+            &held,
+            None,
+            None,
+        );
+        // the same text from any other error is still a failure.
+        let other = Err(io::Error::other(
+            "2 entries could not be erased, dir was kept",
+        ));
+        log_done(
+            Some(&log),
+            Path::new("other"),
+            Kind::Dir,
+            0,
+            &other,
+            None,
+            None,
+        );
+
+        let entries = memory.records("entry");
+        assert_eq!(entries[0]["result"], "kept");
+        assert_eq!(entries[0]["detail"], "holds_failed");
+        assert_eq!(entries[0]["overwritten"], false);
+        assert_eq!(entries[1]["result"], "failed");
+        assert_eq!(entries[1]["detail"], "io");
+        let tally = take_tally();
+        assert_eq!((tally.kept, tally.failed), (1, 1));
     }
 
     #[test]
@@ -205,9 +379,8 @@ mod tests {
             Kind::File,
             5,
             &interrupted(),
-            false,
-            "",
-            &Assessment::unknown(),
+            None,
+            None,
         );
         log_done(
             Some(&log),
@@ -215,14 +388,15 @@ mod tests {
             Kind::Dir,
             0,
             &interrupted(),
-            false,
-            "",
-            &Assessment::unknown(),
+            None,
+            None,
         );
 
-        let text = memory.text();
-        assert_eq!(text.lines().count(), 1, "{text}");
-        assert!(text.contains("\"path\":\"dir/a.txt\""));
-        assert!(text.contains("\"result\":\"error\",\"detail\":\"interrupted\""));
+        let entries = memory.records("entry");
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0]["path"], "dir/a.txt");
+        assert_eq!(entries[0]["result"], "failed");
+        assert_eq!(entries[0]["detail"], "interrupted");
+        assert_eq!(entries[0]["overwritten"], serde_json::Value::Null);
     }
 }

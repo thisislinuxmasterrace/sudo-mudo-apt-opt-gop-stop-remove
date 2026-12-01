@@ -1,4 +1,4 @@
-// the per-target verdict and copies of the json document, and the per-entry facts of the log.
+// the per-target verdict and copies of the json document, and the same target in the log.
 mod common;
 
 use common::*;
@@ -61,8 +61,11 @@ fn dry_run_and_completed_log_keep_the_same_file_facts() {
     let erased = run(&["-f", "--log", path_str(&log), path_str(&file)], "");
     assert_exit(&erased, 0);
     assert!(!file.exists());
-    let record: Value = serde_json::from_str(&fs::read_to_string(log).unwrap()).unwrap();
-    assert_eq!(record["result"], "ok", "{record}");
+    let entries = log_records_of(&log, "entry");
+    assert_eq!(entries[0]["result"], "erased", "{entries:?}");
+    // the log's target record is the json document's target, from the same engine.
+    let record = &log_records_of(&log, "target")[0];
+    assert_eq!(record["verdict"], target["verdict"], "{record}");
     for fact in ["filesystem", "medium", "compression", "encryption"] {
         assert_eq!(
             record["facts"][fact], target["facts"][fact],
@@ -113,8 +116,8 @@ fn other_copies_are_reported_in_dry_run_and_log_and_never_change_the_verdict() {
     let log = dir.path().join("erase.log");
     let erased = run(&["-f", "--log", path_str(&log), path_str(&file)], "");
     assert_exit(&erased, 0);
-    let record = fs::read_to_string(log).unwrap();
-    assert!(record.contains("\"kind\":\"editor_backup\""), "{record}");
+    let record = &log_records_of(&log, "target")[0];
+    assert_eq!(copy_kinds(record), ["git", "editor_backup"], "{record}");
     assert!(!String::from_utf8_lossy(&erased.stderr).contains("note: assessment:"));
     assert!(backup.exists(), "a found copy is reported, never erased");
 }
@@ -148,8 +151,12 @@ fn dangling_link_removes_the_link_only_and_does_not_need_target_facts() {
     let log = dir.path().join("erase.log");
     let erased = run(&["-f", "--log", path_str(&log), path_str(&link)], "");
     assert_exit(&erased, 0);
-    let record = fs::read_to_string(log).unwrap();
-    assert!(record.contains("\"verdict\":\"cosmetic\""), "{record}");
+    let record = &log_records_of(&log, "target")[0];
+    assert_eq!(record["verdict"]["level"], "link_only", "{record}");
+    let entry = &log_records_of(&log, "entry")[0];
+    assert_eq!(entry["kind"], "link");
+    assert_eq!(entry["result"], "removed");
+    assert_eq!(entry["overwritten"], false);
 }
 
 #[test]

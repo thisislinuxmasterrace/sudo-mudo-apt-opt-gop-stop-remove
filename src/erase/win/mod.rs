@@ -8,12 +8,15 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-use crate::log::{Kind, Log, Outcome};
+use crate::log::{Done, Kind, Log};
 use crate::safety::windows::{Protected, protected};
 
 use super::Options;
 use super::mount::{device, is_mount_boundary};
-use super::report::{log_done, log_object, log_stopped, unseen};
+use super::report::{
+    CLOUD_PLACEHOLDER, EXCLUDED, MOUNT_BOUNDARY, SPECIAL_FILE, held_failures, log_done, log_object,
+    log_stopped, unseen,
+};
 use super::walk::{Walk, is_excluded};
 
 mod file;
@@ -63,8 +66,10 @@ fn erase_within(
 ) -> io::Result<bool> {
     super::check_depth(walk.rel)?;
     log_stopped(walk.log)?;
-    let (meta, assessment) =
-        crate::assessment::Assessment::capture(path).map_err(|err| unseen(walk.log, path, err))?;
+    // the target's assessment is in its log record; an entry needs only its own metadata, read
+    // through a handle as the preview counted it.
+    let meta = crate::assessment::Assessment::counted_metadata(path)
+        .map_err(|err| unseen(walk.log, path, err))?;
     let (kind, size) = meta_kind(&meta);
     let result =
         super::check_interrupted().and_then(|()| erase_kind(path, &meta, walk, opts, protected));
@@ -75,16 +80,15 @@ fn erase_within(
     {
         super::note_placeholder();
     }
-    log_done(
-        walk.log,
-        path,
-        kind,
-        size,
-        &result,
-        kind == Kind::Other,
-        "",
-        &assessment,
-    );
+    // a refused reparse point that reports a placeholder flag is a cloud or offline placeholder.
+    let refused = (kind == Kind::Other).then(|| {
+        if crate::storage::placeholder_of(&meta).is_empty() {
+            SPECIAL_FILE
+        } else {
+            CLOUD_PLACEHOLDER
+        }
+    });
+    log_done(walk.log, path, kind, size, &result, refused, None);
     result
 }
 
@@ -136,16 +140,11 @@ fn meta_kind(meta: &fs::Metadata) -> (Kind, u64) {
     }
 }
 
-/// captures skipped-entry metadata and facts together so the log cannot combine different objects.
-fn log_skipped_path(log: Option<&Log>, path: &Path, detail: &str) {
-    let (kind, size, assessment) = crate::assessment::Assessment::capture(path).map_or_else(
-        |_| (Kind::Other, 0, crate::assessment::Assessment::unknown()),
-        |(meta, assessment)| {
-            let (kind, size) = meta_kind(&meta);
-            (kind, size, assessment)
-        },
-    );
-    log_object(log, path, kind, size, Outcome::Skipped, detail, &assessment);
+/// writes the entry of an entry that is not walked. it is only inspected for the log.
+fn log_skipped_path(log: Option<&Log>, path: &Path, detail: &'static str) {
+    let (kind, size) = crate::assessment::Assessment::counted_metadata(path)
+        .map_or((Kind::Other, 0), |meta| meta_kind(&meta));
+    log_object(log, path, kind, size, Done::Skipped, Some(detail));
 }
 
 fn erase_dir(
@@ -191,7 +190,7 @@ fn erase_dir_contents(
         // an excluded directory is not entered either.
         if is_excluded(walk.excludes, &entry_rel) {
             excluded += 1;
-            log_skipped_path(walk.log, &entry_path, "excluded by --exclude");
+            log_skipped_path(walk.log, &entry_path, EXCLUDED);
             continue;
         }
         let child = Walk {
@@ -201,11 +200,7 @@ fn erase_dir_contents(
         };
         let result = match is_mount_boundary(&entry_path, parent_dev) {
             Ok(true) => {
-                log_skipped_path(
-                    walk.log,
-                    &entry_path,
-                    "mount point or other filesystem, skipped",
-                );
+                log_skipped_path(walk.log, &entry_path, MOUNT_BOUNDARY);
                 Err(io::Error::other(
                     "is a mount point or on another filesystem, skipped",
                 ))
@@ -237,11 +232,7 @@ fn erase_dir_contents(
         );
     }
     if failed > 0 {
-        return Err(io::Error::other(format!(
-            "{} could not be erased, {} was kept",
-            crate::ui::count(failed as u64, "entry", "entries"),
-            crate::ui::shown(path)
-        )));
+        return Err(held_failures(failed, path));
     }
     if excluded > 0 || kept_inside {
         return Ok(true);

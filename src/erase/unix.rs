@@ -5,18 +5,17 @@
 //! for mount lookups.
 
 use std::ffi::{CStr, CString, OsStr};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use nix::dir::Dir;
 use nix::fcntl::{AtFlags, OFlag};
 use nix::sys::stat::{FileStat, Mode, SFlag, fstat, fstatat};
 
-use crate::log::{Kind, Log, Outcome};
+use crate::log::{Done, Kind, Log};
 use crate::verify::{self, Expected};
 
 use super::at::{
@@ -27,7 +26,10 @@ use super::hard_link::{HardLinkRule, check_hard_links, hard_link_rule, running_a
 use super::interrupt::check_interrupted;
 use super::mount::{MountTable, is_boundary};
 use super::overwrite::overwrite;
-use super::report::{count_removed, log_done, log_object, log_stopped, unseen};
+use super::report::{
+    CLOUD_PLACEHOLDER, EXCLUDED, HARD_LINK_ALLOWED, INTERNAL_HARD_LINK, MOUNT_BOUNDARY,
+    SPECIAL_FILE, held_failures, log_done, log_object, log_stopped, unseen,
+};
 use super::walk::{Walk, is_excluded};
 use super::{Options, Selected};
 
@@ -84,21 +86,13 @@ pub fn erase_selected(
         let err =
             io::Error::other("is a mount point or on another filesystem, refusing to erase it");
         let (kind, size) = stat_kind(st);
-        log_object(
-            log,
-            path,
-            kind,
-            size,
-            Outcome::Refused,
-            &err.to_string(),
-            &assess_selected(log, real, st),
-        );
+        log_object(log, path, kind, size, Done::Refused, Some(MOUNT_BOUNDARY));
         return Err(err);
     }
     let tree_links =
         if running_as_root() && !opts.allow_protected && file_kind(st) == SFlag::S_IFDIR {
             super::tree_links::TreeLinks::collect(dir, entry, st, path, real, excludes, &mounts)
-                .map_err(|err| inventory_stopped(log, path, real, st, err))?
+                .map_err(|err| inventory_stopped(log, path, st, err))?
         } else {
             super::tree_links::TreeLinks::default()
         };
@@ -124,71 +118,57 @@ fn erase_object(
 ) -> io::Result<bool> {
     log_stopped(walk.log)?;
     let (kind, size) = stat_kind(st);
-    let assessment = assess_selected(walk.log, real, st);
     let rule = hard_link_rule(running_as_root(), st.st_nlink > 1, opts.allow_protected);
-    let refused = kind == Kind::Other
-        || (kind == Kind::File
-            && rule == HardLinkRule::Refuse
-            && !walk.tree_links.contains_all(st));
+    let refused = if kind == Kind::Other {
+        Some(SPECIAL_FILE)
+    } else if kind == Kind::File
+        && rule == HardLinkRule::Refuse
+        && !walk.tree_links.contains_all(st)
+    {
+        Some(crate::document::Code::HardLink.as_str())
+    } else {
+        None
+    };
     let unlink_only =
         kind == Kind::File && rule == HardLinkRule::Refuse && walk.tree_links.contains_all(st);
-    let warning = if kind == Kind::File && rule == HardLinkRule::EraseWithWarning {
-        "hard-linked file under root, erased because --i-know-what-i-am-doing was given"
-    } else {
-        ""
-    };
+    let detail =
+        (kind == Kind::File && rule == HardLinkRule::EraseWithWarning).then_some(HARD_LINK_ALLOWED);
     // checked before each object, so nothing new is started after a signal.
     let handled =
         check_interrupted().and_then(|()| erase_entry(parent, name, st, shown, real, walk, opts));
     if matches!(handled, Ok(Handled::NameOnly)) {
-        count_removed();
-        if let Some(log) = walk.log {
-            log.record_name_only(shown, size, warning, &assessment);
-        }
+        log_object(
+            walk.log,
+            shown,
+            kind,
+            size,
+            Done::Removed,
+            Some(CLOUD_PLACEHOLDER),
+        );
         return Ok(false);
     }
     let result = handled.map(|handled| handled == Handled::Kept);
     if result.as_ref().is_ok_and(|kept| !kept) && unlink_only {
-        count_removed();
-        if let Some(log) = walk.log {
-            log.record_unlinked(shown, size, &assessment);
-        }
+        log_object(
+            walk.log,
+            shown,
+            kind,
+            size,
+            Done::Removed,
+            Some(INTERNAL_HARD_LINK),
+        );
         return result;
     }
-    log_done(
-        walk.log,
-        shown,
-        kind,
-        size,
-        &result,
-        refused,
-        warning,
-        &assessment,
-    );
+    log_done(walk.log, shown, kind, size, &result, refused, detail);
     result
 }
 
-/// writes the line of a selected directory whose hard-link inventory stopped. the directory was
-/// already inspected, so the line keeps its kind; an interrupt is recorded like any other interrupt.
-fn inventory_stopped(
-    log: Option<&Log>,
-    shown: &Path,
-    real: &Path,
-    st: &FileStat,
-    err: io::Error,
-) -> io::Error {
+/// writes the entry of a selected directory whose hard-link inventory stopped. the directory was
+/// already inspected, so the entry keeps its kind; an interrupt is recorded like any other interrupt.
+fn inventory_stopped(log: Option<&Log>, shown: &Path, st: &FileStat, err: io::Error) -> io::Error {
     let (kind, size) = stat_kind(st);
     let result: io::Result<bool> = Err(err);
-    log_done(
-        log,
-        shown,
-        kind,
-        size,
-        &result,
-        false,
-        "",
-        &assess_selected(log, real, st),
-    );
+    log_done(log, shown, kind, size, &result, None, None);
     let Err(err) = result else {
         unreachable!("the result is the inventory error")
     };
@@ -226,46 +206,13 @@ fn stat_kind(st: &FileStat) -> (Kind, u64) {
     }
 }
 
-/// the assessment only feeds the `--log` line, and costs many lookups per entry, so it is skipped
-/// when no log is open.
-#[allow(clippy::unnecessary_cast)]
-fn assess_selected(log: Option<&Log>, path: &Path, st: &FileStat) -> crate::assessment::Assessment {
-    if log.is_none() {
-        return crate::assessment::Assessment::unknown();
-    }
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.dev() == st.st_dev as u64 && meta.ino() == st.st_ino as u64 => {
-            crate::assessment::Assessment::for_path(path, &meta)
-        }
-        _ => crate::assessment::Assessment::unknown(),
-    }
-}
-
-/// writes a skipped line for an entry that is not erased. the entry is only stat'ed for the log.
-fn log_skipped_at(
-    log: Option<&Log>,
-    dir: &File,
-    name: &CStr,
-    shown: &Path,
-    real: &Path,
-    detail: &str,
-) {
-    let stat = fstatat(dir, name, AtFlags::AT_SYMLINK_NOFOLLOW).ok();
-    let (kind, size) = stat.as_ref().map_or((Kind::Other, 0), stat_kind);
-    let assessment = stat
+/// writes the entry of an excluded entry, which is not erased. it is only stat'ed for the log.
+fn log_excluded_at(log: Option<&Log>, dir: &File, name: &CStr, shown: &Path) {
+    let (kind, size) = fstatat(dir, name, AtFlags::AT_SYMLINK_NOFOLLOW)
+        .ok()
         .as_ref()
-        .map_or_else(crate::assessment::Assessment::unknown, |st| {
-            assess_selected(log, real, st)
-        });
-    log_object(
-        log,
-        shown,
-        kind,
-        size,
-        Outcome::Skipped,
-        detail,
-        &assessment,
-    );
+        .map_or((Kind::Other, 0), stat_kind);
+    log_object(log, shown, kind, size, Done::Skipped, Some(EXCLUDED));
 }
 
 /// erases `name` inside the open directory `parent`. `st` is its stat, taken without following links.
@@ -360,14 +307,7 @@ fn erase_contents(
         // an excluded directory is not entered either.
         if is_excluded(walk.excludes, &entry_rel) {
             excluded += 1;
-            log_skipped_at(
-                walk.log,
-                dir,
-                name,
-                &entry_shown,
-                &entry_real,
-                "excluded by --exclude",
-            );
+            log_excluded_at(walk.log, dir, name, &entry_shown);
             continue;
         }
         let child = Walk {
@@ -386,9 +326,8 @@ fn erase_contents(
                         &entry_shown,
                         kind,
                         size,
-                        Outcome::Skipped,
-                        "mount point or other filesystem, skipped",
-                        &assess_selected(walk.log, &entry_real, &st),
+                        Done::Skipped,
+                        Some(MOUNT_BOUNDARY),
                     );
                     Err(io::Error::other(
                         "is a mount point or on another filesystem, skipped",
@@ -425,11 +364,7 @@ fn erase_contents(
         );
     }
     if failed > 0 {
-        return Err(io::Error::other(format!(
-            "{} could not be erased, {} was kept",
-            crate::ui::count(failed as u64, "entry", "entries"),
-            crate::ui::shown(shown)
-        )));
+        return Err(held_failures(failed, shown));
     }
     Ok(excluded > 0 || kept_inside)
 }

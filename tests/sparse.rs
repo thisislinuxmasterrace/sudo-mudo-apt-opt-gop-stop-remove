@@ -23,7 +23,7 @@ fn hole_at(file: &File, offset: u64) -> bool {
 }
 
 fn ext4(file: &File) -> bool {
-    nix::sys::statfs::fstatfs(file).unwrap().filesystem_type().0 == libc::EXT4_SUPER_MAGIC as _
+    nix::sys::statfs::fstatfs(file).unwrap().filesystem_type() == nix::sys::statfs::EXT4_SUPER_MAGIC
 }
 
 fn read_sample(file: &File, offset: u64) -> [u8; 4096] {

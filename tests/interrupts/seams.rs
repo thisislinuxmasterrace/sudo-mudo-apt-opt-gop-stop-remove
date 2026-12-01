@@ -96,20 +96,18 @@ fn interrupt_at_stage() {
         3,
         "a staged name was left behind"
     );
-    let record = only_record(&log);
+    let record = only_entry(&log);
     assert_eq!(record["path"], path.to_str().unwrap());
     assert_eq!(record["kind"], "file");
     assert_eq!(record["size"], original.len());
-    assert_eq!(record["result"], "error");
+    assert_eq!(record["result"], "failed");
     if stage == Stage::PutBack {
-        assert!(
-            record["detail"]
-                .as_str()
-                .unwrap()
-                .contains("read-back found different bytes")
-        );
+        assert_eq!(record["detail"], "read_back_mismatch");
+        assert_eq!(record["read_back"], "mismatch");
+        assert_eq!(record["overwritten"], true);
     } else {
         assert_eq!(record["detail"], "interrupted");
+        assert_eq!(record["overwritten"], serde_json::Value::Null);
     }
 }
 
@@ -136,25 +134,20 @@ fn interrupt_during_tree_inventory() {
     assert_eq!(fs::read(file).unwrap(), b"original tree payload");
     assert_eq!(fs::read_dir(&tree).unwrap().count(), 1);
     assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 2);
-    let record = only_record(&log);
+    let record = only_entry(&log);
     assert_eq!(record["path"], tree.to_str().unwrap());
-    // the tree was inspected before the inventory, so its line keeps the kind and the assessment.
+    // the tree was inspected before the inventory, so its entry keeps the kind.
     assert_eq!(record["kind"], "dir");
     assert_eq!(record["size"], 0);
-    assert_eq!(record["passes"], 0);
-    assert_eq!(record["result"], "error");
+    assert_eq!(record["overwritten"], false);
+    assert_eq!(record["result"], "failed");
     assert_eq!(record["detail"], "interrupted");
-    assert!(
-        record["reasons"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|reason| reason
-                .as_str()
-                .unwrap()
-                .starts_with("directory assessment covers metadata only")),
-        "{record}"
-    );
+    // its assessment is in the target record that comes before it.
+    let target = records(&log, "target");
+    assert_eq!(target.len(), 1);
+    assert_eq!(target[0]["path"], tree.to_str().unwrap());
+    assert_eq!(target[0]["kind"], "dir");
+    assert!(target[0]["verdict"]["level"].is_string(), "{}", target[0]);
 }
 
 #[test]
@@ -177,10 +170,10 @@ fn interrupt_after_tree_inventory() {
     assert!(super::interrupted());
     assert!(tree.join("sub").is_dir());
     assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 2);
-    let record = only_record(&log);
+    let record = only_entry(&log);
     assert_eq!(record["path"], tree.to_str().unwrap());
     assert_eq!(record["kind"], "dir");
-    assert_eq!(record["result"], "error");
+    assert_eq!(record["result"], "failed");
     assert_eq!(record["detail"], "interrupted");
 }
 
@@ -208,18 +201,21 @@ fn interrupt_during_a_later_tree_inventory() {
     assert!(!first.exists());
     assert_eq!(fs::read(file).unwrap(), b"original tree payload");
     assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 2);
-    let text = fs::read_to_string(&log).unwrap();
-    let records: Vec<serde_json::Value> = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
+    let entries = records(&log, "entry");
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(entries[0]["path"], first.to_str().unwrap());
+    assert_eq!(entries[0]["result"], "erased");
+    assert_eq!(entries[0]["read_back"], "match");
+    assert_eq!(entries[1]["path"], tree.to_str().unwrap());
+    assert_eq!(entries[1]["kind"], "dir");
+    assert_eq!(entries[1]["result"], "failed");
+    assert_eq!(entries[1]["detail"], "interrupted");
+    // each target's record comes before its entries.
+    let types: Vec<_> = records(&log, "")
+        .iter()
+        .map(|record| record["type"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(records.len(), 2, "{text}");
-    assert_eq!(records[0]["path"], first.to_str().unwrap());
-    assert_eq!(records[0]["result"], "ok");
-    assert_eq!(records[1]["path"], tree.to_str().unwrap());
-    assert_eq!(records[1]["kind"], "dir");
-    assert_eq!(records[1]["result"], "error");
-    assert_eq!(records[1]["detail"], "interrupted");
+    assert_eq!(types, ["start", "target", "entry", "target", "entry"]);
 }
 
 /// runs the inventory seam tests, each in a fresh process, when this one runs as root.
@@ -275,9 +271,19 @@ fn erase_paths_with_log(paths: &[&Path], log: &Path, recursive: bool) -> ExitCod
     crate::run::run_erase(&paths, &cli, &opts)
 }
 
-fn only_record(log: &Path) -> serde_json::Value {
-    let text = fs::read_to_string(log).unwrap();
-    let (line, rest) = text.split_once('\n').unwrap();
-    assert!(rest.is_empty(), "the log must contain exactly one record");
-    serde_json::from_str(line).unwrap()
+/// the records of one type, or every record when `kind` is empty. the run is called here directly,
+/// without `main`, so no `end` record is written.
+fn records(log: &Path, kind: &str) -> Vec<serde_json::Value> {
+    fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| kind.is_empty() || record["type"] == kind)
+        .collect()
+}
+
+fn only_entry(log: &Path) -> serde_json::Value {
+    let mut entries = records(log, "entry");
+    assert_eq!(entries.len(), 1, "the log must contain exactly one entry");
+    entries.remove(0)
 }

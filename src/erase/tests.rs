@@ -259,12 +259,7 @@ fn a_file_with_no_local_data_loses_only_its_name() {
     assert_eq!(super::take_placeholders(), 1);
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(text.contains("\"kind\":\"file\""), "{text}");
-    assert!(
-        text.contains("\"size\":25,\"passes\":0,\"result\":\"ok\""),
-        "{text}"
-    );
-    assert!(text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
-    assert!(text.contains("object contents are not scheduled for overwrite"));
+    assert!(text.contains(NAME_ONLY), "{text}");
 
     // inside a tree the directory is removed as usual and gets its own line.
     let tree = dir.path().join("tree");
@@ -275,15 +270,12 @@ fn a_file_with_no_local_data_loses_only_its_name() {
     assert!(!tree.exists());
     assert_eq!(super::take_placeholders(), 1);
     assert_eq!(
-        text.matches("\"passes\":0,\"result\":\"ok\"").count(),
+        text.matches("\"result\":\"removed\",\"overwritten\":false")
+            .count(),
         2,
         "{text}"
     );
-    assert_eq!(
-        text.matches(crate::log::NAME_ONLY_DETAIL).count(),
-        1,
-        "{text}"
-    );
+    assert_eq!(text.matches(NAME_ONLY).count(), 1, "{text}");
 
     // an ordinary file is overwritten and counts nothing.
     let plain = write_file(dir.path(), "plain", data);
@@ -291,17 +283,22 @@ fn a_file_with_no_local_data_loses_only_its_name() {
     let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
     assert!(!super::erase_path(&plain, &options(), &[], Some(&log)).unwrap());
     assert_eq!(super::take_placeholders(), 0);
-    assert!(
-        memory
-            .text()
-            .contains("\"passes\":1,\"result\":\"ok\",\"detail\":\"\"")
-    );
+    assert!(memory.text().contains(ERASED), "{}", memory.text());
 }
 
-/// under root, the hard-link override warning stays in the line of a file that lost only its name.
+/// the entry of a file with no local data: its name went and nothing was written.
+#[cfg(unix)]
+const NAME_ONLY: &str = "\"result\":\"removed\",\"overwritten\":false,\"read_back\":null,\"detail\":\"cloud_placeholder\"";
+/// the entry of a file whose bytes were all written, without read-back.
+#[cfg(unix)]
+const ERASED: &str =
+    "\"result\":\"erased\",\"overwritten\":true,\"read_back\":null,\"detail\":null";
+
+/// under root, a hard-linked file with no local data that the override lets through still loses
+/// only its name.
 #[cfg(unix)]
 #[test]
-fn a_hard_linked_file_with_no_local_data_keeps_the_override_warning() {
+fn a_hard_linked_file_with_no_local_data_loses_only_its_name_under_the_override() {
     if !super::running_as_root() {
         return;
     }
@@ -324,12 +321,34 @@ fn a_hard_linked_file_with_no_local_data_keeps_the_override_warning() {
     assert!(!path.exists());
     assert_eq!(super::take_placeholders(), 1);
     let text = memory.text();
-    assert!(text.contains("\"passes\":0,\"result\":\"ok\""), "{text}");
+    assert!(text.contains(NAME_ONLY), "{text}");
+}
+
+/// under root, a hard-linked file that the override lets through says so in its entry.
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_file_erased_under_the_override_says_so() {
+    if !super::running_as_root() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_file(dir.path(), "data", b"linked");
+    let other = dir.path().join("other");
+    fs::hard_link(&path, &other).unwrap();
+    let memory = Memory::default();
+    let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
+    let opts = Options {
+        allow_protected: true,
+        ..options()
+    };
+
+    assert!(!super::erase_path(&path, &opts, &[], Some(&log)).unwrap());
+
+    assert!(!path.exists());
+    assert_ne!(fs::read(&other).unwrap(), b"linked");
+    let text = memory.text();
     assert!(
-        text.contains(&format!(
-            "{}; hard-linked file under root, erased because --i-know-what-i-am-doing was given",
-            crate::log::NAME_ONLY_DETAIL
-        )),
+        text.contains("\"result\":\"erased\",\"overwritten\":true,\"read_back\":null,\"detail\":\"hard_link_allowed\""),
         "{text}"
     );
 }
@@ -365,8 +384,7 @@ fn a_dataless_open_failure_removes_only_the_name() {
     assert!(!path.exists());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     assert_eq!(super::take_placeholders(), 1);
-    assert!(text.contains("\"passes\":0,\"result\":\"ok\""), "{text}");
-    assert!(text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
+    assert!(text.contains(NAME_ONLY), "{text}");
 }
 
 /// when materialization cannot be turned off, a dataless file is kept instead of being downloaded and
@@ -391,17 +409,18 @@ fn a_dataless_file_is_kept_when_materialization_stays_on() {
     assert_eq!(fs::read(&path).unwrap(), data);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert_eq!(super::take_placeholders(), 0);
-    assert!(text.contains("\"result\":\"error\""), "{text}");
-    assert!(!text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
+    assert!(text.contains(KEPT_UNWRITTEN), "{text}");
+    assert!(!text.contains("cloud_placeholder"), "{text}");
 
     let (result, text) = erase_logged_with_failure(&path, "setiopolicy_np", 1, 0);
     assert!(!result.unwrap());
     assert!(!path.exists());
-    assert!(
-        text.contains("\"passes\":1,\"result\":\"ok\",\"detail\":\"\""),
-        "{text}"
-    );
+    assert!(text.contains(ERASED), "{text}");
 }
+
+/// the entry of a file that failed before or during its overwrite.
+#[cfg(unix)]
+const KEPT_UNWRITTEN: &str = "\"result\":\"failed\",\"overwritten\":null";
 
 /// the same error on an entry without the dataless flag proves nothing: the file is kept.
 #[cfg(unix)]
@@ -419,8 +438,8 @@ fn an_unflagged_deadlock_error_keeps_the_file() {
     assert_eq!(fs::read(&path).unwrap(), data);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert_eq!(super::take_placeholders(), 0);
-    assert!(text.contains("\"result\":\"error\""), "{text}");
-    assert!(!text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
+    assert!(text.contains(KEPT_UNWRITTEN), "{text}");
+    assert!(!text.contains("cloud_placeholder"), "{text}");
 }
 
 /// elsewhere the same error is an ordinary failure that keeps the file.
@@ -438,7 +457,7 @@ fn a_deadlock_error_on_linux_keeps_the_file() {
         assert!(result.is_err(), "{nth}");
         assert_eq!(fs::read(&path).unwrap(), data, "{nth}");
         assert_eq!(super::take_placeholders(), 0, "{nth}");
-        assert!(!text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
+        assert!(!text.contains("cloud_placeholder"), "{text}");
     }
 }
 

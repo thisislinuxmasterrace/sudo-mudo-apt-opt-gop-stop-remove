@@ -167,14 +167,39 @@ pub fn git(dir: &Path, args: &[&str]) {
     );
 }
 
+/// the records of a `--log` file in order, each parsed as one json object.
+pub fn log_records(path: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// the records of one `type` (`start`, `target`, `entry`, `end`) of a `--log` file.
+pub fn log_records_of(path: &Path, kind: &str) -> Vec<serde_json::Value> {
+    log_records(path)
+        .into_iter()
+        .filter(|record| record["type"] == kind)
+        .collect()
+}
+
 /// runs the binary with a file size limit of one block, so a log that grows past it cannot be written.
 /// SIGXFSZ is ignored first, so the failed write is an error and does not end the process.
 #[cfg(unix)]
 pub fn run_with_one_block_file_limit(args: &[&str]) -> Output {
+    run_with_file_limit(1, args)
+}
+
+/// like `run_with_one_block_file_limit`, with a limit of `blocks` blocks of the shell's `ulimit`.
+#[cfg(unix)]
+pub fn run_with_file_limit(blocks: u32, args: &[&str]) -> Output {
     Command::new("sudo")
         .args(["-n", "sh"])
         .arg("-c")
-        .arg("trap '' XFSZ; ulimit -f 1 && exec \"$0\" apt opt gop stop remove \"$@\"")
+        .arg(format!(
+            "trap '' XFSZ; ulimit -f {blocks} && exec \"$0\" apt opt gop stop remove \"$@\""
+        ))
         .arg(BIN)
         .args(args)
         .stdin(Stdio::null())

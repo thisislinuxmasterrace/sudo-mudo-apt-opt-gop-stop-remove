@@ -45,6 +45,8 @@ fn relative_log_name_uses_the_current_directory_as_its_parent() {
 
 #[test]
 fn timestamp_is_sampled_from_the_current_wall_clock() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     let seconds = || {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -52,7 +54,7 @@ fn timestamp_is_sampled_from_the_current_wall_clock() {
             .as_secs()
     };
     let before = seconds();
-    let timestamp = now_secs();
+    let timestamp = record::now_secs();
     let after = seconds();
 
     assert!((before.min(after)..=before.max(after)).contains(&timestamp));
@@ -60,6 +62,8 @@ fn timestamp_is_sampled_from_the_current_wall_clock() {
 
 #[test]
 fn utc_time_matches_known_values() {
+    use record::rfc3339_utc;
+
     assert_eq!(rfc3339_utc(0), "1970-01-01T00:00:00Z");
     assert_eq!(rfc3339_utc(1_700_000_000), "2023-11-14T22:13:20Z");
     assert_eq!(rfc3339_utc(951_782_400), "2000-02-29T00:00:00Z");
@@ -68,28 +72,166 @@ fn utc_time_matches_known_values() {
     assert_eq!(rfc3339_utc(4_107_542_400), "2100-03-01T00:00:00Z");
 }
 
-#[test]
-fn line_has_the_fields_in_order_and_escapes_them() {
-    let line = line(Path::new("a\"b"), Kind::File, 7, 3, Outcome::Error, "x\\y");
+fn erased(path: &Path) -> Entry<'_> {
+    Entry {
+        path,
+        kind: Kind::File,
+        size: 5,
+        done: Done::Erased,
+        overwritten: Some(true),
+        read_back: None,
+        name_at_reboot: false,
+        detail: None,
+    }
+}
 
-    let tail =
-        r#","path":"a\"b","kind":"file","size":7,"passes":3,"result":"error","detail":"x\\y"}"#;
-    assert!(line.starts_with("{\"schema_version\":1,\"time\":\""));
-    assert!(line.ends_with(&format!("{tail}\n")), "{line}");
+fn start(paths: &[PathBuf]) -> Start<'_> {
+    Start {
+        mode: "erase",
+        read_back: true,
+        paths,
+        volume: None,
+    }
 }
 
 #[test]
-fn interrupted_is_written_once_per_run() {
+fn an_entry_has_the_fields_in_order_and_escapes_them() {
+    let entry = Entry {
+        path: Path::new("a\"b"),
+        kind: Kind::File,
+        size: 7,
+        done: Done::Failed,
+        overwritten: None,
+        read_back: Some(ReadBack::Mismatch),
+        name_at_reboot: false,
+        detail: Some("read_back_mismatch"),
+    };
+    let line = record::entry(&entry);
+
+    let tail = r#","path":"a\"b","kind":"file","size":7,"result":"failed","overwritten":null,"read_back":"mismatch","detail":"read_back_mismatch"}"#;
+    assert!(
+        line.starts_with("{\"schema_version\":2,\"type\":\"entry\",\"time\":\""),
+        "{line}"
+    );
+    assert!(line.ends_with(&format!("{tail}\n")), "{line}");
+    let at_reboot = record::entry(&Entry {
+        name_at_reboot: true,
+        ..erased(Path::new("a"))
+    });
+    assert!(
+        at_reboot.ends_with(
+            ",\"overwritten\":true,\"read_back\":null,\"name_removal\":\"at_reboot\",\"detail\":null}\n"
+        ),
+        "{at_reboot}"
+    );
+}
+
+#[test]
+fn a_run_has_start_target_entries_and_end() {
     let memory = Memory::default();
     let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
+    let paths = [PathBuf::from("dir")];
+    log.start(&start(&paths)).unwrap();
+    assert!(log.read_back());
+    let target = crate::document::Target::free_space(Path::new("dir"), None);
+    log.target(&target);
+    log.entry(&erased(Path::new("dir/a")));
+    log.entry(&Entry {
+        kind: Kind::Dir,
+        size: 0,
+        done: Done::Kept,
+        overwritten: Some(false),
+        detail: Some("holds_excluded"),
+        ..erased(Path::new("dir"))
+    });
+    log.end("incomplete", 4);
 
-    log.record_interrupted(Path::new("dir/a.txt"), Kind::File, 5);
-    log.record_interrupted(Path::new("dir"), Kind::Dir, 0);
+    let records: Vec<serde_json::Value> = memory
+        .text()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let types: Vec<_> = records.iter().map(|record| &record["type"]).collect();
+    assert_eq!(types, ["start", "target", "entry", "entry", "end"]);
+    assert!(records.iter().all(|record| record["schema_version"] == 2));
+    let start = &records[0];
+    let run_id = start["run_id"].as_str().unwrap();
+    assert_eq!(run_id.len(), 32);
+    assert!(
+        run_id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    );
+    assert_eq!(start["mode"], "erase");
+    assert_eq!(start["read_back"], true);
+    assert_eq!(start["paths"], serde_json::json!(["dir"]));
+    assert_eq!(start["tool_version"], env!("CARGO_PKG_VERSION"));
+    // the target record repeats the document's target, without its result.
+    assert_eq!(records[1]["path"], "dir");
+    assert!(records[1].get("result").is_none());
+    assert!(records[1].get("time").is_none());
+    let end = &records[4];
+    assert_eq!(end["outcome"], "incomplete");
+    assert_eq!(end["exit_code"], 4);
+    assert_eq!(
+        (
+            &end["erased"],
+            &end["removed"],
+            &end["kept"],
+            &end["failed"]
+        ),
+        (&1.into(), &0.into(), &1.into(), &0.into())
+    );
+    assert!(end.get("written").is_none());
+}
+
+#[test]
+fn a_free_space_run_ends_with_the_bytes_written() {
+    let memory = Memory::default();
+    let log = Log::new(Path::new("fill.log"), Box::new(memory.clone()));
+    let paths = [PathBuf::from("/mnt/data")];
+    log.start(&Start {
+        mode: "free_space",
+        read_back: false,
+        paths: &paths,
+        volume: Some(Path::new("/mnt")),
+    })
+    .unwrap();
+    log.set_written(4096);
+    log.end("done", 0);
 
     let text = memory.text();
-    assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.contains("\"path\":\"dir/a.txt\""));
-    assert!(text.contains("\"result\":\"error\",\"detail\":\"interrupted\""));
+    let lines: Vec<_> = text.lines().collect();
+    assert!(
+        lines[0].ends_with(",\"paths\":[\"/mnt/data\"],\"volume\":\"/mnt\"}"),
+        "{text}"
+    );
+    assert!(
+        lines[1].ends_with(",\"outcome\":\"done\",\"exit_code\":0,\"written\":4096}"),
+        "{text}"
+    );
+}
+
+#[test]
+fn only_the_first_interrupted_entry_is_written() {
+    let memory = Memory::default();
+    let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
+    let stopped = |path, kind| Entry {
+        kind,
+        done: Done::Failed,
+        overwritten: None,
+        detail: Some("interrupted"),
+        ..erased(path)
+    };
+
+    log.interrupted_entry(&stopped(Path::new("dir/a.txt"), Kind::File));
+    log.interrupted_entry(&stopped(Path::new("dir"), Kind::Dir));
+
+    let entries = memory.records("entry");
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["path"], "dir/a.txt");
+    assert_eq!(entries[0]["result"], "failed");
+    assert_eq!(entries[0]["detail"], "interrupted");
 }
 
 #[test]
@@ -101,27 +243,92 @@ fn failed_write_keeps_the_completed_line_even_if_cutting_fails() {
             Path::new("erase.log"),
             Box::new(Torn {
                 memory: memory.clone(),
-                room: 150,
+                room: 250,
                 fail_cut,
                 writes: writes.clone(),
             }),
         );
 
-        log.record(Path::new("a"), Kind::File, 5, Outcome::Ok, "");
+        log.entry(&erased(Path::new("a")));
         let complete = memory.text();
         assert_eq!(complete.lines().count(), 1);
         assert!(complete.ends_with("}\n"));
         assert!(!log.failed());
-        log.record(Path::new("b"), Kind::File, 5, Outcome::Ok, "");
+        log.entry(&erased(Path::new("b")));
         assert!(log.failed());
         let text = memory.text();
         assert!(text.starts_with(&complete), "{text:?}");
         assert_eq!(text == complete, !fail_cut);
         let attempts = writes.get();
-        log.record(Path::new("c"), Kind::File, 5, Outcome::Ok, "");
+        log.entry(&erased(Path::new("c")));
+        log.end("incomplete", 4);
         assert_eq!(writes.get(), attempts);
         assert_eq!(memory.text(), text);
     }
+}
+
+#[test]
+fn an_end_that_cannot_be_written_leaves_a_finished_run_unfinished() {
+    let paths = [PathBuf::from("a")];
+    // the lines before `end` have the same length in every run: the run id and the times have a
+    // fixed width.
+    let measured = Memory::default();
+    let log = Log::new(Path::new("erase.log"), Box::new(measured.clone()));
+    log.start(&start(&paths)).unwrap();
+    log.entry(&erased(Path::new("a")));
+    let room = measured.text().len();
+
+    for (code, expected) in [
+        (crate::EXIT_DONE, crate::EXIT_INCOMPLETE),
+        (crate::EXIT_NOT_CONFIRMED, crate::EXIT_NOT_CONFIRMED),
+        (crate::EXIT_INCOMPLETE, crate::EXIT_INCOMPLETE),
+    ] {
+        let memory = Memory::default();
+        let log = Log::new(
+            Path::new("erase.log"),
+            Box::new(Torn {
+                memory: memory.clone(),
+                room,
+                fail_cut: false,
+                writes: Default::default(),
+            }),
+        );
+        log.start(&start(&paths)).unwrap();
+        log.entry(&erased(Path::new("a")));
+        let log = Rc::new(log);
+        keep_open(log.clone());
+
+        assert!(finish(ExitCode::from(code)) == ExitCode::from(expected));
+        assert!(log.failed());
+        assert!(memory.records("end").is_empty(), "{}", memory.text());
+    }
+
+    // a written `end` keeps the code, and without an open log there is nothing to write.
+    let memory = Memory::default();
+    let log = Rc::new(Log::new(Path::new("erase.log"), Box::new(memory.clone())));
+    log.start(&start(&paths)).unwrap();
+    keep_open(log);
+    assert!(finish(ExitCode::from(crate::EXIT_DONE)) == ExitCode::from(crate::EXIT_DONE));
+    assert_eq!(memory.records("end").len(), 1);
+    assert!(finish(ExitCode::from(crate::EXIT_DONE)) == ExitCode::from(crate::EXIT_DONE));
+}
+
+#[test]
+fn a_start_that_cannot_be_written_is_the_callers_error() {
+    let memory = Memory::default();
+    let log = Log::new(
+        Path::new("erase.log"),
+        Box::new(Torn {
+            memory: memory.clone(),
+            room: 0,
+            fail_cut: false,
+            writes: Default::default(),
+        }),
+    );
+
+    assert!(log.start(&start(&[])).is_err());
+    assert!(log.failed());
+    assert_eq!(memory.text(), "");
 }
 
 #[test]

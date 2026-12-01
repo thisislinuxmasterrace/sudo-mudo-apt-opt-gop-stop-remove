@@ -56,6 +56,12 @@ fn unreadable_object_is_unknown() {
 
 const PLACEHOLDER_REASON: &str = "placeholder flag reported";
 
+/// the end of `facts`: macos and windows add the volume facts as the last key.
+#[cfg(any(target_os = "macos", windows))]
+const FACTS_END: &str = ",\"volume\":{\"snapshots\":null,\"protection\":\"unknown\"}}";
+#[cfg(not(any(target_os = "macos", windows)))]
+const FACTS_END: &str = "}";
+
 fn local_file() -> Assessment {
     Assessment::from_facts(
         Some("apfs".to_owned()),
@@ -74,7 +80,10 @@ fn no_placeholder_flag_adds_no_field_and_no_reason() {
     let mut fields = String::new();
     assessment.write_fields(&mut fields);
     assert!(!fields.contains("placeholder"), "{fields}");
-    assert!(fields.ends_with("\"copies\":[]}"), "{fields}");
+    assert!(
+        fields.ends_with(&format!("\"copies\":[]{FACTS_END}")),
+        "{fields}"
+    );
     assert_eq!(assessment, local_file());
 }
 
@@ -89,7 +98,9 @@ fn placeholder_flags_are_listed_in_fixed_order_with_one_reason() {
     let mut fields = String::new();
     assessment.write_fields(&mut fields);
     assert!(
-        fields.ends_with("\"copies\":[],\"placeholder\":[\"recall_on_data_access\",\"offline\"]}"),
+        fields.ends_with(&format!(
+            "\"copies\":[],\"placeholder\":[\"recall_on_data_access\",\"offline\"]{FACTS_END}"
+        )),
         "{fields}"
     );
     assert_eq!(assessment.line().matches(PLACEHOLDER_REASON).count(), 1);

@@ -300,6 +300,9 @@ mod tests {
             assert_eq!(hint.seek_penalty(), Some(seek_penalty));
         }
         assert_eq!(VolumeFacts::default().seek_penalty(), None);
-        assert_eq!(VolumeFacts::default().view(), VolumeView::UNKNOWN);
+        // the snapshot kind names the platform's mechanism; the facts themselves stay unknown.
+        let view = VolumeFacts::default().view();
+        assert_eq!(view.snapshots, None);
+        assert_eq!(view.protection, None);
     }
 }

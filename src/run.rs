@@ -108,9 +108,12 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         return ExitCode::from(EXIT_INVALID);
     }
 
-    // only json, explain and the log show the volume facts, so only they start the slower probes.
+    // only json, explain and a written log show the volume facts, so only they start the slower
+    // probes. a dry run never writes the log.
     #[cfg(any(target_os = "macos", windows))]
-    storage::facts::set_volume_details(cli.json || cli.explain || cli.log.is_some());
+    storage::facts::set_volume_details(
+        cli.json || cli.explain || (cli.log.is_some() && !cli.dry_run),
+    );
 
     // warnings about these paths are always shown; the general notes below are left out by `-q -f`.
     let mut warnings: Vec<_> = storage::warnings(paths)

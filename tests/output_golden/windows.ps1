@@ -79,11 +79,16 @@ function Read-FixtureLog([string]$Path, [string]$Root) {
     $value = Normalize-Text ([IO.File]::ReadAllText($Path)) $Root
     if ($value.Length -eq 0) { return $value }
     $time = [regex]'"time":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"'
+    $runId = [regex]'"run_id":"[0-9a-f]{32}"'
     foreach ($line in $value.TrimEnd("`n").Split("`n")) {
-        if ($time.Matches($line).Count -ne 1) { throw 'invalid log timestamp' }
-        $line | ConvertFrom-Json | Out-Null
+        $record = $line | ConvertFrom-Json
+        # every record but `target` has one time; `start` also has the run id.
+        $times = if ($record.type -ceq 'target') { 0 } else { 1 }
+        if ($time.Matches($line).Count -ne $times) { throw 'invalid log timestamp' }
+        $ids = if ($record.type -ceq 'start') { 1 } else { 0 }
+        if ($runId.Matches($line).Count -ne $ids) { throw 'invalid log run id' }
     }
-    return $time.Replace($value, '"time":"<time>"')
+    return $runId.Replace($time.Replace($value, '"time":"<time>"'), '"run_id":"<run_id>"')
 }
 
 function Get-CaseArguments([string]$Case, [string]$Root, [string]$File, [string]$Tree, [string]$Log) {

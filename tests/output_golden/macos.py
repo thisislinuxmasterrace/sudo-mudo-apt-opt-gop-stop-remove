@@ -29,6 +29,7 @@ FREE_SPACE = re.compile(
     r"[0-9]+(?:\.[0-9]+)? (?:bytes|kib|mib|gib|tib|pib)$"
 )
 TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+RUN_ID = re.compile(r"[0-9a-f]{32}")
 # the corpus keeps the program name as printed and drops the release number.
 VERSION = re.compile(r" [0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\n\Z")
 # whether the runner's volume reports flash decides this warning. the json and log cases record the
@@ -107,10 +108,19 @@ def read_log(log, normalize, sudo, env):
     ).stdout
     records = ""
     for line in normalize(data).splitlines(keepends=True):
-        timestamp = json.loads(line)["time"]
-        if not TIMESTAMP.fullmatch(timestamp):
-            raise ValueError(f"unexpected log timestamp: {timestamp}")
-        records += line.replace(f'"time":"{timestamp}"', '"time":"<time>"', 1)
+        record = json.loads(line)
+        # every record but `target` has a time; `start` also has the run id.
+        if record["type"] != "target":
+            timestamp = record["time"]
+            if not TIMESTAMP.fullmatch(timestamp):
+                raise ValueError(f"unexpected log timestamp: {timestamp}")
+            line = line.replace(f'"time":"{timestamp}"', '"time":"<time>"', 1)
+        if record["type"] == "start":
+            run_id = record["run_id"]
+            if not RUN_ID.fullmatch(run_id):
+                raise ValueError(f"unexpected log run id: {run_id}")
+            line = line.replace(f'"run_id":"{run_id}"', '"run_id":"<run_id>"', 1)
+        records += line
     return records
 
 

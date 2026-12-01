@@ -85,21 +85,48 @@ fn run_mode(mut cmd: Command, args: &[&str], answer: &str, color: bool) -> Outpu
     })
 }
 
-fn normalize_log_time(text: &str) -> String {
+/// the time of every record but `target`, the run id of `start` and the release number change with
+/// every run. each is checked for its shape and replaced.
+fn normalize_log(text: &str) -> String {
     let mut out = String::new();
     for line in text.split_inclusive('\n') {
         let value: Value = serde_json::from_str(line).unwrap();
-        let timestamp = value["time"].as_str().unwrap();
-        let shape: Vec<_> = timestamp
-            .bytes()
-            .map(|byte| if byte.is_ascii_digit() { b'0' } else { byte })
-            .collect();
-        assert_eq!(shape, b"0000-00-00T00:00:00Z");
-        out.push_str(&line.replacen(
-            &format!("\"time\":\"{timestamp}\""),
-            "\"time\":\"<time>\"",
-            1,
-        ));
+        let mut line = line.to_owned();
+        if value["type"] != "target" {
+            let timestamp = value["time"].as_str().unwrap();
+            let shape: Vec<_> = timestamp
+                .bytes()
+                .map(|byte| if byte.is_ascii_digit() { b'0' } else { byte })
+                .collect();
+            assert_eq!(shape, b"0000-00-00T00:00:00Z");
+            line = line.replacen(
+                &format!("\"time\":\"{timestamp}\""),
+                "\"time\":\"<time>\"",
+                1,
+            );
+        }
+        if value["type"] == "start" {
+            let run_id = value["run_id"].as_str().unwrap();
+            assert!(
+                run_id.len() == 32
+                    && run_id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+                "{run_id}"
+            );
+            line = line
+                .replacen(
+                    &format!("\"run_id\":\"{run_id}\""),
+                    "\"run_id\":\"<run_id>\"",
+                    1,
+                )
+                .replacen(
+                    &format!("\"tool_version\":\"{}\"", env!("CARGO_PKG_VERSION")),
+                    "\"tool_version\":\"<version>\"",
+                    1,
+                );
+        }
+        out.push_str(&line);
     }
     out
 }
@@ -255,7 +282,9 @@ fn invocation(
         assert_eq!(fs::read(log).unwrap(), b"sensitive data");
         None
     } else if Path::new(log).exists() {
-        Some(normalize_log_time(&normalize(fs::read(log).unwrap())))
+        // the target records name the fixture's mount point under `facts.mount`, as json does.
+        let records = normalize(fs::read(log).unwrap()).replace(fixture, "<fixture>");
+        Some(normalize_log(&records))
     } else {
         None
     };

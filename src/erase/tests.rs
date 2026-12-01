@@ -340,6 +340,40 @@ fn a_dataless_open_failure_removes_only_the_name() {
     assert!(text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
 }
 
+/// when materialization cannot be turned off, a dataless file is kept instead of being downloaded and
+/// overwritten; a file without the flag has its data locally and is erased as usual.
+#[cfg(unix)]
+#[test]
+fn a_dataless_file_is_kept_when_materialization_stays_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = b"kept only by the provider";
+    let path = write_file(dir.path(), "data", data);
+    super::take_placeholders();
+
+    let (result, text) =
+        with_dataless_flag(|| erase_logged_with_failure(&path, "setiopolicy_np", 1, 0));
+
+    let err = result.unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("its download could not be turned off, the file is kept"),
+        "{err}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), data);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert_eq!(super::take_placeholders(), 0);
+    assert!(text.contains("\"result\":\"error\""), "{text}");
+    assert!(!text.contains(crate::log::NAME_ONLY_DETAIL), "{text}");
+
+    let (result, text) = erase_logged_with_failure(&path, "setiopolicy_np", 1, 0);
+    assert!(!result.unwrap());
+    assert!(!path.exists());
+    assert!(
+        text.contains("\"passes\":3,\"result\":\"ok\",\"detail\":\"\""),
+        "{text}"
+    );
+}
+
 /// the same error on an entry without the dataless flag proves nothing: the file is kept.
 #[cfg(unix)]
 #[test]

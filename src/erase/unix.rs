@@ -484,7 +484,7 @@ fn erase_file_at(
     let mut opened = false;
     // nonblock: a fifo swapped in must not block the open. noctty: a tty swapped in must not become
     // the controlling terminal.
-    let handled = without_materializing(|| {
+    let handled = without_materializing(parent, &hidden, st, || {
         with_owner_access(
             parent,
             &hidden,
@@ -517,19 +517,45 @@ fn erase_file_at(
     Ok(handled)
 }
 
-/// runs `action` with this thread's materialization of dataless files turned off. if the policy
-/// cannot be set, it runs as before, and opening a dataless file may download it.
-#[cfg(target_os = "macos")]
-fn without_materializing<T>(action: impl FnOnce() -> T) -> T {
+/// runs `action` with this thread's materialization of dataless files turned off. if that cannot be
+/// done, a dataless file is kept with an error instead of being downloaded and overwritten after the
+/// preview said only its name goes; any other file has its data locally and runs as before.
+fn without_materializing<T>(
+    parent: &File,
+    hidden: &CStr,
+    st: &FileStat,
+    action: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
     let mut action = Some(action);
-    crate::storage::facts::without_materializing(|| action.take().map(|action| action()))
-        .flatten()
-        .unwrap_or_else(|| (action.take().expect("not run when the policy was not set"))())
+    if let Some(ran) = materialization_off(|| action.take().map(|action| action())) {
+        return ran.expect("the action runs once the policy is set");
+    }
+    if is_dataless_at(parent, hidden, st) {
+        return Err(io::Error::other(
+            "cloud placeholder with no local data, and its download could not be turned off",
+        ));
+    }
+    (action.take().expect("not run when the policy was not set"))()
 }
 
+/// runs `f` with materialization off. `None` when the policy could not be set; `f` has not run then.
+#[cfg(target_os = "macos")]
+fn materialization_off<T>(f: impl FnOnce() -> T) -> Option<T> {
+    #[cfg(test)]
+    if crate::fault::take("setiopolicy_np").is_some() {
+        return None;
+    }
+    crate::storage::facts::without_materializing(f)
+}
+
+/// other systems have no dataless files, so there is nothing to turn off.
 #[cfg(not(target_os = "macos"))]
-fn without_materializing<T>(action: impl FnOnce() -> T) -> T {
-    action()
+fn materialization_off<T>(f: impl FnOnce() -> T) -> Option<T> {
+    #[cfg(test)]
+    if crate::fault::take("setiopolicy_np").is_some() {
+        return None;
+    }
+    Some(f())
 }
 
 #[cfg(test)]

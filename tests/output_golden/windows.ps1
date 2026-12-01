@@ -53,7 +53,12 @@ $flashWarning = [regex]'(?m)^[^\n]*: on a flash \(non-rotational\) device, the d
 
 # the vm decides how many shadow copies its volume has: only known or null is recorded, and the
 # reason that a count above 0 adds is dropped with it.
+# the json document lists the shadow copies as a copy only while the count is above 0, so the copy
+# is dropped; its release number changes with every version.
 function Normalize-VolumeFacts([string]$Value) {
+    $Value = $Value -creplace ',?\{"kind":"snapshots","scope":"volume","tool":"vss","count":[0-9]+,"fails":false\}', ''
+    $Value = $Value.Replace('"copies":[,', '"copies":[')
+    $Value = $Value -creplace '"tool_version":"[^"]*"', '"tool_version":"<version>"'
     $Value = $Value -creplace '"snapshots":[0-9]+', '"snapshots":"<n>"'
     return $Value -creplace ',"the volume has (local snapshots|shadow copies); whether they keep old versions of this object is unknown"', ''
 }

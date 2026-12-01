@@ -54,7 +54,17 @@ def strip_flash(text):
     return stripped, count > 0
 
 
+# the json document lists the snapshots as a copy only while the count is above 0, so the copy is
+# dropped; its release number changes with every version.
+SNAPSHOT_COPY = re.compile(
+    r',?\{"kind":"snapshots","scope":"volume","tool":"tmutil","count":[0-9]+,"fails":false\}'
+)
+TOOL_VERSION = re.compile(r'"tool_version":"[^"]*"')
+
+
 def volume_facts(text):
+    text = SNAPSHOT_COPY.sub("", text).replace('"copies":[,', '"copies":[')
+    text = TOOL_VERSION.sub('"tool_version":"<version>"', text)
     return SNAPSHOT_REASON.sub("", SNAPSHOT_COUNT.sub('"snapshots":"<n>"', text))
 
 

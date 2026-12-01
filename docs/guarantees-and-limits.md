@@ -48,6 +48,23 @@ facts are advisory, collected before rename or deletion. they never authorize an
 
 see [reference](reference.md#json-document) for fields. device and free-space runs have simpler targets.
 
+## copies of known kinds
+
+the card before an erase names the copies it found next to each target, one action each; `-v` and `?` give every copy and every command. a copy is a hint, never erased, and finding none is not a backup search.
+
+| kind | what the card says | the question says `anyway` |
+| --- | --- | --- |
+| git | tracked, in the history, on a fetched remote branch, or only staged in the index; a tree counts its files; a repository erased with the tree says so and is not a copy | yes, unless erased with the tree |
+| editor backup | the non-empty backup, swap and auto-save files next to a named file, with the command that erases them too | yes |
+| sync | the provider whose folder holds the target | yes |
+| cloud | placeholders with no local data (macos), or files offline or recalled on access (windows) | yes |
+| snapshots | the btrfs subvolume, zfs dataset, apfs volume or windows drive count | no |
+| trash | only in the details: the target is inside a trash folder | no |
+
+the verdict, snapshots and checks that gave no answer never make the question say `anyway`: on macos and windows almost every run would.
+
+`not checked:` names two to four places per run, in this order: checks that gave no answer, entries the walk left out (excluded, unreadable, on other filesystems), what a finding implies (other clones and forks of a repository, other devices of a sync account, earlier versions in free space when the overwrite may reach the current blocks), then backup tools and swap, the trash or the recycle bin. the details list every one, and the places no run ever looks at: renames, reflogs and stashes in git, editor history elsewhere, application caches and thumbnails, shell history, attachments in mail and chat, the filesystem journal, the page cache and hibernation.
+
 ## what `--read-back` proves
 
 `--read-back` reads the file after its synced pass and compares it with the new bytes. a match proves only that the filesystem returned those bytes at that moment, possibly from a cache. it does not inspect remapped blocks, snapshots or backups, and it is not the verification step of a sanitization standard. a log is not an erasure certificate either.

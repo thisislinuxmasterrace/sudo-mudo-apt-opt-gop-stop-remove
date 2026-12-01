@@ -6,6 +6,9 @@ all notable changes are listed here. the format follows [keep a changelog](https
 
 ### added
 
+- one card before every file or tree erase, the same screen for `-n`, the question and `-y`. per run it names up to three targets with their counts and size, up to two facts (what `--exclude` keeps, hard links, compressed files, an fscrypt folder or luks container), up to three kinds of nearby copies with one action each (git index, history and fetched remote branches, editor backups with the command that erases them too, sync folders, cloud placeholders, snapshots), one verdict line about overwriting in place on this storage, and `not checked:` with two to four places. paths and commands are never cut; lines wrap only on a terminal, at its width.
+- `?` at the question and `-v` add the details: every target, every copy with its exact commands (rotate a secret, `git log --remotes`, `gitleaks`, `git filter-repo` as the reader's call; history is never rewritten here; snapshot listings for the target's own filesystem), a dim line of volume facts per target, what reaches the old blocks there (trim, the free-space erase, the disk report), and everything not checked, the places no run ever looks at included.
+- after the erase, `still there:` names the copies it left. with `-q -y` they are warnings, followed by one `not checked:` line for the run.
 - the json document names the key behind a target under `facts.key`: on linux the fscrypt folder that shares the target's key, with whether the key is present, and a luks container file opened through a loop device, with its mapping, its mount and the sync folder and snapshots where the file lives. finding it only reads: two read-only ioctls, sysfs, and for a container file on btrfs or zfs the bounded snapshot probe that `copies[]` already uses; nothing is written or destroyed. windows and macos report none yet; the windows detector of bitlocker on a virtual disk file has not been checked on windows and stays off.
 
 ### changed
@@ -32,8 +35,17 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - `-f`/`--force` is now `-y`/`--yes`; `-f` and `--force` still work, and `--help` shows them as `same as -y`. it skips the question, never a refusal. messages that named `-f` and `--dry-run` name `-y` and `-n`.
 - `--verify` is now `--read-back`: it reads the bytes back, it does not prove that old copies are gone. a mismatch reads `read-back found different bytes`. `--verify` stops with exit code 2, `error: --verify was renamed in 0.4` and `help: --read-back`.
 
+- the question names the action and its size, `erase 1 file (2.1 mib)? [y/N/?]`, and says `anyway` when a copy tied to a target was found (git, an editor backup, a sync folder, cloud placeholders); snapshots and the verdict never do. above 1000 entries or 10 gib for the whole run, with or without `-r`, it asks for the name of the one target or, with several targets, the entry count of the run (commas optional), one try, compared in unicode normalization form c and on windows without case. the separate `continue?` question is gone.
+- the confirmation names three targets and counts the rest (`and N more (? lists them)`) instead of listing twenty.
+- `-y` prints the card, then erases. every run counts the trees, also with `-y`. `-q -y` prints no card.
+- the general note `overwriting is best effort ... see --explain`, the storage and placeholder warnings and the `--read-back` note before an erase are gone: the card's verdict, copies and `not checked:` say it for these paths, and `--help` keeps the rest. `note: --log is not written by --dry-run` is the card line `--log is not written in a dry run`.
+- the refusals of a file or tree erase use the `error:` / `note:` / `help:` shape, name the target by its absolute path and end with `nothing was erased`: `/etc is a protected system path` with `help: add --i-know-what-i-am-doing to erase it anyway`, `<path> is a directory` with the command with `-r`, `/ is a filesystem root`, `<path> has N other names (hard links)`, `<path> is a mount point (another filesystem starts here)` with the free-space command. the json `errors[].message` and `help` of these refusals follow. other erase errors print `error:` instead of the program name.
+- `nothing was erased` and the other lines after a question are printed without color, and every question is bold.
+- `--wipe-free -n -v` describes the volume that would be filled, as `--explain --wipe-free` did; for a device `-v` prints its advice.
+
 ### removed
 
+- `--explain`: every card shows the verdict and the copies, and `-n -v` gives the details. it stays hidden and stops with exit code 2, `error: --explain was removed in 0.4: every preview shows the verdict and copies` and `help: sudo mudo apt opt gop stop remove -n -v <paths>`.
 - `--passes` and `--zero`: one pass of random data is written, and more passes reach nothing it misses. both stay hidden and stop with exit code 2 (json error code `removed_option`) before any path is checked, so a removed option with a missing path is 2, not 1.
 
 ## [0.3.0] - 2026-12-01

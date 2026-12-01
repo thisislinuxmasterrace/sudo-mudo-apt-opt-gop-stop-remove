@@ -14,23 +14,22 @@ usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
 | `--files-from <FILE>` | | read more paths from `FILE`, one per line. `-` is stdin |
 | `-0`, `--null` | off | with `--files-from`: entries are separated by nul bytes |
 | `--wipe-free <DIR>` | | erase the free space of the filesystem holding `DIR` instead of files. see [wipe-free](wipe-free.md) |
-| `-n`, `--dry-run` | off | show what would be erased and change nothing. wins over `-y` without an error. before 0.4 `-n` counted passes: in `-n 3 file`, `3` is now a path, and when it is missing the error adds `note: -n now means --dry-run; --passes was removed in 0.4`. the same note follows `devices cannot be mixed with files` for `-n 3 /dev/sdb` and clap's conflict for `--wipe-free <dir> -n 3` |
-| `--explain` | off | a dry run with advice for the paths, or with `--wipe-free` for the volume; commands are printed, never run. see [usage](usage.md#before-anything-is-erased) and [wipe-free](wipe-free.md#advice) |
+| `-n`, `--dry-run` | off | print the [card](usage.md#before-anything-is-erased) on stdout and change nothing. wins over `-y` without an error. before 0.4 `-n` counted passes: in `-n 3 file`, `3` is now a path, and when it is missing the error adds `note: -n now means --dry-run; --passes was removed in 0.4`. the same note follows `devices cannot be mixed with files` for `-n 3 /dev/sdb` and clap's conflict for `--wipe-free <dir> -n 3` |
 | `--json` | off | print one json document on stdout for every outcome, errors included. see [json document](#json-document) |
 | `--read-back` | off | read each file back after writing; a file whose bytes differ is kept. see [guarantees and limits](guarantees-and-limits.md#what---read-back-proves) |
 | `--log <FILE>` | | record every erased object as json lines. the file must not exist. see [log format](#log-format) |
-| `-y`, `--yes` | off | erase without the question; also answers the windows lock-holder and reboot-deletion questions. refusals still apply |
+| `-y`, `--yes` | off | erase without the question, typed name or count included; also answers the windows lock-holder and reboot-deletion questions. the card is still printed. refusals still apply |
 | `-f`, `--force` | off | same as `-y` |
 | `--i-know-what-i-am-doing` | off | allow protected system paths, hard-linked files under root and some [device refusals](devices.md#refusals). a warning is printed every time. `-y` does not imply it |
 | `--kill-holders` | off | close the programs that hold a locked file. windows only; elsewhere exit code 2 |
-| `-v`, `--verbose` | off | print each target and the pass line (`pass 1/1: random`) |
-| `-q`, `--quiet` | off | print only warnings about the paths, errors and questions: no progress line, general notes or success line |
+| `-v`, `--verbose` | off | add the details that `?` shows at the question to the card: every copy with its commands, the facts of each volume, what reaches the old blocks, everything not checked. also print each target and the pass line (`pass 1/1: random`). with `--wipe-free -n`, describe the volume that would be filled, see [wipe-free](wipe-free.md#advice); for a device, its advice |
+| `-q`, `--quiet` | off | no progress line or success line, and no card with `-y`; errors, the copies left (`warning: <path>: still there: ...`) and one `not checked:` line still print. the card and the question stay when there is a question, and a dry run prints its whole card |
 | `-h`, `--help` | | print help (`-h` short, `--help` long) |
 | `-V`, `--version` | | print the version |
 
 every erase writes one pass of random data. more passes reach nothing that one pass misses, so 0.4 has no pass count.
 
-combinations that are argument errors (exit code 2): `--explain` together with `--json`, `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-y` (unless `-n`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--log` or `--read-back`. a run that would ask its question (no `-y`, no `-n`) when stdin or stderr is not a terminal is a usage error too.
+combinations that are argument errors (exit code 2): `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-y` (unless `-n`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--log` or `--read-back`. a run that would ask its question (no `-y`, no `-n`) when stdin or stderr is not a terminal is a usage error too.
 
 ### removed options
 
@@ -41,6 +40,7 @@ these options of earlier versions are gone. they stay hidden through 0.4.x and e
 | `--passes <N>` | `error: --passes was removed in 0.4` / `note: one pass of random data is written; more passes reach nothing it misses` |
 | `--zero` | `error: --zero was removed in 0.4` / `note: the final bytes are random` |
 | `--verify` | `error: --verify was renamed in 0.4` / `help: --read-back` |
+| `--explain` | `error: --explain was removed in 0.4: every preview shows the verdict and copies` / `help: sudo mudo apt opt gop stop remove -n -v <paths>`; also with `--wipe-free`, whose description is now `-n -v` |
 
 ## exit codes
 
@@ -48,10 +48,10 @@ each code has one meaning in every mode. the checks run in this order: sudo (1),
 
 | code | meaning |
 | --- | --- |
-| 0 | done: everything was erased; a dry run (also with `--json` or `--explain`); `--wipe-free` finished; `--help` or `--version`; directories kept because of `--exclude` |
+| 0 | done: everything was erased; a dry run (also with `--json` or `-v`); `--wipe-free` finished; `--help` or `--version`; directories kept because of `--exclude`, also `nothing to erase` when `--exclude` keeps every entry |
 | 1 | stopped, nothing changed: no sudo; a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--read-back` or `-r` on a device, `--wipe-free` on a file or on a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given, a log that could not be created after the answer |
 | 2 | bad usage, found before any change: an unknown flag, a [removed option](#removed-options), a wrong command word, no paths, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows, a question that cannot be asked because stdin or stderr is not a terminal (for a device, also with `-f`) |
-| 3 | not confirmed, nothing changed: an answer other than `y` or `yes`, end of input (`nothing was erased (no answer)`), a wrong name for a large erase or a wrong device path, the same for `--wipe-free`; a signal at the question or before anything is changed, `-y` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
+| 3 | not confirmed, nothing changed: an answer other than `y`, `yes` or `?`, end of input (`nothing was erased (no answer)`), a wrong name or entry count for a large run or a wrong device path, the same for `--wipe-free`; a signal at the question or before anything is changed, `-y` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
 | 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-y` leaving a locked file), a declined windows question after something was changed, a log line could not be written, a `--read-back` mismatch, a file that changed size during the overwrite (kept under its name), `--wipe-free` wrote nothing, failed or stopped because the fill wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
 | 130 | a second ctrl+c, sigterm or sighup: the tool exits at once without restoring the name of the file being erased |
 
@@ -70,7 +70,7 @@ with `-y` there is no question, so code 3 comes only from a signal before the fi
 - `*` matches any characters except `/`. `?` matches one character except `/`. there are no other wildcards, so `[` is an ordinary character and a name that contains `*` or `?` cannot be matched literally.
 - a leading `./` and a trailing `/` are removed, so `build/` is `build`. an empty pattern, `.` and an absolute path are refused (exit code 2).
 - command-line arguments are never excluded.
-- an excluded entry is neither erased nor walked. the directories that hold it are kept and the run still ends with exit code 0. the summary counts the excluded entries and the kept directories.
+- an excluded entry is neither erased nor walked. the directories that hold it are kept and the run still ends with exit code 0. the card names the patterns under the target (`kept by --exclude: ...`) and counts the excluded entries in `not checked:`.
 - after an erase, `kept DIR: N entries excluded by --exclude` names each directory that holds excluded entries, also when another entry in it failed.
 
 ## path lists
@@ -180,8 +180,18 @@ a free-space target has `path`, `kind: "free_space"`, `free_bytes` (or `null`) a
 error codes: `not_sudo`, `wrong_words`, `usage`, `removed_option`, `needs_yes`, `needs_terminal`, `windows_sudo_off`, `windows_sudo_new_window`, `windows_sudo_input_disabled`, `windows_sudo_missing`, `windows_sudo_not_parent`; `not_found`, `is_directory`, `protected_path`, `filesystem_root`, `mount_point`, `hard_link`, `special_file`, `device`, `devices_mixed`, `not_a_directory`; `memory_filesystem`, `network_filesystem`, `fuse_filesystem`, `unknown_filesystem`, `remote_drive`, `nothing_written`; `log_exists`, `log_inside_target`, `log_create_failed`, `log_write_failed`, `list_unreadable`, `no_paths`; `io`, `locked`, `read_back_mismatch`, `read_back_failed`, `interrupted`. codes may be added; treat an unknown one like `io`.
 
 ```json
-{"schema_version":2,"tool_version":"0.4.0","mode":"erase","dry_run":false,"outcome":"refused","exit_code":1,"targets":[],"totals":null,"errors":[{"code":"protected_path","path":"/etc","message":"/etc: refusing to erase a protected system path (--i-know-what-i-am-doing allows it)","help":null}]}
+{"schema_version":2,"tool_version":"0.4.0","mode":"erase","dry_run":false,"outcome":"refused","exit_code":1,"targets":[],"totals":null,"errors":[{"code":"protected_path","path":"/etc","message":"/etc is a protected system path","help":"add --i-know-what-i-am-doing to erase it anyway"}]}
 ```
+
+the refusals of a file or tree target follow the `error:` / `note:` / `help:` shape on stderr, name the target by its absolute path and end with `nothing was erased`; `message` is the `error:` line and `help` the `help:` line:
+
+| code | message | note and help |
+| --- | --- | --- |
+| `protected_path` | `<path> is a protected system path` | `help: add --i-know-what-i-am-doing to erase it anyway` |
+| `is_directory` | `<path> is a directory` | `help: sudo mudo apt opt gop stop remove -r <path as given>` |
+| `filesystem_root` | `/ is a filesystem root`, or `<path> names '.' or '..'` | `note: no option allows erasing a root, '.' or '..'` |
+| `hard_link` | `<path> has N other names (hard links)` | `note: erasing the contents empties every name; as root this is done only when every name is inside the same erased tree`, `help: add --i-know-what-i-am-doing to erase it anyway` |
+| `mount_point` | `<path> is a mount point (another filesystem starts here)` | `help: erase what is inside it, or its free space:` and the `--wipe-free` command |
 
 ## progress
 

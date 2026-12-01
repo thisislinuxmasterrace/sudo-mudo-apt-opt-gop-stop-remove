@@ -4,7 +4,7 @@ overwrite a whole disk or partition. this mode is experimental. linux only: on m
 
 ```sh
 sudo mudo apt opt gop stop remove --dry-run /dev/sdb   # facts and refusals, writes nothing
-sudo mudo apt opt gop stop remove --explain /dev/sdb   # advice too; existing refusals still apply
+sudo mudo apt opt gop stop remove -n -v /dev/sdb       # advice too; existing refusals still apply
 sudo mudo apt opt gop stop remove /dev/sdb             # asks you to type /dev/sdb
 ```
 
@@ -45,7 +45,7 @@ type the exact device path as named. `-y` cannot skip this question. stdin or st
 
 | flag | with a device |
 | --- | --- |
-| `--explain` | dry run with overwrite, firmware erase and luks advice. commands are printed, never executed; support is not assumed |
+| `-v` | also prints the overwrite, firmware erase and luks advice, before the typed confirmation or with `-n`. commands are printed, never executed; support is not assumed. `--explain` was removed in 0.4: see [removed options](reference.md#removed-options) |
 | `-y` | no effect on the confirmation (a note says so) |
 | `-n`, `--dry-run` | prints the facts and refusals |
 | `--json` | one [document](reference.md#json-document) with `mode: "device"`: each device's path, kind (`device` or `partition`) and size, and after the write its result. refusals have the codes `device` and `devices_mixed`. the typed confirmation is still asked on the terminal, also with `-y` |

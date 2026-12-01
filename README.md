@@ -41,10 +41,13 @@ sudo ./target/release/mudo apt opt gop stop remove --help
 once the `mudo` binary is on sudo's path:
 
 ```sh
-# inspect first
+# inspect first: the same screen as the question, nothing changes
 sudo mudo apt opt gop stop remove -n -r build/
 
-# erase a file, after confirmation
+# the same with every copy found, the facts and the commands behind them
+sudo mudo apt opt gop stop remove -n -v venom.exe
+
+# erase a file, after confirmation (? at the question shows the details)
 sudo mudo apt opt gop stop remove venom.exe
 
 # erase a tree, keeping .git
@@ -55,7 +58,9 @@ yes, `sudo` and all five words are required, even for `--help` and `--version`.
 
 on windows, use native system `sudo.exe` from an elevated console, with windows 11 24h2 or later, uac and inline sudo enabled. an admin console alone is insufficient. [setup](docs/usage.md#invocation).
 
-`-y` (or `-f`) skips questions, not protections. symlinks are removed without following their targets. protected paths and unix hard links still have safeguards. [safety](docs/safety.md).
+before the question the tool shows the copies it found nearby (git, editor backups, sync folders, cloud placeholders, snapshots), whether an overwrite can reach old blocks on that storage, and what it did not check. nothing it prints proves that data is unrecoverable.
+
+`-y` (or `-f`) skips questions, not protections, and still prints that screen. symlinks are removed without following their targets. protected paths and unix hard links still have safeguards. [safety](docs/safety.md).
 
 ## more
 

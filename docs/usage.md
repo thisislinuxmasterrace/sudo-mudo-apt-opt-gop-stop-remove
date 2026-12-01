@@ -35,19 +35,38 @@ every path is validated first. one refused path aborts the whole run with exit c
 
 then every erase, with or without `-y`, `-n` or `--json`, reads the snapshots and the volume encryption of each target volume once, while it counts the tree, and waits for them before it prints or writes anything: `tmutil` and `diskutil` on macos (two seconds and 64 kib of output each), one powershell cim query for the shadow copies and bitlocker of every volume on windows (up to eight seconds), and `btrfs` or `zfs` on a linux subvolume or dataset (two seconds and 64 kib each). they are read-only and get paths as arguments, never through a shell. a query that fails, times out or prints too much leaves its answer unknown, and the json document lists it under `could_not_check`.
 
-the confirmation lists the targets, a summary (counts, size, `1 pass`, and any skipped, excluded or unreadable entries) and the risks, then asks. `-n` (`--dry-run`) prints the same list and summary and changes nothing; with `-y` too, it is still a dry run. `--json` prints one [document](reference.md#json-document) with the per-target [verdict](guarantees-and-limits.md#assessments), the copies of known kinds and what was not checked, for every outcome, errors included. for a target inside a git work tree it asks git about the index and the history, up to five seconds per repository for the whole run. on macos a 2-second `diskutil info` runs once per volume for the flash warning.
+every run counts the trees and prints one card: on stdout for a dry run, on stderr before the question or the erase. the question and `-y` show the same card. for a target inside a git work tree it asks git about the index, the history and the fetched remote branches, up to five seconds per repository for the whole run; on unix `git` runs as the invoking user.
 
-`--explain` is a dry run with advice. it lists what was found for these paths first: flash or copy-on-write storage, trim, encryption (also filevault and bitlocker when they are reported on), compression, editor backups by name, git history, sync and trash folders, cloud placeholders, snapshots. the general limits come last. for git it says whether a recursive erase also removes the repository's `.git` or leaves its history in place. commands are printed, never run. read-only `git`, `btrfs`, `zfs`, `diskutil` and `tmutil` queries may run for each command-line target, limited to two seconds and 64 kib of output each; on windows one powershell cim query for every volume may take up to eight seconds. failures stay unknown. on unix `git` runs as the invoking user, so a repository owned by someone else gives "could not tell". git checks the index and reachable history, not renames, reflogs, unreachable objects or remotes. btrfs checks direct snapshots of the subvolume, zfs the snapshots of the containing dataset; the log's snapshot fact stays `unknown`. for a device it also gives advice. with `--wipe-free` it describes the volume instead, see [wipe-free](wipe-free.md#advice). it cannot be combined with `--json`.
+```
+  /home/ann/proj/.env  312 bytes
 
-with `-y` and no `-n`, nothing is counted and no summary is shown: the notes come first, then the result. unix root runs still inspect a tree for internal hard links. the result names a single target and counts several; targets kept only because of `--exclude` are counted separately. on windows it says `processed`, because deletion may be queued for reboot.
+  copies of known kinds:
+    git: tracked, in the history of /home/ann/proj and on a fetched remote
+      → if it holds a secret, rotate it now: every clone has a copy
+    editor backup: /home/ann/proj/.env~
+      → to erase it too:
+        sudo mudo apt opt gop stop remove proj/.env proj/.env~
+  ! overwrite will not reach old blocks: btrfs is copy-on-write
+  not checked: other clones and forks, backup tools, swap
 
-`-q` hides the progress line, the general notes and the success line. warnings about the given paths, errors and questions remain. a storage warning shared by several paths is printed once, with the first path and the number of others (`a.txt and 22 more paths: ...`). `-v` prints each target and its pass line (`pass 1/1: random`). `--log` keeps per-entry facts.
+erase 1 file (312 bytes) anyway? [y/N/?]
+```
 
-on a terminal, headings are cyan, warnings yellow, errors red and results green. `NO_COLOR` (even empty) or `TERM=dumb` turns color off. redirected output, json and logs are always plain.
+the card names up to three targets with their counts and size, then `and N more`; up to two rows of facts under them (what `--exclude` keeps, with up to three of its patterns; hard links, and whether their other names are inside the erased tree; compressed files; the fscrypt folder or luks container that holds the target); up to three kinds of [copies](guarantees-and-limits.md#copies-of-known-kinds) with one action each in up to seven rows, or `no copies of known kinds found` with the detectors that gave a full answer, and a line for git when it could not check; one verdict line about overwriting in place on this storage, the worst of the run (a link or a placeholder with no local data touches no data, so it comes last), with the number of targets it covers when there are several and the number of other verdicts after it; and `not checked:` with two to four places, the checks that gave no answer first. rows are counted as an 80-column terminal wraps them, so the question fits in 80 by 24. paths and commands are never cut or broken. on a terminal the lines wrap at its width; a pipe gets one line per item.
+
+`-n` (`--dry-run`) prints the card and `dry run: nothing was erased` and changes nothing; with `-y` too, it is still a dry run. with `--log` the card says `--log is not written in a dry run`. a tree whose every entry `--exclude` keeps prints `nothing to erase: every entry under <name> matches --exclude` instead, also before a question and with `-y`, and ends with exit code 0. `--json` prints one [document](reference.md#json-document) with the per-target [verdict](guarantees-and-limits.md#assessments), the copies of known kinds and what was not checked, for every outcome, errors included; with `-y` or `-n` stderr then keeps only errors and the card is not printed.
+
+`-v` and `?` at the question add the details: every target, every copy with every action and its exact command (git, editor backups, sync folders, the trash, snapshots with the command that lists them for the target's own filesystem), a dim line with the filesystem, mount point, medium, compression and encryption of each target, its verdict, what reaches the old blocks there (trim, the free-space erase of the volume, the disk report), and everything not checked, the places no run ever looks at included. commands are printed, never run. git checks the index and reachable history, not renames, reflogs, unreachable objects or other clones. btrfs checks direct snapshots of the subvolume, zfs the snapshots of the containing dataset.
+
+with `-y` the card is printed, then the erase runs, then the result. unix root runs still inspect a tree for internal hard links. the result names a single target and counts several; targets kept only because of `--exclude` are counted separately. on windows it says `processed`, because deletion may be queued for reboot. after the result, `still there:` names the copies the erase left: a git history, editor backups, sync copies, snapshots.
+
+`-q` hides the progress line and the success line. with a question the card and the question stay; with `-n` the whole card stays. with `-q -y` the card is not printed: what stays is errors, a `warning:` per target whose copies are still there, and one `not checked:` line for the whole run. `-v` also prints each target and its pass line (`pass 1/1: random`). `--log` keeps per-entry facts.
+
+on a terminal the question is bold, `!` and `?` and the labels that ask for attention are yellow, `error:` is red, `help:` and commands to copy are cyan, and the facts of the details are dim. `NO_COLOR` (even empty) or `TERM=dumb` turns color off. redirected output, json and logs are always plain, with ascii stand-ins for the glyphs (`-` for `·`, `->` for `→`).
 
 ## confirmation
 
-without `-y` the tool lists the first 20 paths (then `... and N more`) and asks for `y` or `yes`. anything else ends the run with exit code 3 and `nothing was erased`; end of input (ctrl+d) prints `nothing was erased (no answer)`.
+the last line names the action and its size: `erase 1 file (2.1 mib)? [y/N/?]`, `erase 3 files and 1 directory (1,295 entries, 2.4 gib)? [y/N/?]`. only `y` or `yes`, in any case, confirms; `?` prints the details and asks again; anything else ends the run with exit code 3 and `nothing was erased`; end of input (ctrl+d) prints `nothing was erased (no answer)`. when a copy tied to a target was found (a git index or history, an editor backup, a sync folder, cloud placeholders), the question says `anyway`: `erase 1 file (312 bytes) anyway? [y/N/?]`. snapshots, the verdict and checks that gave no answer never do.
 
 the question is asked only when stdin and stderr are both terminals. an answer is never read from a pipe, and a question is never asked where nobody sees it (`2>/dev/null`). without them, a run without `-y` or `-n` stops before it looks at the paths, with exit code 2:
 
@@ -56,12 +75,12 @@ error: cannot ask the question: stdin or stderr is not a terminal
   help: add -y to erase without a question, or -n to only look
 ```
 
-with `-r`, a path over 1000 objects or 10 GiB requires its exact last name component instead of `y`.
+a run of more than 1000 entries or 10 gib in all, with or without `-r`, asks for something to be typed instead of `y`, once:
 
-- the limits are checked for each path. when only the whole run is above them, the path with the most objects is asked.
-- when not every path is named, `continue?` follows.
-- spaces at both ends of what is typed are removed, so a name that starts or ends with a space cannot be confirmed.
-- end of input or a wrong name (`the name did not match; nothing was erased`): exit code 3.
+- one target whose name is printable ascii without spaces at either end: its name, `erase 1 directory (1,291 entries, 2.3 gib)? type 2023 to confirm [?]:`.
+- several targets, or a name with other characters: the entry count of the whole run, `type 1,295 to confirm [?]:`; the commas may be left out. the count confirms the whole run; no target is confirmed by another's name.
+- the answer is compared in unicode normalization form c, without spaces or `\r` at its end, and on windows without case. `?` prints the details and asks again.
+- end of input or a wrong answer (`the name did not match; nothing was erased`, `the number did not match; nothing was erased`): exit code 3.
 
 `-y` (`--yes`) skips every question: this confirmation, the strict one, the windows lock-holder question and the reboot-deletion question. warnings are still printed. `-y` never lifts a refusal: see [safety](safety.md). `-f` and `--force` are the same as `-y`.
 

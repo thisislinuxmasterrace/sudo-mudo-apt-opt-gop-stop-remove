@@ -4,7 +4,7 @@
 
 ```sh
 sudo mudo apt opt gop stop remove --dry-run --wipe-free /home    # shows the space it would fill
-sudo mudo apt opt gop stop remove --explain --wipe-free /home    # advice about the volume, writes nothing
+sudo mudo apt opt gop stop remove -n -v --wipe-free /home        # advice about the volume, writes nothing
 sudo mudo apt opt gop stop remove --wipe-free /home             # asks, then fills it once with random data
 ```
 
@@ -23,7 +23,7 @@ one pass of random data fills temporary files until the volume is full, then rem
 
 ## advice
 
-`--explain` is a dry run that also describes the volume that would be filled: the filesystem and how it writes (copy-on-write, log-structured, ext3/ext4 journal mode when the mount options name it), the storage medium, trim on flash storage, encryption (dm-crypt, ecryptfs, and filevault or bitlocker when they are reported on), local snapshots on macos and shadow copies on windows, and blocks reserved for root. it then says what a fill cannot reach there. it writes nothing and asks nothing, also with `-f`, and the refusals below still apply. read-only `btrfs`, `zfs`, `diskutil`, `tmutil` and windows management queries may run; what they cannot tell stays unknown.
+`-n -v` is a dry run that also describes the volume that would be filled (before 0.4 this was `--explain --wipe-free`): the filesystem and how it writes (copy-on-write, log-structured, ext3/ext4 journal mode when the mount options name it), the storage medium, trim on flash storage, encryption (dm-crypt, ecryptfs, and filevault or bitlocker when they are reported on), local snapshots on macos and shadow copies on windows, and blocks reserved for root. it then says what a fill cannot reach there. it writes nothing and asks nothing, also with `-f`, and the refusals below still apply. read-only `btrfs`, `zfs`, `diskutil`, `tmutil` and windows management queries may run; what they cannot tell stays unknown.
 
 ## what it refuses
 
@@ -49,4 +49,4 @@ the general picture is in [guarantees and limits](guarantees-and-limits.md#by-ki
 
 ## flags
 
-used with `--wipe-free`: `-n` (`--dry-run`), `-y`, `-v`, `-q`, `--explain`, `--json`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--log` and `--read-back` together with `--wipe-free` are argument errors (exit code 2), and so are the [removed options](reference.md#removed-options). with `--json` the [document](reference.md#json-document) names the directory, its free bytes and, after the fill, the bytes written.
+used with `--wipe-free`: `-n` (`--dry-run`), `-y`, `-v`, `-q`, `--json`, `--i-know-what-i-am-doing`. positional paths, `--files-from`, `--exclude`, `--log` and `--read-back` together with `--wipe-free` are argument errors (exit code 2), and so are the [removed options](reference.md#removed-options). with `--json` the [document](reference.md#json-document) names the directory, its free bytes and, after the fill, the bytes written.

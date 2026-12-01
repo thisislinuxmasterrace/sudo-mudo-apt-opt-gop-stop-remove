@@ -13,6 +13,16 @@ pub fn list_label(source: &Path) -> String {
     }
 }
 
+/// a target as a reader recognizes it wherever the command ran: a relative path is made absolute,
+/// links are not resolved. a rooted path stays as given: on windows `absolute` would add the
+/// current drive to `\dir`, a drive nobody named.
+pub(crate) fn absolute_as_given(path: &Path) -> PathBuf {
+    if path.has_root() {
+        return path.to_path_buf();
+    }
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// reads the paths of `--files-from`: one per line, or one per nul byte with `--null`. entries are
 /// taken as they are, so spaces stay in the path. one `\r` at the end of every line is dropped, the last
 /// line included, so crlf lists work; with `--null` nothing is dropped. empty entries are skipped.

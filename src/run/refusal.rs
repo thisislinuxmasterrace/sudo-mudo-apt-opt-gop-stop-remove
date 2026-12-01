@@ -14,9 +14,8 @@ use crate::{EXIT_INCOMPLETE, EXIT_STOPPED};
 /// the one hint for a refusal that `--i-know-what-i-am-doing` lifts.
 const BYPASS: &str = "add --i-know-what-i-am-doing to erase it anyway";
 
-/// a target as a reader recognizes it wherever the command ran: absolute, links not resolved.
 fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+    crate::paths::absolute_as_given(path)
 }
 
 /// the refusal of a target that `safety::validate_target` found.

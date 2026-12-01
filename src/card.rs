@@ -88,9 +88,9 @@ impl Target<'_> {
         })
     }
 
-    /// the path a reader recognizes wherever the command ran: absolute, links not resolved.
+    /// the path a reader recognizes wherever the command ran.
     fn absolute(&self) -> PathBuf {
-        std::path::absolute(self.path).unwrap_or_else(|_| self.path.to_path_buf())
+        crate::paths::absolute_as_given(self.path)
     }
 
     fn line(&self, indent: usize) -> Line {

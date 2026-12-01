@@ -119,7 +119,8 @@ pub(crate) fn sudo_home() -> Option<PathBuf> {
     SUDO_HOME.get().cloned()
 }
 
-#[cfg(test)]
+// linux only: macos refuses more than 16 groups in setgroups, and a runner account may have more.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::collections::BTreeSet;
 

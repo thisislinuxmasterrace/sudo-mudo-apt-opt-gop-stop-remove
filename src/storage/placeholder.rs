@@ -88,7 +88,8 @@ pub(crate) fn placeholder_kind() -> PlaceholderKind {
 }
 
 /// one warning for a whole run, `None` when no flagged file was found. `targets` holds each command-line
-/// target with the number of flagged files under it; the first target with any is named.
+/// target with the number of flagged files under it; the first target with any is named, and the
+/// message counts the flagged files under all of them.
 pub(crate) fn placeholder_warning(
     kind: PlaceholderKind,
     targets: &[(&Path, u64)],
@@ -98,20 +99,16 @@ pub(crate) fn placeholder_warning(
     let more = flagged.count();
     let total: u64 = targets.iter().map(|(_, count)| count).sum();
     let message = match (kind, total == 1) {
-        (PlaceholderKind::NoLocalData, true) => {
-            "a cloud placeholder with no local data: only its name is removed, the cloud copy is not erased"
-        }
-        (PlaceholderKind::NoLocalData, false) => {
-            "cloud placeholders with no local data: only their names are removed, the cloud copies are not erased"
-        }
-        (PlaceholderKind::MayRecall, true) => {
-            "marked offline or cloud-backed: the overwrite may download it first, and the cloud copy is not erased"
-        }
-        (PlaceholderKind::MayRecall, false) => {
-            "files marked offline or cloud-backed: the overwrite may download them first, and the cloud copies are not erased"
-        }
+        (PlaceholderKind::NoLocalData, true) => "1 file is a cloud placeholder with no local data: only its name is removed, the cloud copy is not erased".to_owned(),
+        (PlaceholderKind::NoLocalData, false) => format!(
+            "{total} files are cloud placeholders with no local data: only their names are removed, the cloud copies are not erased"
+        ),
+        (PlaceholderKind::MayRecall, true) => "1 file is marked offline or recall on access: the overwrite may download it first, and the cloud copy is not erased".to_owned(),
+        (PlaceholderKind::MayRecall, false) => format!(
+            "{total} files are marked offline or recall on access: the overwrite may download them first, and the cloud copies are not erased"
+        ),
     };
-    Some(super::grouped_line(first, more, message))
+    Some(super::grouped_line(first, more, &message))
 }
 
 /// the `--explain` line for flagged entries.
@@ -146,16 +143,16 @@ mod tests {
         let targets = [(Path::new("a"), 0), (Path::new("tree"), 1)];
         assert_eq!(
             placeholder_warning(PlaceholderKind::NoLocalData, &targets).unwrap(),
-            "tree: a cloud placeholder with no local data: only its name is removed, the cloud copy is not erased"
+            "tree: 1 file is a cloud placeholder with no local data: only its name is removed, the cloud copy is not erased"
         );
         assert_eq!(
             placeholder_warning(PlaceholderKind::MayRecall, &targets).unwrap(),
-            "tree: marked offline or cloud-backed: the overwrite may download it first, and the cloud copy is not erased"
+            "tree: 1 file is marked offline or recall on access: the overwrite may download it first, and the cloud copy is not erased"
         );
     }
 
     #[test]
-    fn several_flagged_files_name_the_first_target_and_count_the_others() {
+    fn several_flagged_files_name_the_first_target_and_count_the_files() {
         let targets = [
             (Path::new("clean"), 0),
             (Path::new("first"), 1),
@@ -164,16 +161,19 @@ mod tests {
         ];
         assert_eq!(
             placeholder_warning(PlaceholderKind::NoLocalData, &targets).unwrap(),
-            "first and 2 more paths: cloud placeholders with no local data: only their names are removed, the cloud copies are not erased"
+            "first and 2 more paths: 6 files are cloud placeholders with no local data: only their names are removed, the cloud copies are not erased"
         );
         assert_eq!(
             placeholder_warning(PlaceholderKind::MayRecall, &targets).unwrap(),
-            "first and 2 more paths: files marked offline or cloud-backed: the overwrite may download them first, and the cloud copies are not erased"
+            "first and 2 more paths: 6 files are marked offline or recall on access: the overwrite may download them first, and the cloud copies are not erased"
         );
-        // the number of files is not shown; a single tree with several gets the plural text.
+        assert_eq!(
+            placeholder_warning(PlaceholderKind::NoLocalData, &[(Path::new("tree"), 3)]).unwrap(),
+            "tree: 3 files are cloud placeholders with no local data: only their names are removed, the cloud copies are not erased"
+        );
         assert_eq!(
             placeholder_warning(PlaceholderKind::MayRecall, &[(Path::new("tree"), 2)]).unwrap(),
-            "tree: files marked offline or cloud-backed: the overwrite may download them first, and the cloud copies are not erased"
+            "tree: 2 files are marked offline or recall on access: the overwrite may download them first, and the cloud copies are not erased"
         );
         assert!(
             placeholder_warning(
@@ -181,7 +181,7 @@ mod tests {
                 &[(Path::new("a"), 1), (Path::new("b"), 1)]
             )
             .unwrap()
-            .starts_with("a and 1 more path: files marked")
+            .starts_with("a and 1 more path: 2 files are marked")
         );
     }
 

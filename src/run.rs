@@ -89,6 +89,15 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         Ok(false) => {}
         Err(err) => {
             fail(err.code, None, &err);
+            // `-n 3 /dev/sdb` meant three passes over the device before 0.4; now `3` is a path.
+            if err.code == Code::DevicesMixed
+                && let Some(number) = cli.number_after_n.as_deref()
+                && paths.iter().any(|path| path == number)
+                && std::fs::symlink_metadata(number)
+                    .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+            {
+                crate::ui::error_note(crate::cli::N_NOTE);
+            }
             return ExitCode::from(EXIT_STOPPED);
         }
     }
@@ -115,6 +124,9 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             }
             Err(err) => {
                 fail(err.code, Some(path), &err);
+                if err.code == Code::NotFound && cli.number_after_n.as_deref() == Some(path) {
+                    crate::ui::error_note(crate::cli::N_NOTE);
+                }
                 invalid = true;
             }
         }
@@ -164,7 +176,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
 
     // counting walks the whole tree, so it only happens when someone is going to read it: the
     // question, a dry run or the json document. only the advice shows the assessment of each entry.
-    let counted = if cli.dry_run || !cli.force || cli.json {
+    let counted = if cli.dry_run || !cli.yes || cli.json {
         Some(preview::summarize(
             paths,
             cli.recursive,
@@ -197,9 +209,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             Some(document::Totals::of(paths.len(), total)),
         );
     }
-    let summary = total
-        .as_ref()
-        .map_or_else(Vec::new, |total| total.lines(cli.passes));
+    let summary = total.as_ref().map_or_else(Vec::new, |total| total.lines(1));
 
     if cli.dry_run {
         for warning in &warnings {
@@ -245,9 +255,9 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     }
     let mut notes = warnings.clone();
     notes.push("note: overwriting is best effort: ssds, snapshots, copy-on-write filesystems and backups can keep old data. see --explain.".to_owned());
-    if cli.verify {
+    if cli.read_back {
         notes.push(
-            "note: --verify checks the new contents, not whether old copies are gone".to_owned(),
+            "note: --read-back checks the new contents, not whether old copies are gone".to_owned(),
         );
     }
     let strict = match &counted {
@@ -260,7 +270,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         Ok(guard) => guard,
         Err(code) => return code,
     };
-    if cli.force {
+    if cli.yes {
         crate::ui::risks(if cli.quiet { &warnings } else { &notes }, false);
     } else if let Err(reason) = confirm(paths, &summary, &strict, &notes) {
         return reason.stop();
@@ -270,7 +280,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     }
 
     let log_file = match &cli.log {
-        Some(log_path) => match open_log(log_path, cli.passes, |log| {
+        Some(log_path) => match open_log(log_path, |log| {
             log.check_open_location(
                 paths,
                 #[cfg(unix)]
@@ -297,12 +307,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             return interrupted_before(index, path, counted.is_none(), &flagged);
         }
         if cli.verbose {
-            crate::ui::message!(
-                info,
-                "erasing {} ({})",
-                crate::ui::shown(path),
-                crate::ui::count(cli.passes.into(), "pass", "passes")
-            );
+            crate::ui::message!(info, "erasing {} (1 pass)", crate::ui::shown(path));
         }
         erase::take_placeholders();
         erase::take_changed();
@@ -344,7 +349,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             _ => None,
         };
         if !untouched {
-            record_result(index, cli.verify, errors_before);
+            record_result(index, cli.read_back, errors_before);
         }
         match &result {
             Ok(false) => erased += 1,
@@ -390,7 +395,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     if counted.is_none() {
         warn_erased_placeholders(&flagged);
     }
-    crate::ui::result(paths, erased, kept, failed, cli.quiet, !cli.force);
+    crate::ui::result(paths, erased, kept, failed, cli.quiet, !cli.yes);
     if failed {
         ExitCode::from(EXIT_INCOMPLETE)
     } else {
@@ -465,7 +470,6 @@ pub fn start_interrupt_guard() -> Result<erase::InterruptGuard, ExitCode> {
 /// the location is checked again once the file exists; if the check fails, the new file is removed.
 pub fn open_log(
     path: &Path,
-    passes: u32,
     check_location: impl FnOnce(&log::Log) -> Result<(), Refusal>,
 ) -> Result<log::Log, ExitCode> {
     if cfg!(unix) {
@@ -474,7 +478,7 @@ pub fn open_log(
             "note: the log contains file names; it is created with mode 0600"
         );
     }
-    let created = log::Log::create(path, passes).map_err(|err| {
+    let created = log::Log::create(path).map_err(|err| {
         fail(
             Code::LogCreateFailed,
             Some(path),
@@ -520,7 +524,7 @@ mod tests {
         #[cfg(windows)]
         let denied = windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32;
         let result = crate::fault::with_failure("open", 1, denied, || {
-            open_log(&log_path, 1, |_| panic!("a failed open has no location"))
+            open_log(&log_path, |_| panic!("a failed open has no location"))
         });
 
         assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
@@ -546,7 +550,7 @@ mod tests {
             )
         };
         let mut rechecked = false;
-        let result = open_log(&log_path, 1, |created| {
+        let result = open_log(&log_path, |created| {
             rechecked = true;
             assert!(log_path.is_file());
             let error = check(created).unwrap_err();
@@ -562,7 +566,7 @@ mod tests {
         assert!(rechecked);
         assert!(!log_path.exists());
         let accepted = dir.path().join("erase.log");
-        drop(open_log(&accepted, 1, check).unwrap());
+        drop(open_log(&accepted, check).unwrap());
         assert!(accepted.is_file());
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep this file");
     }

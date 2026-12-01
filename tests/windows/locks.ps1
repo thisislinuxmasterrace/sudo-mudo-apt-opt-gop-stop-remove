@@ -162,7 +162,7 @@ try {
         $log = Join-Path $scratch 'café-資料.jsonl'
         $expectedPath = [System.IO.Path]::GetFullPath($file)
         $holder = Start-Holder -Path $file -Share ([System.IO.FileShare]::Read) -Name 'unicode'
-        $result = Invoke-Binary @('--kill-holders', '-f', '--verify', '--log', $log, $file)
+        $result = Invoke-Binary @('--kill-holders', '-f', '--read-back', '--log', $log, $file)
         Show-Result $Name $result
         $holderExited = $holder.WaitForExit(10000)
         $gone = -not (Test-Path -LiteralPath $file)
@@ -179,7 +179,7 @@ try {
     Invoke-Scenario '5. holder that shares delete, plain erase' {
         $file = New-RandomFile 'share-delete.bin'
         $holder = Start-Holder -Path $file -Share ([System.IO.FileShare]'ReadWrite, Delete') -Name 'share-delete'
-        $result = Invoke-Binary @('-f', '--verify', $file)
+        $result = Invoke-Binary @('-f', '--read-back', $file)
         Show-Result $Name $result
         # the rename and the posix delete go through the erase handle; the open holder does not keep the name.
         $gone = -not (Test-Path -LiteralPath $file)

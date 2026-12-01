@@ -1,4 +1,4 @@
-//! overwrites file contents in place, pass by pass. the last pass is the one a read-back can check.
+//! overwrites file contents in place with one pass of random data, which a read-back can check.
 
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
@@ -9,12 +9,12 @@ use crate::verify::Expected;
 
 use super::Options;
 use super::interrupt::check_interrupted;
-use super::pattern::{Pattern, fill};
+use super::pattern::{PASS_LINE, fill};
 
 /// size of the buffer used for each write, in bytes.
 const BUFFER_SIZE: usize = 1024 * 1024;
 
-/// `expected` is the seed of the read-back: the last pass writes its bytes, so the check can reproduce them.
+/// `expected` is the seed of the read-back: the pass writes its bytes, so the check can reproduce them.
 pub(super) fn overwrite(
     file: &mut File,
     ranges: &[Range<u64>],
@@ -22,14 +22,13 @@ pub(super) fn overwrite(
     expected: Option<&Expected>,
 ) -> io::Result<()> {
     let size: u64 = ranges.iter().map(|range| range.end - range.start).sum();
-    let total = size.saturating_mul(u64::from(opts.passes));
-    let mut progress = Progress::new(Some(total), opts.quiet);
-    let result = overwrite_passes(file, ranges, opts, expected, &mut progress);
+    let mut progress = Progress::new(Some(size), opts.quiet);
+    let result = overwrite_pass(file, ranges, opts, expected, &mut progress);
     progress.finish();
     result
 }
 
-fn overwrite_passes(
+fn overwrite_pass(
     file: &mut File,
     ranges: &[Range<u64>],
     opts: &Options,
@@ -37,36 +36,19 @@ fn overwrite_passes(
     progress: &mut Progress,
 ) -> io::Result<()> {
     let mut buf = vec![0u8; BUFFER_SIZE];
-    for pass in 0..opts.passes {
-        let pattern = opts.pattern(pass);
-        if opts.verbose {
-            progress.finish();
-            crate::ui::message!(
-                info,
-                "  pass {}/{}: {}",
-                pass + 1,
-                opts.passes,
-                pattern.name()
-            );
-        }
-        // the last pass is always random, so it is the one the read-back can reproduce.
-        let source = if pass + 1 == opts.passes {
-            expected
-        } else {
-            None
-        };
-        for range in ranges {
-            overwrite_range(file, range, pattern, source, &mut buf, progress)?;
-        }
-        fault_io!("fsync", file.sync_all())?;
+    if opts.verbose {
+        progress.finish();
+        crate::ui::message!(info, "{PASS_LINE}");
     }
-    Ok(())
+    for range in ranges {
+        overwrite_range(file, range, expected, &mut buf, progress)?;
+    }
+    fault_io!("fsync", file.sync_all())
 }
 
 fn overwrite_range(
     file: &mut File,
     range: &Range<u64>,
-    pattern: Pattern,
     expected: Option<&Expected>,
     buf: &mut [u8],
     progress: &mut Progress,
@@ -80,7 +62,7 @@ fn overwrite_range(
         let chunk = remaining.min(buf.len() as u64) as usize;
         match expected {
             Some(expected) => expected.fill_at(offset, &mut buf[..chunk]),
-            None => fill(&mut buf[..chunk], pattern),
+            None => fill(&mut buf[..chunk]),
         }
         fault_io!("write", file.write_all(&buf[..chunk]))?;
         progress.add(chunk as u64);
@@ -97,17 +79,14 @@ mod tests {
     use std::fs;
     use std::fs::OpenOptions;
 
-    #[cfg(unix)]
-    fn zero_pass(quiet: bool) -> Options {
+    fn options(quiet: bool) -> Options {
         Options {
-            passes: 1,
-            zero: true,
             verbose: false,
             force: false,
             kill_holders: false,
             allow_protected: false,
             quiet,
-            verify: false,
+            read_back: false,
         }
     }
 
@@ -124,7 +103,7 @@ mod tests {
         if std::env::var_os(CHILD).is_some() {
             let mut file = tempfile::tempfile().unwrap();
             let range = MIB..3 * MIB;
-            let opts = zero_pass(false);
+            let opts = options(false);
             crate::fault::with_hook(
                 "write",
                 2,
@@ -168,7 +147,7 @@ mod tests {
     fn a_failed_second_write_leaves_one_mib_written() {
         const MIB: u64 = 1 << 20;
         let mut file = tempfile::tempfile().unwrap();
-        let opts = zero_pass(true);
+        let opts = options(true);
         let range = 0..MIB + 1;
         let error = crate::fault::with_failure("write", 2, libc::EIO, || {
             overwrite(&mut file, std::slice::from_ref(&range), &opts, None)
@@ -179,27 +158,29 @@ mod tests {
     }
 
     #[test]
-    fn zeros_pass_replaces_contents_and_keeps_length() {
+    fn the_pass_replaces_contents_and_keeps_length() {
         let dir = tempfile::tempdir().unwrap();
         let original = vec![0xAB; 2 * BUFFER_SIZE + 17];
         let path = write_file(dir.path(), "data.bin", &original);
 
         let mut file = OpenOptions::new().write(true).open(&path).unwrap();
-        let len = original.len() as u64;
-        overwrite_range(
+        let whole = 0..original.len() as u64;
+        overwrite(
             &mut file,
-            &(0..len),
-            Pattern::Zeros,
+            std::slice::from_ref(&whole),
+            &options(true),
             None,
-            &mut vec![0u8; BUFFER_SIZE],
-            &mut Progress::new(None, true),
         )
         .unwrap();
         drop(file);
 
+        // no 1 mib chunk keeps the old bytes, and none is a fixed pattern.
         let contents = fs::read(&path).unwrap();
         assert_eq!(contents.len(), original.len());
-        assert!(contents.iter().all(|&b| b == 0));
+        for chunk in contents.chunks(BUFFER_SIZE) {
+            assert!(chunk.iter().any(|&b| b != 0xAB));
+            assert!(chunk.iter().any(|&b| b != chunk[0]));
+        }
     }
 
     #[test]
@@ -213,7 +194,6 @@ mod tests {
         overwrite_range(
             &mut file,
             &(0..len),
-            Pattern::Random,
             None,
             &mut vec![0u8; BUFFER_SIZE],
             &mut Progress::new(None, true),
@@ -228,7 +208,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn mismatch_after_the_last_pass_keeps_the_file_under_its_name() {
+    fn mismatch_after_the_pass_keeps_the_file_under_its_name() {
         use crate::erase::at::{hide_entry, keep_partly_overwritten};
         use crate::verify::{self, SEED_LEN};
         use nix::fcntl::AtFlags;
@@ -244,7 +224,7 @@ mod tests {
         let st = fstatat(&parent, name.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW).unwrap();
         let hidden = hide_entry(&parent, name.as_c_str(), &st, &path).unwrap();
 
-        // the last pass as overwrite_passes writes it, with seed A; the read-back with seed A matches.
+        // the pass as overwrite_pass writes it, with seed A; the read-back with seed A matches.
         let written = Expected::from_seed([0xA; SEED_LEN]);
         let hidden_path = dir.path().join(hidden.to_str().unwrap());
         let mut file = OpenOptions::new()
@@ -255,7 +235,6 @@ mod tests {
         overwrite_range(
             &mut file,
             &(0..len),
-            Pattern::Random,
             Some(&written),
             &mut vec![0u8; BUFFER_SIZE],
             &mut Progress::new(None, true),
@@ -271,7 +250,7 @@ mod tests {
         assert_eq!(kept.kind(), io::ErrorKind::InvalidData);
         assert_eq!(
             kept.to_string(),
-            "verify failed: contents differ after the last pass, the file is kept"
+            "read-back found different bytes, the file is kept"
         );
         let names: Vec<String> = fs::read_dir(dir.path())
             .unwrap()

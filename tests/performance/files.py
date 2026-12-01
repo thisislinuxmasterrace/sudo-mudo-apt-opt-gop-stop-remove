@@ -82,13 +82,13 @@ def bench_overwrite(binary, root):
             samples = []
             for _ in range(SAMPLES):
                 allocated = materialize(path, size, sparse)
-                samples.append(elapsed(binary, ("-fq", "-n", "1", path)))
+                samples.append(elapsed(binary, ("-fq", path)))
                 require_gone(path)
             report(f"overwrite {layout} {size} bytes ({allocated} allocated)", samples)
 
     materialize(path, 64 * MIB, False)
     print("overwrite syscall counts (dense 64 mib)")
-    counts = invoke(binary, ("-fq", "-n", "1", path), ("strace", "-f", "-c")).stderr
+    counts = invoke(binary, ("-fq", path), ("strace", "-f", "-c")).stderr
     for syscall in ("write", "fsync"):
         if not any(line.split()[-1:] == [syscall] for line in counts.splitlines()):
             raise RuntimeError(f"overwrite benchmark did not observe {syscall}")
@@ -96,14 +96,14 @@ def bench_overwrite(binary, root):
     require_gone(path)
 
     materialize(path, 64 * MIB, False)
-    print("overwrite and verify sync placement (dense 64 mib)")
-    trace_verify(binary, path, "--zero")
+    print("overwrite and read-back sync placement (dense 64 mib)")
+    trace_verify(binary, path)
 
 
-def trace_verify(binary, path, *flags):
+def trace_verify(binary, path):
     trace = invoke(
         binary,
-        ("-fq", "-n", "1", "--verify", *flags, path),
+        ("-fq", "--read-back", path),
         ("strace", "-f", "-qq", "-yy", "-s", "0", "-e", "trace=write,read,pread64,fsync,fdatasync"),
     ).stderr
     names = rf"{re.escape(str(path))}|{re.escape(str(path.parent / '.'))}/\.[^/>]+"
@@ -163,7 +163,7 @@ def bench_walk(binary, root):
 
 def compare_verify(baseline, candidate, root):
     path = root / "file"
-    args = ("-fq", "-n", "1", "--verify", path)
+    args = ("-fq", "--read-back", path)
     binaries = (baseline, candidate)
     for binary in binaries:
         materialize(path, 8 * MIB, False)

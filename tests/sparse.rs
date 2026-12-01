@@ -60,7 +60,7 @@ fn sparse_files_keep_holes_through_cli_verification() {
         let no_data = matches!(lseek(&observer, 0, Whence::SeekData), Err(Errno::ENXIO));
         let blocks = observer.metadata().unwrap().blocks();
 
-        let out = run(&["-f", "--verify", "-n", "3", path_str(&path)], "");
+        let out = run(&["-y", "--read-back", path_str(&path)], "");
 
         assert_exit(&out, 0);
         assert!(!path.exists());

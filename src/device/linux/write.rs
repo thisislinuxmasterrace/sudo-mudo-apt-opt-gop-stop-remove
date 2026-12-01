@@ -124,66 +124,49 @@ pub(super) fn buffer_for(logical: u64) -> io::Result<AlignedBuf> {
     AlignedBuf::new(CHUNK, ALIGN.max(logical))
 }
 
-/// writes every pass over the whole device, with `fdatasync` after each one. the buffer is allocated by the
-/// caller, so a failed allocation is known before the first write.
-/// the caller checks the initial state; `check` rechecks it before each subsequent pass.
+/// writes one pass of random data over the whole device, then `fdatasync`. the buffer is allocated by
+/// the caller, so a failed allocation is known before the first write. the caller checks the state
+/// right before.
 pub(super) fn overwrite(
     file: &mut File,
     size: u64,
     buf: &mut [u8],
     opts: &Options,
-    mut check: impl FnMut(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
-    let total = size.saturating_mul(u64::from(opts.passes));
-    let mut progress = Progress::new(Some(total), opts.quiet);
-    let result = overwrite_passes(file, size, buf, opts, &mut progress, &mut check);
+    let mut progress = Progress::new(Some(size), opts.quiet);
+    let result = overwrite_pass(file, size, buf, opts, &mut progress);
     progress.finish();
     result
 }
 
-fn overwrite_passes(
+fn overwrite_pass(
     file: &mut File,
     size: u64,
     buf: &mut [u8],
     opts: &Options,
     progress: &mut Progress,
-    check: &mut impl FnMut(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
-    for pass in 0..opts.passes {
-        if pass > 0 {
-            check(file)?;
-        }
-        let pattern = opts.pattern(pass);
-        if opts.verbose {
-            progress.finish();
-            crate::ui::message!(
-                info,
-                "  pass {}/{}: {}",
-                pass + 1,
-                opts.passes,
-                pattern.name()
-            );
-        }
-        file.seek(SeekFrom::Start(0))?;
-        let mut offset = 0u64;
-        while offset < size {
-            erase::check_interrupted()?;
-            let len = (size - offset).min(buf.len() as u64) as usize;
-            erase::fill(&mut buf[..len], pattern);
-            fault_io!("write", file.write_all(&buf[..len])).map_err(|err| {
-                io::Error::new(
-                    err.kind(),
-                    format!("write failed at offset {offset}: {err}"),
-                )
-            })?;
-            progress.add(len as u64);
-            offset += len as u64;
-        }
-        sync_pass(file).map_err(|err| {
-            io::Error::new(err.kind(), format!("could not flush the pass: {err}"))
-        })?;
+    if opts.verbose {
+        progress.finish();
+        crate::ui::message!(info, "{}", erase::PASS_LINE);
     }
-    Ok(())
+    file.seek(SeekFrom::Start(0))?;
+    let mut offset = 0u64;
+    while offset < size {
+        erase::check_interrupted()?;
+        let len = (size - offset).min(buf.len() as u64) as usize;
+        erase::fill(&mut buf[..len]);
+        fault_io!("write", file.write_all(&buf[..len])).map_err(|err| {
+            io::Error::new(
+                err.kind(),
+                format!("write failed at offset {offset}: {err}"),
+            )
+        })?;
+        progress.add(len as u64);
+        offset += len as u64;
+    }
+    sync_pass(file)
+        .map_err(|err| io::Error::new(err.kind(), format!("could not flush the pass: {err}")))
 }
 
 /// a write buffer whose address is a multiple of `align`, which `O_DIRECT` requires.
@@ -237,16 +220,14 @@ mod tests {
         assert_eq!(err.raw_os_error(), Some(libc::EIO));
     }
 
-    fn options(passes: u32) -> Options {
+    fn options() -> Options {
         Options {
-            passes,
-            zero: false,
             verbose: false,
             force: true,
             kill_holders: false,
             allow_protected: false,
             quiet: true,
-            verify: false,
+            read_back: false,
         }
     }
 
@@ -275,7 +256,7 @@ mod tests {
         fs::write(&path, b"original").unwrap();
         let cli = crate::cli::Cli::try_parse_from([OsStr::new("mudo"), path.as_os_str()]).unwrap();
 
-        let exit = super::super::erase(&cli.paths, &cli, &options(1));
+        let exit = super::super::erase(&cli.paths, &cli, &options());
         assert_eq!(exit, ExitCode::from(crate::EXIT_STOPPED));
         assert_eq!(fs::read(&path).unwrap(), b"original");
     }
@@ -347,7 +328,7 @@ mod tests {
         ];
         let opts = Options {
             allow_protected: true,
-            ..options(1)
+            ..options()
         };
         let cli = crate::cli::Cli::try_parse_from(args.into_iter().chain(["--dry-run"])).unwrap();
         assert_eq!(
@@ -363,59 +344,20 @@ mod tests {
     }
 
     #[test]
-    fn failed_check_stops_before_second_pass() {
-        let mut file = tempfile::tempfile().unwrap();
-        file.write_all(&[42; 16]).unwrap();
-        let mut calls = 0;
-        let err = overwrite(&mut file, 16, &mut [0; 16], &options(3), |file| {
-            calls += 1;
-            assert_eq!(file.metadata().unwrap().len(), 16);
-            Err(io::Error::other("state check failed"))
-        })
-        .unwrap_err();
-
-        assert_eq!(calls, 1);
-        assert_eq!(err.to_string(), "state check failed");
-        file.seek(SeekFrom::Start(0)).unwrap();
-        let mut contents = [1; 16];
-        std::io::Read::read_exact(&mut file, &mut contents).unwrap();
-        assert_eq!(contents, [0; 16]);
-    }
-
-    #[test]
-    fn checks_run_between_passes_after_previous_write() {
-        let mut file = tempfile::tempfile().unwrap();
-        let mut calls = 0;
-        overwrite(&mut file, 16, &mut [0; 16], &options(3), |file| {
-            file.seek(SeekFrom::Start(0))?;
-            let mut contents = [0; 16];
-            std::io::Read::read_exact(file, &mut contents)?;
-            assert_eq!(contents, [if calls == 0 { 0 } else { 255 }; 16]);
-            calls += 1;
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(calls, 2);
-    }
-
-    #[test]
     fn final_partial_chunk_stops_at_the_selected_length() {
         use std::io::Read;
 
+        // 1000 bytes in chunks of 384: two full chunks and a partial one, then the untouched tail.
         let mut file = tempfile::tempfile().unwrap();
-        file.write_all(&[42; 24]).unwrap();
-        let opts = Options {
-            zero: true,
-            ..options(1)
-        };
-        overwrite(&mut file, 18, &mut [0; 8], &opts, |_| Ok(())).unwrap();
+        file.write_all(&[42; 1024]).unwrap();
+        overwrite(&mut file, 1000, &mut [0; 384], &options()).unwrap();
 
         let mut contents = Vec::new();
         file.seek(SeekFrom::Start(0)).unwrap();
         file.read_to_end(&mut contents).unwrap();
-        assert_eq!(contents.len(), 24);
-        assert_eq!(contents[..18], [0; 18]);
-        assert_eq!(contents[18..], [42; 6]);
+        assert_eq!(contents.len(), 1024);
+        assert_ne!(contents[..1000], [42; 1000]);
+        assert_eq!(contents[1000..], [42; 24]);
     }
 
     #[test]

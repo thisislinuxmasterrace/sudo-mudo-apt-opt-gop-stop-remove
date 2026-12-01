@@ -1,4 +1,4 @@
-//! `--verify`: the last overwrite pass writes bytes that are reproduced from a random seed, so after the
+//! `--read-back`: the overwrite writes bytes that are reproduced from a random seed, so after the
 //! pass the file can be read back and compared with them, without keeping a copy of the data.
 
 use std::fs::File;
@@ -14,7 +14,7 @@ pub(crate) const SEED_LEN: usize = 32;
 const BUFFER_SIZE: usize = 1024 * 1024;
 const GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
 
-/// the bytes the last pass should have written. byte `i` depends only on the seed and `i`, so the check
+/// the bytes the pass should have written. byte `i` depends only on the seed and `i`, so the check
 /// can read the file in chunks, in any order.
 ///
 /// this is not a cryptographic generator, and erasing does not need one: the bytes only have to differ
@@ -22,17 +22,11 @@ const GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
 /// never written anywhere.
 pub struct Expected {
     key: [u64; 4],
-    zero: bool,
 }
 
 impl Expected {
-    pub fn new(zero: bool) -> Self {
-        if zero {
-            return Self {
-                key: [0; 4],
-                zero: true,
-            };
-        }
+    /// a fresh random seed for one file.
+    pub fn random() -> Self {
         let mut seed = [0u8; SEED_LEN];
         rand::rng().fill_bytes(&mut seed);
         Self::from_seed(seed)
@@ -44,15 +38,11 @@ impl Expected {
         for (word, bytes) in key.iter_mut().zip(words) {
             *word = u64::from_le_bytes(*bytes);
         }
-        Self { key, zero: false }
+        Self { key }
     }
 
     /// fills `buf` with the bytes at file offsets `offset..offset + buf.len()`.
     pub fn fill_at(&self, offset: u64, buf: &mut [u8]) {
-        if self.zero {
-            buf.fill(0);
-            return;
-        }
         let mut index = offset / 8;
         let skip = (offset % 8) as usize;
         let aligned = if skip == 0 || buf.is_empty() {
@@ -92,7 +82,7 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// compares the first `len` bytes of `file` with `expected`. it runs right after the last pass, through the
+/// compares the first `len` bytes of `file` with `expected`. it runs right after the pass, through the
 /// same handle. the caller keeps the file under its name when this fails, and reports the error.
 #[cfg(any(test, windows))]
 pub fn check(file: &mut File, expected: &Expected, len: u64) -> io::Result<()> {
@@ -111,12 +101,12 @@ pub(crate) fn check_ranges(
         Ok(None) => Ok(()),
         Ok(Some(_)) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "verify failed: contents differ after the last pass",
+            "read-back found different bytes",
         )),
         Err(err) if err.kind() == io::ErrorKind::Interrupted => Err(err),
         Err(err) => Err(Refusal::new(
             Code::ReadBackFailed,
-            format!("verify could not read the file back: {err}"),
+            format!("read-back could not read the file: {err}"),
         )
         .into_io_kind(err.kind())),
     }
@@ -245,7 +235,6 @@ mod tests {
                 0x4849_5051_5253_5455,
                 0xc3c4_c5c6_c7c8_c9ca,
             ],
-            zero: false,
         };
 
         assert_eq!(stream.word(0), 0x1306_c136_75f0_f3d3);
@@ -268,7 +257,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .starts_with("verify could not read the file back:")
+                .starts_with("read-back could not read the file:")
         );
     }
 
@@ -293,13 +282,13 @@ mod tests {
         const SIZE: u64 = (1 << 20) + 17;
         if let Some(path) = std::env::var_os(CHILD) {
             let mut file = File::open(path).unwrap();
-            check(&mut file, &Expected::new(true), SIZE).unwrap();
+            check(&mut file, &expected(4), SIZE).unwrap();
             return;
         }
 
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("readback-data");
-        File::create(&data).unwrap().set_len(SIZE).unwrap();
+        write_expected(&data, &expected(4), SIZE);
         let trace = dir.path().join("readback.trace");
         let output = std::process::Command::new("strace")
             .args([
@@ -417,10 +406,7 @@ mod tests {
         );
         let err = check(&mut file, &stream, len).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        assert_eq!(
-            err.to_string(),
-            "verify failed: contents differ after the last pass"
-        );
+        assert_eq!(err.to_string(), "read-back found different bytes");
     }
 
     #[test]

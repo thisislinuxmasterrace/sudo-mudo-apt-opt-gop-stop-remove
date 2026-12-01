@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn a_log_without_an_open_file_is_refused() {
         let path = Path::new("erase.log");
-        let log = log::Log::new(path, 1, Box::new(log::test_support::Memory::default()));
+        let log = log::Log::new(path, Box::new(log::test_support::Memory::default()));
         let error = check_open_log(path, &log, &[]).unwrap_err();
         assert!(error.text.contains("log has no file"));
         assert_eq!(error.code, Code::LogCreateFailed);

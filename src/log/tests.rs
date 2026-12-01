@@ -8,7 +8,7 @@ fn opened_log_checks_run_on_its_handle() {
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("erase.log");
-    let log = Log::create(&path, 1).unwrap();
+    let log = Log::create(&path).unwrap();
     let meta = fs::metadata(&path).unwrap();
     let expected = (meta.dev(), meta.ino());
     fs::remove_file(&path).unwrap();
@@ -18,7 +18,7 @@ fn opened_log_checks_run_on_its_handle() {
         (meta.dev(), meta.ino())
     };
     assert_eq!(log.with_file(identity).unwrap(), expected);
-    let memory = Log::new(&path, 1, Box::new(Memory::default()));
+    let memory = Log::new(&path, Box::new(Memory::default()));
     assert!(memory.with_file(identity).is_err());
 }
 
@@ -81,7 +81,7 @@ fn line_has_the_fields_in_order_and_escapes_them() {
 #[test]
 fn interrupted_is_written_once_per_run() {
     let memory = Memory::default();
-    let log = Log::new(Path::new("erase.log"), 1, Box::new(memory.clone()));
+    let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
 
     log.record_interrupted(Path::new("dir/a.txt"), Kind::File, 5);
     log.record_interrupted(Path::new("dir"), Kind::Dir, 0);
@@ -99,7 +99,6 @@ fn failed_write_keeps_the_completed_line_even_if_cutting_fails() {
         let writes = std::rc::Rc::new(Cell::new(0));
         let log = Log::new(
             Path::new("erase.log"),
-            1,
             Box::new(Torn {
                 memory: memory.clone(),
                 room: 150,

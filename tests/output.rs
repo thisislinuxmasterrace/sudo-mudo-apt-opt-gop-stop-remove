@@ -50,7 +50,7 @@ fn forced_erase_prints_the_note_and_names_the_target() {
 fn quiet_forced_erase_prints_nothing_without_specific_warnings() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
-    let out = run(&["-fq", "--verify", path_str(&file)], "");
+    let out = run(&["-yq", "--read-back", path_str(&file)], "");
     assert_exit(&out, 0);
     assert_eq!(without_storage_warnings(&out.stderr), "");
     assert!(!file.exists());

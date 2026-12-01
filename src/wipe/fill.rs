@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, Write};
 
 use super::{Directory, temp};
-use crate::erase::{self, Pattern};
+use crate::erase;
 use crate::preview::human_bytes;
 use crate::progress::Progress;
 
@@ -19,11 +19,10 @@ pub(super) struct Done {
     pub exceeded: bool,
 }
 
-/// fills the free space with one pattern, using more files when a file reaches its size limit.
+/// fills the free space with random data, using more files when a file reaches its size limit.
 /// `bound` is the volume size: writing past it proves the filesystem does not store the data as written.
 pub(super) fn fill_pass(
     dir: &Directory,
-    pattern: Pattern,
     limit: Option<u64>,
     bound: Option<u64>,
     verbose: bool,
@@ -38,7 +37,7 @@ pub(super) fn fill_pass(
     #[cfg(not(windows))]
     let file_limit = None;
     fill_pass_with(limit, bound, |remaining| {
-        fill_file(dir, pattern, remaining, file_limit, verbose, progress)
+        fill_file(dir, remaining, file_limit, verbose, progress)
     })
 }
 
@@ -96,11 +95,10 @@ impl From<io::Error> for FillError {
     }
 }
 
-/// writes `pattern` into a new temporary file until the volume is full, the file reaches the
+/// writes random data into a new temporary file until the volume is full, the file reaches the
 /// filesystem's size limit, or `limit` bytes are written. the caller keeps the file until the pass ends.
 fn fill_file(
     dir: &Directory,
-    pattern: Pattern,
     limit: Option<u64>,
     file_limit: Option<u64>,
     verbose: bool,
@@ -127,7 +125,7 @@ fn fill_file(
             file_too_large = file_limit == Some(written) && limit != Some(written);
             break;
         }
-        erase::fill(&mut buf[..want], pattern);
+        erase::fill(&mut buf[..want]);
         match write_chunk(&mut file, &buf[..want]) {
             Ok(n) => {
                 written += n as u64;
@@ -212,7 +210,6 @@ mod tests {
         symlink(&replacement, &link).unwrap();
         let fill = fill_file(
             &selected,
-            Pattern::Zeros,
             Some(21),
             None,
             false,
@@ -334,7 +331,6 @@ mod tests {
 
         let fill = fill_file(
             &Directory::open(dir.path(), false).unwrap(),
-            Pattern::Zeros,
             Some(limit),
             None,
             false,
@@ -357,7 +353,6 @@ mod tests {
             let result = crate::fault::with_failure(call, 1, libc::EIO, || {
                 fill_file(
                     &selected,
-                    Pattern::Zeros,
                     Some(4096),
                     None,
                     false,
@@ -381,7 +376,6 @@ mod tests {
         for (file_limit, file_too_large) in [(pass_limit, false), (16, true), (64, false)] {
             let fill = fill_file(
                 &selected,
-                Pattern::Zeros,
                 Some(pass_limit),
                 Some(file_limit),
                 false,
@@ -408,7 +402,6 @@ mod tests {
             calls += 1;
             fill_file(
                 &Directory::open(dir.path(), false).unwrap(),
-                Pattern::Zeros,
                 remaining,
                 Some(2 * MIB),
                 false,
@@ -428,7 +421,6 @@ mod tests {
         let done = fill_pass_with(None, Some(2 * MIB), |remaining| {
             fill_file(
                 &Directory::open(dir.path(), false).unwrap(),
-                Pattern::Random,
                 remaining,
                 None,
                 false,

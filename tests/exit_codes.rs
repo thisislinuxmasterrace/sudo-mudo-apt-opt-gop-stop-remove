@@ -50,17 +50,6 @@ fn empty_path_is_an_argument_error() {
 }
 
 #[test]
-fn zero_passes_is_rejected() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = write_file(dir.path(), "a.txt");
-
-    let out = run(&["-n", "0", "-f", path_str(&file)], "");
-
-    assert_exit(&out, 2);
-    assert!(file.exists());
-}
-
-#[test]
 fn no_paths_is_an_argument_error() {
     let out = run(&[], "");
 

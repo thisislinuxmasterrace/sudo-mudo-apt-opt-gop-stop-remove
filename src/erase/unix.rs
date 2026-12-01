@@ -460,14 +460,14 @@ fn erase_file_at(
     opts: &Options,
 ) -> io::Result<Handled> {
     check_hard_links(shown, st.st_nlink > 1, opts)?;
-    // --verify reads the file back, so it needs the read bit too.
-    let owner_bits = if opts.verify {
+    // --read-back reads the file back, so it needs the read bit too.
+    let owner_bits = if opts.read_back {
         Mode::S_IRUSR | Mode::S_IWUSR
     } else {
         Mode::S_IWUSR
     };
     let hidden = hide_entry(parent, name, st, shown)?;
-    let access = if opts.verify {
+    let access = if opts.read_back {
         OFlag::O_RDWR
     } else {
         OFlag::O_WRONLY
@@ -610,7 +610,7 @@ fn overwrite_hidden(file: &mut File, _hidden: &CStr, opts: &Options) -> io::Resu
     // length from the open handle, not from a second lookup.
     let len = file.metadata()?.len();
     let ranges = super::sparse::data_ranges(file, len)?;
-    let expected = opts.verify.then(|| Expected::new(opts.zero));
+    let expected = opts.read_back.then(Expected::random);
     overwrite(file, &ranges, opts, expected.as_ref()).map_err(|err| {
         io::Error::new(
             err.kind(),

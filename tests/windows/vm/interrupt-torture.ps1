@@ -39,7 +39,7 @@ $volumeId = $null
 $caseFailures = [System.Collections.Generic.List[string]]::new()
 $stats = [ordered]@{ baseline = 0; delivered = 0; missed = 0; complete = 0; aborted = 0;
     interrupted = 0; diagnostic = 0; console = 0; failed = 0 }
-$scenarios = 'file', 'tree', 'verify', 'zero', 'many', 'log', 'wipe'
+$scenarios = 'file', 'tree', 'read-back', 'many', 'log', 'wipe'
 $events = 'ctrl-c', 'ctrl-break', 'close'
 $eventDeliveries = @{ 'ctrl-c' = 0; 'ctrl-break' = 0; close = 0 }
 $interruptedPairs = @{}
@@ -50,7 +50,7 @@ $payload = [byte[]]::new(1MB)
 function Get-ImageDisk {
     $info = Get-DiskImage -ImagePath $image
     $disks = @($info | Get-Disk)
-    if (-not $info.Attached -or $disks.Count -ne 1 -or $disks[0].Size -ne 128MB -or
+    if (-not $info.Attached -or $disks.Count -ne 1 -or $disks[0].Size -ne 256MB -or
         $disks[0].BusType -ne 'File Backed Virtual' -or
         ($null -ne $diskNumber -and $disks[0].Number -ne $diskNumber)) {
         throw 'image disk identity mismatch'
@@ -107,7 +107,7 @@ function Assert-Log([string]$Path, [hashtable]$Before, [string[]]$Removed, [int]
             $record = ConvertFrom-Json -InputObject $line
             if ($record.schema_version -ne 1 -or $null -eq $record.time -or -not $Before.ContainsKey($record.path) -or
                 $record.detail -isnot [string] -or $seen.ContainsKey($record.path) -or $record.kind -cne 'file' -or
-                $record.size -ne $Before[$record.path].Size -or $record.passes -ne 3) {
+                $record.size -ne $Before[$record.path].Size -or $record.passes -ne 1) {
                 throw "unexpected erase log record: $line"
             }
             $seen[$record.path] = $true
@@ -141,22 +141,24 @@ function Invoke-Case([string]$Scenario, [string]$EventName, [int]$Iteration, [in
         New-Item -ItemType Directory -Path $data | Out-Null
         [IO.File]::WriteAllText($sentinel, "disposable interrupt sentinel $id")
         $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
-        $options = @('-f', '-v', '-n', '3')
+        # one pass of random data writes each file once: the payloads are large enough that an event
+        # delayed by up to 25 ms still lands while the pass runs.
+        $options = @('-f', '-v')
         $targets = @()
         switch ($Scenario) {
             'tree' {
                 $tree = Join-Path $data 'tree'
                 $nested = Join-Path $tree 'inner\deep'
                 New-Item -ItemType Directory -Path $nested | Out-Null
-                Write-Payload (Join-Path $tree 'first.bin') 16
-                Write-Payload (Join-Path $nested 'second.bin') 16
+                Write-Payload (Join-Path $tree 'first.bin') 48
+                Write-Payload (Join-Path $nested 'second.bin') 48
                 $options += '-r'
                 $targets += $tree
             }
             { $_ -in 'many', 'log' } {
                 for ($i = 0; $i -lt 24; $i++) {
                     $target = Join-Path $data ('target-{0:d2}.bin' -f $i)
-                    Write-Payload $target $(if ($i -eq 0) { 16 } else { 1 }) $i
+                    Write-Payload $target $(if ($i -eq 0) { 48 } else { 1 }) $i
                     $targets += $target
                 }
                 if ($Scenario -eq 'log') { $options += '--log', $log }
@@ -164,10 +166,9 @@ function Invoke-Case([string]$Scenario, [string]$EventName, [int]$Iteration, [in
             'wipe' { $options += '--wipe-free'; $targets += $data }
             default {
                 $target = Join-Path $data 'payload.bin'
-                Write-Payload $target 32
+                Write-Payload $target 96
                 $targets += $target
-                if ($Scenario -eq 'verify') { $options += '--verify' }
-                if ($Scenario -eq 'zero') { $options += '--zero' }
+                if ($Scenario -eq 'read-back') { $options += '--read-back' }
             }
         }
         $before = @{}
@@ -251,7 +252,7 @@ function Invoke-Case([string]$Scenario, [string]$EventName, [int]$Iteration, [in
                 $units = @{ byte = 1; bytes = 1; kib = 1KB; mib = 1MB; gib = 1GB }
                 $count = [double]::Parse($match.Groups[1].Value, [cultureinfo]::InvariantCulture)
                 $written = $count * $units[$match.Groups[2].Value]
-                $written -gt 0 -and $written -ge 3 * ($freeBefore - 2MB) -and $after.Count -eq 0
+                $written -gt 0 -and $written -ge ($freeBefore - 2MB) -and $after.Count -eq 0
             } else { $false }
         } else { $after.Count -eq 0 }
         $interruptMessage = $output -match '(?m)\binterrupted: '
@@ -311,7 +312,7 @@ try {
     [Environment]::CurrentDirectory = $scratch
     $commands = Join-Path $scratch 'create.txt'
     if (Test-Path -LiteralPath $image) { throw 'campaign image already exists' }
-    @('create vdisk file="{0}" maximum=128 type=expandable' -f $image; 'exit') |
+    @('create vdisk file="{0}" maximum=256 type=expandable' -f $image; 'exit') |
         Set-Content -LiteralPath $commands -Encoding Ascii
     & (Join-Path $system32 'diskpart.exe') /s $commands
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $image -PathType Leaf)) {

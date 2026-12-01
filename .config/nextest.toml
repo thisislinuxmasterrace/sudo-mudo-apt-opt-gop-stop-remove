@@ -26,7 +26,7 @@ kind(bin)
 - test(/^assessment::tests::(file_and_directory_are_weak_and_report_unknowns|found_copies_are_listed_and_never_raise_the_verdict|replaced_path_does_not_supply_facts_for_selected_metadata|special_objects_do_not_supply_storage_facts)$/)
 - test(/^device::linux::(log_check::tests::|facts::inspection_tests::(inspection_matches_mount_numbers|recheck_reads_the_disk_sequence)|write::tests::checked_open_rejects|topology::tests::zpool::zfs_inventory_uses_the_bounded_probe)/)
 - test(/^storage::(tests::(a_link_is_described|paths_with_the_same_warning|a_device_filesystem_is_refused)|space::tests::reports_size_and_space|crypt::tests::metadata_only_descriptor|facts::linux::tests::(native_mount_evidence|two_targets_on_one_mount))/)
-- test(/^(erase::selected::tests::check_requires_recursion|erase::sparse::tests::sparse_overwrite_and_verify|erase::overwrite::tests::(mismatch_after_the_last_pass|zeros_pass_replaces)|run::tests::(open_log_removes|failed_signal_query)|snapshots::tests::(file_target_uses|oversized_tool_output)|explain::wipe::tests::(copy_on_write_and_log|the_text_never_promises)|wipe::facts::tests::observations_follow)/)
+- test(/^(erase::selected::tests::check_requires_recursion|erase::sparse::tests::sparse_overwrite_and_verify|erase::overwrite::tests::(mismatch_after_the_pass|the_pass_replaces)|run::tests::(open_log_removes|failed_signal_query)|snapshots::tests::(file_target_uses|oversized_tool_output)|explain::wipe::tests::(copy_on_write_and_log|the_text_never_promises)|wipe::facts::tests::observations_follow)/)
 - test(/^verify::tests::(matching_file_passes|one_changed_byte|sparse_data_and_holes)/)
 '''
 fail-fast = false

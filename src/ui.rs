@@ -167,6 +167,12 @@ pub(crate) fn flag_warning(args: fmt::Arguments<'_>) {
     write_stderr(&args.to_string(), Tone::Warning);
 }
 
+/// the `note:` under the error just printed: why it happened. it belongs to the error, so it is
+/// kept when stderr carries only errors, and like a note it has no color.
+pub(crate) fn error_note(text: &str) {
+    write_stderr(&format!("  note: {text}"), Tone::Plain);
+}
+
 static ERRORS_ONLY: AtomicBool = AtomicBool::new(false);
 
 /// with `--json` and no question to ask, the document says what the human lines would: stderr

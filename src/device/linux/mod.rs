@@ -132,30 +132,30 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
             crate::ui::section("dry run: would erase device", false);
             crate::ui::stdout_line(format_args!("  {}", crate::ui::shown(&target.shown)));
             crate::ui::section("summary", false);
-            for line in summary(target, facts, cli.passes) {
+            for line in summary(target, facts) {
                 crate::ui::stdout_line(format_args!("  {line}"));
             }
         }
         return ExitCode::from(EXIT_DONE);
     }
 
-    // the path is typed at the keyboard: a pipe cannot answer it, and -f does not skip it. without -f
-    // the run has already stopped at this check; with -f it is a usage error found here, still before
+    // the path is typed at the keyboard: a pipe cannot answer it, and -y does not skip it. without -y
+    // the run has already stopped at this check; with -y it is a usage error found here, still before
     // anything is written.
     if !prompt::can_ask() {
         return crate::ui::report(
             Code::NeedsTerminal,
             &crate::no_terminal(Help::fix(Message::text(
-                "run it from a terminal: a device is erased only after its path is typed, and -f does not skip that",
+                "run it from a terminal: a device is erased only after its path is typed, and -y does not skip that",
             ))),
         );
     }
-    // every device is asked for by its path, so its screen is shown even with -f and --json.
+    // every device is asked for by its path, so its screen is shown even with -y and --json.
     crate::ui::set_errors_only(false);
-    if cli.force {
+    if cli.yes {
         crate::ui::message!(
             warning,
-            "note: -f does not skip the confirmation for devices: each one is asked for by its path"
+            "note: -y does not skip the confirmation for devices: each one is asked for by its path"
         );
     }
     // opened before the questions, so a missing permission is reported before anything is asked.
@@ -178,7 +178,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
     for (target, facts) in targets.iter().zip(&states) {
         crate::ui::section("device", true);
         crate::ui::message!(plain, "the following device will be irreversibly erased:");
-        for line in summary(target, facts, cli.passes) {
+        for line in summary(target, facts) {
             crate::ui::message!(plain, "  {line}");
         }
         let question = format!(
@@ -199,13 +199,10 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
     }
 
     let log_file = match &cli.log {
-        Some(path) => {
-            match crate::run::open_log(path, cli.passes, |log| check_open_log(path, log, &targets))
-            {
-                Ok(log) => Some(log),
-                Err(code) => return code,
-            }
-        }
+        Some(path) => match crate::run::open_log(path, |log| check_open_log(path, log, &targets)) {
+            Ok(log) => Some(log),
+            Err(code) => return code,
+        },
         None => None,
     };
 
@@ -302,22 +299,9 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
             }
         };
         if cli.verbose {
-            crate::ui::message!(
-                info,
-                "erasing {shown} ({})",
-                crate::ui::count(cli.passes.into(), "pass", "passes")
-            );
+            crate::ui::message!(info, "erasing {shown} (1 pass)");
         }
-        match overwrite(
-            file,
-            facts.size,
-            buf.as_mut_slice(),
-            opts,
-            |file| match unchanged(target, facts, file).map_err(io::Error::other)? {
-                true => Ok(()),
-                false => Err(io::Error::other("device state changed between passes")),
-            },
-        ) {
+        match overwrite(file, facts.size, buf.as_mut_slice(), opts) {
             Ok(()) => {
                 if let Some(log) = &log_file {
                     log.record(&target.shown, kind, facts.size, Outcome::Ok, "");
@@ -330,11 +314,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                     }),
                 );
                 crate::ui::section("result", true);
-                crate::ui::message!(
-                    success,
-                    "erased {shown} ({})",
-                    crate::ui::count(cli.passes.into(), "pass", "passes")
-                );
+                crate::ui::message!(success, "erased {shown} (1 pass)");
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {
                 if let Some(log) = &log_file {

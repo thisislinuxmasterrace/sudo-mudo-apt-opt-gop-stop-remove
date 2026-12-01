@@ -245,5 +245,5 @@ fn files_from_dash_without_force_is_an_argument_error() {
 
     assert_exit(&out, 2);
     assert!(file.exists());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("needs -f"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("needs -y or -n"));
 }

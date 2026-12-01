@@ -47,7 +47,7 @@ fn parent_symlink_change_cannot_redirect_confirmed_erase() {
     let link = dir.path().join("link");
     symlink(&ordinary, &link).unwrap();
     let mut command = command(&home);
-    command.args(["-r", "--zero"]).arg(link.join("home"));
+    command.arg("-r").arg(link.join("home"));
     let status = confirm_after(command, || {
         let replacement = dir.path().join("replacement");
         symlink(&protected, &replacement).unwrap();
@@ -85,7 +85,7 @@ fn recursive_ancestor_keeps_protected_home_unless_overridden() {
         fs::write(home.join("sentinel"), b"keep").unwrap();
         fs::write(tree.join("ordinary"), b"erase").unwrap();
         let mut command = command(&home);
-        command.args(["-r", "-f", "--zero"]);
+        command.args(["-r", "-y"]);
         if allow {
             command.arg("--i-know-what-i-am-doing");
         }
@@ -109,7 +109,7 @@ fn hard_link_into_a_protected_home_below_the_tree_is_external() {
     fs::write(home.join("shared"), b"keep").unwrap();
     fs::hard_link(home.join("shared"), tree.join("linked")).unwrap();
     let mut command = command(&home);
-    command.args(["-r", "-f", "--zero"]).arg(&tree);
+    command.args(["-r", "-y"]).arg(&tree);
 
     let output = command.output().unwrap();
 

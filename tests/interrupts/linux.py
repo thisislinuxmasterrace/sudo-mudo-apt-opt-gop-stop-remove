@@ -19,7 +19,7 @@ import time
 
 
 NAME = "signal-target:"
-SCENARIOS = ("file", "tree", "verify", "zero", "logged-files", "logged-tree", "many", "wipe")
+SCENARIOS = ("file", "tree", "read-back", "logged-files", "logged-tree", "many", "wipe")
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 MIB = 1024 * 1024
 PAYLOAD = b"\x55" * MIB
@@ -67,20 +67,21 @@ class Fixture:
     objects: dict[Path, int | None]
     options: list[str]
     log: Path | None
-    passes: int
+    # bytes the `later` profile lets the one pass write into a single target before the signal.
+    later_bytes: int
     free_bytes: int
 
 
 def make_fixture(root, scenario, profile):
     (root / "sentinel.bin").write_bytes(SENTINEL)
     objects = {}
-    passes = 1 if scenario == "wipe" or profile == "control" else 2
-    options = ["-f", "-v", "-n", str(passes)]
+    # one pass of random data: the log records passes 1 for every written file.
+    options = ["-f", "-v"]
     log = root / "erase.jsonl" if scenario.startswith("logged-") else None
     if log:
         options.extend(("--log", str(log)))
-    if scenario in {"verify", "zero"}:
-        options.append(f"--{scenario}")
+    if scenario == "read-back":
+        options.append("--read-back")
 
     def file(path, size):
         with path.open("xb") as output:
@@ -90,8 +91,10 @@ def make_fixture(root, scenario, profile):
                 remaining -= written
         objects[path] = size
 
-    active_size = {"control": 64 * 1024, "ready": 4 * MIB, "active": 8 * MIB,
-                   "later": 8 * MIB, "retry": 16 * MIB}[profile]
+    # one pass writes each file once: the active file is large enough that the pass is still running
+    # when the signal arrives, and small enough that two of them fit on the 96 mib filesystem.
+    active_size = {"control": 64 * 1024, "ready": 8 * MIB, "active": 16 * MIB,
+                   "later": 24 * MIB, "retry": 32 * MIB}[profile]
     if scenario == "wipe":
         options.extend(("--wipe-free", str(root)))
         targets = []
@@ -114,7 +117,8 @@ def make_fixture(root, scenario, profile):
             file(path, size + index)
     options.extend(map(str, targets))
     space = os.statvfs(root)
-    return Fixture(root, targets, objects, options, log, passes, space.f_bfree * space.f_frsize)
+    return Fixture(root, targets, objects, options, log, active_size // 2,
+                   space.f_bfree * space.f_frsize)
 
 
 @dataclass
@@ -131,6 +135,16 @@ def signal_caught(proc, sig):
         return False
     mask = re.search(r"^SigCgt:\s+([0-9a-f]+)$", status, re.MULTILINE)
     return mask is not None and bool(int(mask[1], 16) & (1 << (sig - 1)))
+
+
+def written_bytes(proc):
+    """bytes the process has passed to write calls so far, or None once it is gone."""
+    try:
+        io = (proc / "io").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    count = re.search(r"^wchar:\s+([0-9]+)$", io, re.MULTILINE)
+    return None if count is None else int(count[1])
 
 
 def same_process(proc, binary, root):
@@ -160,8 +174,13 @@ def invoke(binary, fixture, sig, profile, delay):
     pending = b""
     active = False
     eof = False
-    pass_number = 2 if profile == "later" and len(fixture.targets) == 1 else 1
-    pass_prefix = f"  pass {pass_number}/".encode()
+    pass_prefix = b"  pass 1/"
+    # with one target, `later` signals inside the one pass, once part of the file is written; with
+    # several, it signals in the pass of the second target.
+    # the count is absolute: before the pass the process has written only its few lines of stderr,
+    # and a baseline read when the pass line arrives could already include much of the file.
+    later_inside = profile == "later" and len(fixture.targets) == 1
+    pass_started = False
     target_number = 2 if profile == "later" and len(fixture.targets) > 1 else 1
     current_target = 0
     deadline = time.monotonic() + 45
@@ -174,6 +193,9 @@ def invoke(binary, fixture, sig, profile, delay):
                 require(now < deadline, "mudo invocation timed out")
                 if proc is not None and pidfd is not None:
                     confirmed = confirmed or same_process(proc, binary_stat, root_stat)
+                    if later_inside and pass_started and not active:
+                        written = written_bytes(proc)
+                        active = written is not None and written >= fixture.later_bytes
                     if (sig is not None and not delivered and confirmed
                             and (profile == "ready" or active) and signal_caught(proc, sig)):
                         if ready_at is None:
@@ -210,7 +232,10 @@ def invoke(binary, fixture, sig, profile, delay):
                             current_target += 1
                         if line.startswith(pass_prefix) and (
                                 not fixture.targets or current_target == target_number):
-                            active = True
+                            if later_inside:
+                                pass_started = True
+                            else:
+                                active = True
         require(proc is not None, "sudo did not report the command pid")
         completed = True
         return Run(child.returncode, delivered, output.decode(errors="replace"))
@@ -321,7 +346,7 @@ def check_log(fixture, run, kept):
             continue
         require(record.get("kind") == ("dir" if size is None else "file")
                 and type(record.get("size")) is int and record["size"] == (size or 0)
-                and record.get("passes") == (0 if size is None else fixture.passes),
+                and record.get("passes") == (0 if size is None else 1),
                 f"log metadata mismatch: {original}")
         if record.get("result") == "ok":
             require(original not in kept, f"log reports removing a retained entry: {original}")

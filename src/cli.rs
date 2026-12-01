@@ -1,5 +1,6 @@
 //! command line definition. the doc comments on `Cli` are the `--help` text and the man page.
 
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, Command, CommandFactory, FromArgMatches, Parser};
@@ -20,7 +21,7 @@ examples:
   look first, change nothing:            sudo mudo apt opt gop stop remove --dry-run -r build/
   look first and get advice:             sudo mudo apt opt gop stop remove --explain venom.exe
   a tree, keeping some entries:          sudo mudo apt opt gop stop remove -r --exclude .git build/
-  paths from find, in a script:          find . -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -f -0 --files-from -
+  paths from find, in a script:          find . -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -y -0 --files-from -
   with a record of what was erased:      sudo mudo apt opt gop stop remove -r --log erase.jsonl build/
   the free space of a volume:            sudo mudo apt opt gop stop remove --wipe-free /home
 
@@ -88,8 +89,10 @@ pub struct Cli {
     #[arg(long, value_name = "DIR", help_heading = "what to erase")]
     pub wipe_free: Option<PathBuf>,
 
-    /// show what would be erased; change nothing
-    #[arg(long, help_heading = "look first")]
+    /// show the same screen as the question; change nothing
+    ///
+    /// wins over -y without an error. -n counted passes before 0.4: a number after it is now a path.
+    #[arg(short = 'n', long, help_heading = "look first")]
     pub dry_run: bool,
 
     /// --dry-run plus advice: what an overwrite or a free-space fill can and cannot reach
@@ -100,31 +103,17 @@ pub struct Cli {
     #[arg(long, help_heading = "look first", conflicts_with = "json")]
     pub explain: bool,
 
-    /// number of overwrite passes; the last one is random
-    #[arg(
-        short = 'n',
-        long,
-        help_heading = "how",
-        default_value_t = 1,
-        value_parser = clap::value_parser!(u32).range(1..)
-    )]
-    pub passes: u32,
-
-    /// end with one extra pass of zeros; it does not make erasure more reliable
-    #[arg(long, help_heading = "how")]
-    pub zero: bool,
-
-    /// read each file back after the last pass; a file that differs is kept
+    /// read each file back after writing; keep it if the bytes differ
     ///
     /// a match shows what the filesystem returns now, not that old copies are gone. linux drops the file's
     /// cache first. not for devices or --wipe-free.
     #[arg(long, help_heading = "how", conflicts_with = "wipe_free")]
-    pub verify: bool,
+    pub read_back: bool,
 
     /// record every erased object in FILE as json lines; FILE must not exist
     ///
-    /// one object per line: time, path, kind, size, passes, result and assessment. no file contents. a
-    /// record, not proof of erasure.
+    /// one object per line: time, path, kind, size, passes (1 for a written file), result and
+    /// assessment. no file contents. a record, not proof of erasure.
     #[arg(
         long,
         value_name = "FILE",
@@ -133,8 +122,14 @@ pub struct Cli {
     )]
     pub log: Option<PathBuf>,
 
-    /// ask no questions (confirmation, lock holders, reboot); refusals still apply
-    #[arg(short, long, help_heading = "safety")]
+    /// erase without the question; refusals still apply
+    ///
+    /// on windows it also answers the questions about lock holders and names removed at reboot.
+    #[arg(short = 'y', long, help_heading = "safety")]
+    pub yes: bool,
+
+    /// same as -y
+    #[arg(short = 'f', long, help_heading = "safety")]
     pub force: bool,
 
     /// allow protected paths, hard links under root and some device refusals; always warns
@@ -145,7 +140,7 @@ pub struct Cli {
     #[arg(long, help_heading = "safety")]
     pub kill_holders: bool,
 
-    /// print each pass
+    /// print each target and the pass line
     #[arg(short, long, help_heading = "output")]
     pub verbose: bool,
 
@@ -156,9 +151,103 @@ pub struct Cli {
     /// print one json document on stdout, also for errors; same exit codes
     ///
     /// one line for every outcome but --help and exit code 130. stderr keeps the question and its
-    /// screen when one is asked; with -f or --dry-run it gets the errors only.
+    /// screen when one is asked; with -y or -n it gets the errors only.
     #[arg(long, help_heading = "output")]
     pub json: bool,
+
+    /// the number right after `-n`, which counted passes before 0.4 and is now a path. a refusal of
+    /// that path as missing says why.
+    #[arg(skip)]
+    pub number_after_n: Option<PathBuf>,
+}
+
+/// an option of 0.3 that is gone. it is looked for before clap parses, so its message comes first,
+/// even when the paths are missing too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removed {
+    Passes,
+    Zero,
+    Verify,
+}
+
+impl Removed {
+    /// the error line, without its `error:` label.
+    pub fn what(self) -> &'static str {
+        match self {
+            Self::Passes => "--passes was removed in 0.4",
+            Self::Zero => "--zero was removed in 0.4",
+            Self::Verify => "--verify was renamed in 0.4",
+        }
+    }
+
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            Self::Passes => {
+                Some("one pass of random data is written; more passes reach nothing it misses")
+            }
+            Self::Zero => Some("the final bytes are random"),
+            Self::Verify => None,
+        }
+    }
+
+    /// the option to use instead.
+    pub fn help(self) -> Option<&'static str> {
+        match self {
+            Self::Verify => Some("--read-back"),
+            Self::Passes | Self::Zero => None,
+        }
+    }
+
+    fn of(arg: &OsStr) -> Option<Self> {
+        let arg = arg.to_str()?;
+        let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+        match name {
+            "--passes" => Some(Self::Passes),
+            "--zero" => Some(Self::Zero),
+            "--verify" => Some(Self::Verify),
+            _ => None,
+        }
+    }
+}
+
+/// the first removed option among the options, which end at `--`.
+fn removed_in(args: &[OsString]) -> Option<Removed> {
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .find_map(|arg| Removed::of(arg))
+}
+
+/// the argument after `-n`, or after a group of short flags that ends with it, when it is all
+/// digits: `-n 3 file` meant three passes before 0.4.
+fn number_after_n(args: &[OsString]) -> Option<PathBuf> {
+    let options = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    args[..options].windows(2).find_map(|pair| {
+        let flags = pair[0].to_str()?.strip_prefix('-')?;
+        let number = pair[1].to_str()?;
+        let is_group = !flags.starts_with('-') && flags.ends_with('n');
+        let is_number = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        (is_group && is_number).then(|| PathBuf::from(number))
+    })
+}
+
+/// the note for an error caused by the number after `-n`.
+pub const N_NOTE: &str = "-n now means --dry-run; --passes was removed in 0.4";
+
+/// a conflict with the paths, such as `--wipe-free <dir> -n 3`, where the number became a path.
+fn conflicts_with_paths(err: &clap::Error) -> bool {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let is_paths = |arg: &str| arg.starts_with("[PATHS]");
+    err.kind() == ErrorKind::ArgumentConflict
+        && [ContextKind::InvalidArg, ContextKind::PriorArg]
+            .into_iter()
+            .any(|kind| match err.get(kind) {
+                Some(ContextValue::String(arg)) => is_paths(arg),
+                Some(ContextValue::Strings(args)) => args.iter().any(|arg| is_paths(arg)),
+                _ => false,
+            })
 }
 
 /// the options command with help and version described like the other flags; clap's own are capitalized
@@ -203,18 +292,29 @@ pub fn command() -> Command {
 pub enum Stop {
     /// the five words are missing or out of order.
     WrongWords,
-    /// clap's own answer: an argument error, help or version.
-    Clap(clap::Error),
+    /// an option that was removed or renamed in 0.4.
+    Removed(Removed),
+    /// clap's own answer: an argument error, help or version. `n_note` is set when the error is a
+    /// conflict with the paths and one of them is the number after `-n`.
+    Clap { err: clap::Error, n_note: bool },
 }
 
 pub fn parse() -> Result<Cli, Stop> {
     // the five words are checked here, so a wrong one gets a plain answer instead of clap's errors
     // about the nested subcommands they are built from.
-    let given: Vec<_> = std::env::args_os().skip(1).take(PREFIX.len()).collect();
-    if given.len() < PREFIX.len() || given.iter().zip(PREFIX).any(|(word, want)| word != want) {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() < PREFIX.len() || args.iter().zip(PREFIX).any(|(word, want)| word != want) {
         return Err(Stop::WrongWords);
     }
-    let mut matches = command().try_get_matches().map_err(Stop::Clap)?;
+    let options = &args[PREFIX.len()..];
+    if let Some(removed) = removed_in(options) {
+        return Err(Stop::Removed(removed));
+    }
+    let after_n = number_after_n(options);
+    let mut matches = command().try_get_matches().map_err(|err| {
+        let n_note = after_n.is_some() && conflicts_with_paths(&err);
+        Stop::Clap { err, n_note }
+    })?;
     for name in PREFIX {
         matches = matches
             .remove_subcommand()
@@ -222,7 +322,11 @@ pub fn parse() -> Result<Cli, Stop> {
             .map(|(_, matches)| matches)
             .unwrap_or_else(|| unreachable!("required command was validated by clap"));
     }
-    Cli::from_arg_matches(&matches).map_err(Stop::Clap)
+    let mut cli =
+        Cli::from_arg_matches(&matches).map_err(|err| Stop::Clap { err, n_note: false })?;
+    cli.yes |= cli.force;
+    cli.number_after_n = after_n;
+    Ok(cli)
 }
 
 /// the line for a wrong or missing word.
@@ -237,6 +341,14 @@ pub fn usage_text(err: &clap::Error) -> String {
             "For more information, try '--help'.",
             &format!("help: `{HELP}`"),
         )
+}
+
+/// the text with a note under its first line, the error line.
+pub fn with_note(text: &str, note: &str) -> String {
+    match text.split_once('\n') {
+        Some((first, rest)) => format!("{first}\n  note: {note}\n{rest}"),
+        None => format!("{text}\n  note: {note}\n"),
+    }
 }
 
 /// the first line of a clap error, without its `error: ` label.
@@ -263,7 +375,117 @@ fn parse_exclude(raw: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HELP, NAME, USAGE, command, parse_exclude};
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    use super::{
+        HELP, N_NOTE, NAME, Removed, USAGE, command, conflicts_with_paths, number_after_n,
+        parse_exclude, removed_in, with_note,
+    };
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn removed_options_are_found_before_the_end_of_the_options() {
+        assert_eq!(
+            removed_in(&args(&["-r", "--passes", "3", "x"])),
+            Some(Removed::Passes)
+        );
+        assert_eq!(
+            removed_in(&args(&["--passes=3", "x"])),
+            Some(Removed::Passes)
+        );
+        assert_eq!(removed_in(&args(&["--zero"])), Some(Removed::Zero));
+        assert_eq!(removed_in(&args(&["x", "--verify"])), Some(Removed::Verify));
+        // the first one is reported.
+        assert_eq!(
+            removed_in(&args(&["--zero", "--verify"])),
+            Some(Removed::Zero)
+        );
+        // after `--` it is a path.
+        assert_eq!(removed_in(&args(&["--", "--zero"])), None);
+        assert_eq!(removed_in(&args(&["--read-back", "-n", "3"])), None);
+        assert_eq!(removed_in(&args(&["--passesx"])), None);
+    }
+
+    #[test]
+    fn removed_options_have_the_migration_messages() {
+        assert_eq!(Removed::Passes.what(), "--passes was removed in 0.4");
+        assert_eq!(
+            Removed::Passes.note(),
+            Some("one pass of random data is written; more passes reach nothing it misses")
+        );
+        assert_eq!(Removed::Passes.help(), None);
+        assert_eq!(Removed::Zero.what(), "--zero was removed in 0.4");
+        assert_eq!(Removed::Zero.note(), Some("the final bytes are random"));
+        assert_eq!(Removed::Verify.what(), "--verify was renamed in 0.4");
+        assert_eq!(Removed::Verify.note(), None);
+        assert_eq!(Removed::Verify.help(), Some("--read-back"));
+    }
+
+    #[test]
+    fn a_number_after_n_is_remembered() {
+        let three = Some(PathBuf::from("3"));
+        assert_eq!(number_after_n(&args(&["-n", "3", "file"])), three);
+        assert_eq!(number_after_n(&args(&["-fn", "3", "file"])), three);
+        assert_eq!(number_after_n(&args(&["-r", "-n", "3"])), three);
+        assert_eq!(number_after_n(&args(&["-n", "file"])), None);
+        assert_eq!(number_after_n(&args(&["-n", "3x"])), None);
+        assert_eq!(number_after_n(&args(&["--dry-run", "3"])), None);
+        assert_eq!(number_after_n(&args(&["-nr", "3"])), None);
+        assert_eq!(number_after_n(&args(&["--", "-n", "3"])), None);
+        assert_eq!(number_after_n(&args(&["-n"])), None);
+    }
+
+    #[test]
+    fn only_a_conflict_with_the_paths_gets_the_note_for_n() {
+        let parse = |list: &[&str]| {
+            let full = [&["mudo", "apt", "opt", "gop", "stop", "remove"], list].concat();
+            command().try_get_matches_from(full).unwrap_err()
+        };
+        assert!(conflicts_with_paths(&parse(&[
+            "--wipe-free",
+            "d",
+            "-n",
+            "3"
+        ])));
+        assert!(conflicts_with_paths(&parse(&[
+            "-n",
+            "3",
+            "--wipe-free",
+            "d"
+        ])));
+        assert!(!conflicts_with_paths(&parse(&[
+            "--wipe-free",
+            "d",
+            "--read-back"
+        ])));
+        assert!(!conflicts_with_paths(&parse(&["--no-such-flag", "3"])));
+        assert_eq!(
+            with_note("error: x\n\nusage: y\n", N_NOTE),
+            format!("error: x\n  note: {N_NOTE}\n\nusage: y\n")
+        );
+    }
+
+    #[test]
+    fn y_and_f_are_one_flag_and_n_is_the_dry_run() {
+        let leaf = super::leaf();
+        let arg = |id: &str| leaf.get_arguments().find(|arg| arg.get_id() == id);
+        let help = |id: &str| arg(id).and_then(|arg| arg.get_help().map(ToString::to_string));
+        assert_eq!(help("force").as_deref(), Some("same as -y"));
+        let short = |id: &str| arg(id).and_then(clap::Arg::get_short);
+        assert_eq!(short("yes"), Some('y'));
+        assert_eq!(short("force"), Some('f'));
+        assert_eq!(short("dry_run"), Some('n'));
+        for gone in ["passes", "zero", "verify"] {
+            assert!(
+                leaf.get_arguments().all(|arg| arg.get_id() != gone),
+                "{gone} is still an option"
+            );
+        }
+    }
 
     #[test]
     fn the_usage_help_and_version_use_the_program_name() {

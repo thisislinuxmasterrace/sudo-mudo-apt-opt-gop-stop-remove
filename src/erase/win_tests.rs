@@ -8,14 +8,12 @@ use std::os::windows::fs::OpenOptionsExt;
 
 fn options() -> Options {
     Options {
-        passes: 1,
-        zero: false,
         verbose: false,
         force: true,
         kill_holders: false,
         allow_protected: false,
         quiet: true,
-        verify: true,
+        read_back: true,
     }
 }
 
@@ -156,15 +154,16 @@ fn named_stream_contents_are_overwritten_before_unlink() {
     let stream = dir.path().join("data:secret");
     fs::write(&stream, vec![42; 2_500_017]).unwrap();
     let mut observer = File::open(&stream).unwrap();
-    let mut opts = options();
-    opts.passes = 2;
-    opts.zero = true;
-    erase_file(&path, &opts).unwrap();
+    erase_file(&path, &options()).unwrap();
     assert!(!path.exists());
     let mut bytes = Vec::new();
     observer.read_to_end(&mut bytes).unwrap();
     assert_eq!(bytes.len(), 2_500_017);
-    assert!(bytes.iter().all(|&byte| byte == 0));
+    // every mib was written: none keeps the old bytes, none is a fixed pattern.
+    for chunk in bytes.chunks(1 << 20) {
+        assert!(chunk.iter().any(|&byte| byte != 42));
+        assert!(chunk.iter().any(|&byte| byte != chunk[0]));
+    }
 }
 
 #[test]

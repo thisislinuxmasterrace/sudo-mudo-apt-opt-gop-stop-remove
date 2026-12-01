@@ -155,7 +155,7 @@ mod tests {
         assert!(!raise_interrupt());
         let mut file = tempfile::tempfile().unwrap();
         let error =
-            crate::verify::check(&mut file, &crate::verify::Expected::new(true), 1).unwrap_err();
+            crate::verify::check(&mut file, &crate::verify::Expected::random(), 1).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert_eq!(error.to_string(), "interrupted by signal");
     }

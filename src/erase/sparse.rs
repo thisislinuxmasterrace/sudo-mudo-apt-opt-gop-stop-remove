@@ -164,14 +164,12 @@ mod tests {
                 == Some("ext4");
             let expected = Expected::from_seed([7; SEED_LEN]);
             let opts = Options {
-                passes: 1,
-                zero: false,
                 verbose: false,
                 force: false,
                 kill_holders: false,
                 allow_protected: false,
                 quiet: true,
-                verify: true,
+                read_back: true,
             };
             overwrite(&mut file, &ranges, &opts, Some(&expected)).unwrap();
             if ext4 && data_bytes < len {

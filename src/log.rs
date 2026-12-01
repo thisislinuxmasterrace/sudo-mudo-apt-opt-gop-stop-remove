@@ -100,8 +100,6 @@ type Identity = crate::platform::windows::FileId;
 /// the open log of one run. each line is written and flushed on its own.
 pub struct Log {
     path: PathBuf,
-    /// the overwrite passes of the run. written for regular files and devices only.
-    passes: u32,
     sink: RefCell<Box<dyn Sink>>,
     /// length of the complete lines written so far. a line that failed half way is cut back to it.
     len: Cell<u64>,
@@ -112,22 +110,20 @@ pub struct Log {
 impl Log {
     /// creates the log. the file must not exist: an existing file is never overwritten.
     /// on unix it gets mode 0600, because the names in it can be sensitive; on windows the default.
-    pub fn create(path: &Path, passes: u32) -> io::Result<Self> {
+    pub fn create(path: &Path) -> io::Result<Self> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o600);
         Ok(Self::new(
             path,
-            passes,
             Box::new(fault_io!("open", options.open(path))?),
         ))
     }
 
-    pub(crate) fn new(path: &Path, passes: u32, sink: Box<dyn Sink>) -> Self {
+    pub(crate) fn new(path: &Path, sink: Box<dyn Sink>) -> Self {
         Self {
             path: path.to_path_buf(),
-            passes,
             sink: RefCell::new(sink),
             len: Cell::new(0),
             failed: Cell::new(false),
@@ -197,11 +193,8 @@ impl Log {
         detail: &str,
         assessment: Option<&crate::assessment::Assessment>,
     ) {
-        let passes = if matches!(kind, Kind::File | Kind::Device | Kind::Partition) {
-            self.passes
-        } else {
-            0
-        };
+        // the schema 1 field stays until the log moves to schema 2: one pass for what is written.
+        let passes = u32::from(matches!(kind, Kind::File | Kind::Device | Kind::Partition));
         self.record_assessed_with_passes(path, kind, size, outcome, detail, assessment, passes);
     }
 

@@ -29,14 +29,12 @@ fn kept(path: &Path) -> ReadOnly {
 
 fn options() -> Options {
     Options {
-        passes: 1,
-        zero: false,
         verbose: false,
         force: true,
         kill_holders: false,
         allow_protected: false,
         quiet: true,
-        verify: false,
+        read_back: false,
     }
 }
 

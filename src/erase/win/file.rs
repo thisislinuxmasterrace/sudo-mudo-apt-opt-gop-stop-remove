@@ -253,7 +253,7 @@ fn unchanged_len(file: &File, len: u64) -> io::Result<()> {
 /// overwrites a file in place; an interrupted overwrite leaves the contents partly written.
 fn overwrite_in_place(file: &mut File, len: u64, opts: &Options) -> io::Result<()> {
     let whole = 0..len;
-    let expected = opts.verify.then(|| Expected::new(opts.zero));
+    let expected = opts.read_back.then(Expected::random);
     overwrite(file, std::slice::from_ref(&whole), opts, expected.as_ref()).map_err(|err| {
         io::Error::new(
             err.kind(),

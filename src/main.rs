@@ -121,21 +121,19 @@ fn run() -> ExitCode {
     };
     document::set_mode(mode, cli.dry_run);
     // without a question, the document carries what the human lines would say.
-    crate::ui::set_errors_only(cli.json && (cli.force || cli.dry_run));
-    if let Err(code) = check_usage(&mut cli) {
+    crate::ui::set_errors_only(cli.json && (cli.yes || cli.dry_run));
+    if let Err(code) = check_usage(&cli) {
         return code;
     }
 
     let opts = erase::Options {
-        passes: cli.passes,
-        zero: cli.zero,
         verbose: cli.verbose,
-        force: cli.force,
+        force: cli.yes,
         kill_holders: cli.kill_holders,
         allow_protected: cli.allow_protected,
         // the progress line is not an error, so it goes with the rest of stderr.
         quiet: cli.quiet || crate::ui::errors_only(),
-        verify: cli.verify,
+        read_back: cli.read_back,
     };
 
     let mut given = cli.paths.clone();
@@ -201,15 +199,21 @@ fn stopped(stop: cli::Stop) -> ExitCode {
             );
             ExitCode::from(EXIT_USAGE)
         }
-        cli::Stop::Clap(err) if !err.use_stderr() => {
+        cli::Stop::Removed(removed) => {
+            crate::ui::report(document::Code::RemovedOption, &removed_option(removed))
+        }
+        cli::Stop::Clap { err, .. } if !err.use_stderr() => {
             if err.kind() == clap::error::ErrorKind::DisplayVersion && document::wanted() {
                 document::set_mode(document::Mode::Version, false);
                 return ExitCode::from(EXIT_DONE);
             }
             err.exit()
         }
-        cli::Stop::Clap(err) => {
-            let text = cli::usage_text(&err);
+        cli::Stop::Clap { err, n_note } => {
+            let mut text = cli::usage_text(&err);
+            if n_note {
+                text = cli::with_note(&text, cli::N_NOTE);
+            }
             eprint!("{text}");
             document::error_with_help(
                 document::Code::Usage,
@@ -229,19 +233,20 @@ fn usage(code: document::Code, message: &str) -> Result<(), ExitCode> {
     Err(ExitCode::from(EXIT_USAGE))
 }
 
-/// the usage errors that clap cannot find, all before any path is looked at (exit code 2). adds the
-/// zero pass to the pass count.
-fn check_usage(cli: &mut cli::Cli) -> Result<(), ExitCode> {
-    if cli.zero {
-        let Some(passes) = cli.passes.checked_add(1) else {
-            return usage(
-                document::Code::Usage,
-                "--zero needs room for one extra pass; reduce --passes",
-            );
-        };
-        cli.passes = passes;
+/// the error for an option that 0.4 removed or renamed: exit code 2, before any path is looked at.
+fn removed_option(removed: cli::Removed) -> ui::error::Error {
+    let mut error = ui::error::Error::new(EXIT_USAGE, Message::text(removed.what()));
+    if let Some(note) = removed.note() {
+        error = error.with_note(Message::text(note));
     }
+    if let Some(instead) = removed.help() {
+        error = error.with_help(Help::command(instead));
+    }
+    error
+}
 
+/// the usage errors that clap cannot find, all before any path is looked at (exit code 2).
+fn check_usage(cli: &cli::Cli) -> Result<(), ExitCode> {
     if !cfg!(windows) && cli.kill_holders {
         return usage(
             document::Code::Usage,
@@ -250,19 +255,19 @@ fn check_usage(cli: &mut cli::Cli) -> Result<(), ExitCode> {
     }
 
     // the question after the list would read stdin, which the list has already used up.
-    if cli.files_from.as_deref() == Some(Path::new("-")) && !cli.force && !cli.dry_run {
+    if cli.files_from.as_deref() == Some(Path::new("-")) && !cli.yes && !cli.dry_run {
         return usage(
             document::Code::NeedsYes,
-            "reading the list from stdin needs -f: the answer to the question cannot come from stdin",
+            "reading the list from stdin needs -y or -n: the answer to the question cannot come from stdin",
         );
     }
 
     // an answer is never read from a pipe, and a question is never asked where nobody sees it.
-    if !cli.force && !cli.dry_run && !prompt::can_ask() {
+    if !cli.yes && !cli.dry_run && !prompt::can_ask() {
         return Err(crate::ui::report(
             document::Code::NeedsTerminal,
             &no_terminal(Help::fix(Message::text(
-                "add -f to erase without a question, or --dry-run to only look",
+                "add -y to erase without a question, or -n to only look",
             ))),
         ));
     }
@@ -299,8 +304,26 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_option_is_a_usage_error_with_its_note_or_new_name() {
+        let passes = removed_option(cli::Removed::Passes);
+        assert_eq!(passes.code, EXIT_USAGE);
+        assert_eq!(passes.what.to_string(), "--passes was removed in 0.4");
+        assert_eq!(
+            passes.note.map(|note| note.to_string()).as_deref(),
+            Some("one pass of random data is written; more passes reach nothing it misses")
+        );
+        assert_eq!(passes.help, None);
+        let verify = removed_option(cli::Removed::Verify);
+        assert_eq!(verify.note, None);
+        assert_eq!(
+            verify.help.map(|help| help.plain()).as_deref(),
+            Some("--read-back")
+        );
+    }
+
+    #[test]
     fn the_terminal_error_is_a_usage_error_with_its_fix() {
-        let error = no_terminal(Help::fix(Message::text("add -f")));
+        let error = no_terminal(Help::fix(Message::text("add -y")));
         assert_eq!(error.code, EXIT_USAGE);
         assert_eq!(
             error.what.to_string(),

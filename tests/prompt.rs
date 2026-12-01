@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 
-const NO_TERMINAL: &str = "error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -f to erase without a question, or --dry-run to only look\n";
+const NO_TERMINAL: &str = "error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -y to erase without a question, or -n to only look\n";
 
 #[test]
 fn without_a_terminal_the_run_stops_before_looking_at_the_paths() {

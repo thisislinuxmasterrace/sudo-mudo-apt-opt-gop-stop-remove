@@ -45,7 +45,7 @@ pub(crate) use interrupt::{check_interrupted, interrupted};
 #[cfg(target_os = "linux")]
 pub(crate) use mount::unescape_mountinfo;
 pub(crate) use mount::{MountTable, device, is_mount_boundary_in, link_count};
-pub(crate) use pattern::{Pattern, fill, pattern_for_pass};
+pub(crate) use pattern::{PASS_LINE, fill};
 pub(crate) use report::take_tally;
 #[cfg(unix)]
 pub use selected::Selected;
@@ -113,9 +113,6 @@ pub(crate) fn take_changed() -> bool {
 
 /// settings for one erase run.
 pub struct Options {
-    pub passes: u32,
-    /// the total includes an additional zero pass when requested.
-    pub zero: bool,
     pub verbose: bool,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub force: bool,
@@ -125,16 +122,6 @@ pub struct Options {
     pub allow_protected: bool,
     /// no progress line on stderr. warnings and errors are printed anyway.
     pub quiet: bool,
-    /// reads the file back after the last pass and compares it with what was written; a mismatch keeps the file.
-    pub verify: bool,
-}
-
-impl Options {
-    pub(crate) fn pattern(&self, pass: u32) -> Pattern {
-        if self.zero && pass + 1 == self.passes {
-            Pattern::Zeros
-        } else {
-            pattern_for_pass(pass, self.passes - u32::from(self.zero))
-        }
-    }
+    /// reads the file back after the overwrite and compares it with what was written; a mismatch keeps the file.
+    pub read_back: bool,
 }

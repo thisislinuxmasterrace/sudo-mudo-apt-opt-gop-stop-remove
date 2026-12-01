@@ -157,10 +157,8 @@ fn cargo_style_internal_hard_links_are_erased_recursively() {
     let log = dir.path().join("erase.log");
     let out = run(
         &[
-            "-rf",
-            "-n",
-            "3",
-            "--verify",
+            "-ry",
+            "--read-back",
             "--log",
             path_str(&log),
             path_str(&tree),
@@ -189,7 +187,7 @@ fn cargo_style_internal_hard_links_are_erased_recursively() {
     assert_eq!(
         records
             .lines()
-            .filter(|line| line.contains("\"kind\":\"file\"") && line.contains("\"passes\":3"))
+            .filter(|line| line.contains("\"kind\":\"file\"") && line.contains("\"passes\":1"))
             .count(),
         1
     );

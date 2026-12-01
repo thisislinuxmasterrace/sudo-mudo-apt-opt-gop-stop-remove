@@ -231,19 +231,12 @@ fn explain_wipe_free_describes_the_volume_and_writes_nothing() {
 fn explain_wipe_free_with_force_still_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let out = run(
-        &[
-            "--explain",
-            "--wipe-free",
-            path_str(dir.path()),
-            "-f",
-            "-n",
-            "3",
-        ],
+        &["--explain", "--wipe-free", path_str(dir.path()), "-f"],
         "",
     );
     assert_exit(&out, 0);
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("  3 passes\n"), "{text}");
+    assert!(text.contains("  1 pass\n"), "{text}");
     assert!(text.contains("\nadvice\n"), "{text}");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }

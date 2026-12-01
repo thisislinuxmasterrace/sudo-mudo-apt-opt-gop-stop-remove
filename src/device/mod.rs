@@ -107,11 +107,11 @@ pub fn run(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         );
         return ExitCode::from(EXIT_STOPPED);
     }
-    if cli.verify {
+    if cli.read_back {
         fail(
             Code::Device,
             None,
-            "--verify is not supported for devices yet",
+            "--read-back is not supported for devices yet",
         );
         return ExitCode::from(EXIT_STOPPED);
     }

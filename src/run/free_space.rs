@@ -56,10 +56,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
         for line in &space {
             crate::ui::stdout_line(format_args!("  {line}"));
         }
-        crate::ui::stdout_line(format_args!(
-            "  {}",
-            crate::ui::count(cli.passes.into(), "pass", "passes")
-        ));
+        crate::ui::stdout_line(format_args!("  1 pass"));
         if let Some((_, lines)) = &advice {
             crate::ui::section("advice", false);
             for line in lines {
@@ -74,8 +71,8 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
         Ok(guard) => guard,
         Err(code) => return code,
     };
-    if !cli.force
-        && let Err(reason) = confirm_wipe(dir, cli.passes, &space)
+    if !cli.yes
+        && let Err(reason) = confirm_wipe(dir, &space)
     {
         return reason.stop();
     }
@@ -94,7 +91,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
             document::interrupted();
             ExitCode::from(EXIT_INCOMPLETE)
         }
-        Ok(outcome) if outcome.exceeded_pass.is_some() => {
+        Ok(outcome) if outcome.exceeded => {
             fail(
                 Code::Io,
                 Some(dir),
@@ -115,7 +112,7 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
         Ok(outcome) => {
             let written = outcome.written;
             document::set_result(0, document::TargetResult::FreeSpace { written });
-            if !cli.force {
+            if !cli.yes {
                 crate::ui::section("result", true);
             }
             crate::ui::message!(

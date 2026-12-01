@@ -79,12 +79,12 @@ if [[ $# == 3 ]]; then
             exit 1
         fi
         before=$live
-        args=(-fq -n 1)
+        args=(-fq)
         gone=$file
         case $scenario in
             file) args+=("$gone") ;;
             tree) args+=(-r "$target"); gone=$target ;;
-            verify) args+=(--verify --zero "$gone") ;;
+            verify) args+=(--read-back "$gone") ;;
             wipe-free)
                 rm -- "$gone"
                 matrix_sync

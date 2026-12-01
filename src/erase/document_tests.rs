@@ -2,7 +2,7 @@
 //! case runs in a fresh process of its own.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::ExitCode;
@@ -12,32 +12,33 @@ use clap::Parser;
 use super::Options;
 use super::at::seam::{self, Stage};
 
-/// another writer changes the hidden file after the last pass, so its read-back differs.
+/// another writer flips the first byte of the hidden file after the pass, so its read-back differs.
 fn spoil_the_read_back(parent: &Path) {
     let parent = parent.to_path_buf();
     seam::set(Stage::BeforeVerify, None, move |hidden| {
         let hidden = parent.join(std::ffi::OsStr::from_bytes(hidden.to_bytes()));
-        fs::OpenOptions::new()
+        let mut file = fs::OpenOptions::new()
+            .read(true)
             .write(true)
             .open(hidden)
-            .unwrap()
-            .write_all(b"x")
             .unwrap();
+        let mut first = [0u8];
+        file.read_exact(&mut first).unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.write_all(&[!first[0]]).unwrap();
     });
 }
 
 fn erase_with_json(path: &Path, recursive: bool) -> serde_json::Value {
-    let mut args = vec!["mudo", "-f", "--verify", "--zero", "--json"];
+    let mut args = vec!["mudo", "-y", "--read-back", "--json"];
     if recursive {
         args.push("-r");
     }
     args.push(path.to_str().unwrap());
     let cli = crate::cli::Cli::try_parse_from(args).unwrap();
     let opts = Options {
-        passes: cli.passes + 1,
-        zero: cli.zero,
-        verify: cli.verify,
-        force: cli.force,
+        read_back: cli.read_back,
+        force: cli.yes,
         verbose: cli.verbose,
         quiet: cli.quiet,
         kill_holders: cli.kill_holders,

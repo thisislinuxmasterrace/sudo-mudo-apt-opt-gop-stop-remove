@@ -12,21 +12,19 @@ const SECOND: &str = "/dev/disk/by-id/virtio-mutation-next";
 
 fn erase_probe(paths: &[&str], flags: &[&str]) -> ExitCode {
     let cli = Cli::try_parse_from(
-        ["mudo", "-f", "--i-know-what-i-am-doing"]
+        ["mudo", "-y", "--i-know-what-i-am-doing"]
             .into_iter()
             .chain(flags.iter().copied())
             .chain(paths.iter().copied()),
     )
     .unwrap();
     let opts = Options {
-        passes: 1,
-        zero: false,
         verbose: false,
         force: true,
         kill_holders: false,
         allow_protected: true,
         quiet: true,
-        verify: false,
+        read_back: false,
     };
     super::super::erase(&cli.paths, &cli, &opts)
 }
@@ -101,7 +99,7 @@ fn device_confirmation_requires_a_terminal_and_the_exact_path() {
         command
     };
 
-    // -f is given, so only the device check stops a run without a terminal.
+    // -y is given, so only the device check stops a run without a terminal.
     let pipe = child("usage").stdin(Stdio::null()).output().unwrap();
     let stderr = String::from_utf8_lossy(&pipe.stderr);
     assert!(pipe.status.success(), "{stderr}");
@@ -109,7 +107,7 @@ fn device_confirmation_requires_a_terminal_and_the_exact_path() {
         stderr.contains("error: cannot ask the question: stdin or stderr is not a terminal"),
         "{stderr}"
     );
-    assert!(stderr.contains("-f does not skip that"), "{stderr}");
+    assert!(stderr.contains("-y does not skip that"), "{stderr}");
 
     let (passed, terminal) = run_on_terminal(child("declined"), "wrong path\n");
     assert!(passed, "{terminal}");

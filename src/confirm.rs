@@ -144,18 +144,14 @@ fn confirm_name(path: &Path, part: &preview::Summary) -> Result<(), NotConfirmed
     typed(&format!("{question} "), name, "name")
 }
 
-pub fn confirm_wipe(dir: &Path, passes: u32, space: &[String]) -> Result<(), NotConfirmed> {
+pub fn confirm_wipe(dir: &Path, space: &[String]) -> Result<(), NotConfirmed> {
     crate::ui::section("free space", true);
     crate::ui::message!(plain, "  {}", crate::ui::shown(dir));
     crate::ui::section("summary", true);
     for line in space {
         crate::ui::message!(plain, "  {line}");
     }
-    crate::ui::message!(
-        plain,
-        "  {}",
-        crate::ui::count(passes.into(), "pass", "passes")
-    );
+    crate::ui::message!(plain, "  1 pass");
     crate::ui::risks(
         &[
             "note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile".to_owned(),

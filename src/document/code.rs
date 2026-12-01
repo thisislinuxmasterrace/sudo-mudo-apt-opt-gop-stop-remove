@@ -12,6 +12,7 @@ pub(crate) enum Code {
     NotSudo,
     WrongWords,
     Usage,
+    RemovedOption,
     NeedsYes,
     NeedsTerminal,
     #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -65,6 +66,7 @@ impl Code {
             Self::NotSudo => "not_sudo",
             Self::WrongWords => "wrong_words",
             Self::Usage => "usage",
+            Self::RemovedOption => "removed_option",
             Self::NeedsYes => "needs_yes",
             Self::NeedsTerminal => "needs_terminal",
             Self::WindowsSudoOff => "windows_sudo_off",
@@ -196,6 +198,7 @@ mod tests {
     fn codes_are_lowercase_snake_case() {
         for code in [
             Code::NotSudo,
+            Code::RemovedOption,
             Code::WindowsSudoNotParent,
             Code::ReadBackFailed,
         ] {

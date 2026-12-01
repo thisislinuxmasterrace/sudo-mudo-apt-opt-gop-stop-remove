@@ -426,7 +426,7 @@ mod tests {
             .collect();
         evidence.mounts = vec![("sdb1".to_owned(), "/mnt/fixture".into())];
 
-        let disk = super::super::summary(&target, &evidence, 1);
+        let disk = super::super::summary(&target, &evidence);
         let size = crate::preview::human_bytes(1024);
         let mounted = format!("  /dev/sdb1: {size}, mounted at /mnt/fixture");
         let unmounted = format!("  /dev/sdb2: {size}, not mounted");
@@ -447,7 +447,7 @@ mod tests {
         target.shown = target.path.clone();
         target.partition = true;
         evidence.untrusted = Some("usb transport");
-        let partition = super::super::summary(&target, &evidence, 1);
+        let partition = super::super::summary(&target, &evidence);
         assert_eq!(partition[0], "path: /dev/sdb1");
         assert!(partition.iter().any(|line| line == "partition of /dev/sdb"));
         assert!(

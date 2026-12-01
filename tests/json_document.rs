@@ -95,9 +95,9 @@ fn a_real_run_adds_what_happened_to_each_target() {
 
     let out = run(
         &[
-            "-rf",
+            "-ry",
             "--json",
-            "--verify",
+            "--read-back",
             "--exclude",
             "keep.txt",
             path_str(&tree),

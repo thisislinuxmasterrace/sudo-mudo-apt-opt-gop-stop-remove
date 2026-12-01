@@ -15,14 +15,12 @@ use super::tests::write_file;
 
 fn options() -> Options {
     Options {
-        passes: 1,
-        zero: false,
         verbose: false,
         force: true,
         kill_holders: false,
         allow_protected: false,
         quiet: true,
-        verify: false,
+        read_back: false,
     }
 }
 
@@ -63,7 +61,7 @@ fn record<'a>(text: &'a str, path: &Path) -> &'a str {
 fn an_emptied_lower_directory_is_removed_by_name() {
     let (dir, tree, sub) = tree();
     let memory = Memory::default();
-    let log = Log::new(Path::new("erase.log"), 1, Box::new(memory.clone()));
+    let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
 
     let kept = erase_with_exdev_at(SUB_RENAME, &tree, true, &log).unwrap();
 
@@ -79,7 +77,7 @@ fn an_emptied_lower_directory_is_removed_by_name() {
 fn a_lower_top_directory_is_removed_by_name() {
     let (dir, tree, _) = tree();
     let memory = Memory::default();
-    let log = Log::new(Path::new("erase.log"), 1, Box::new(memory.clone()));
+    let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
 
     let kept = erase_with_exdev_at(3, &tree, true, &log).unwrap();
 
@@ -97,7 +95,7 @@ fn exdev_outside_an_overlay_keeps_the_directory_with_an_error() {
         return;
     }
     let memory = Memory::default();
-    let log = Log::new(Path::new("erase.log"), 1, Box::new(memory.clone()));
+    let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
 
     let error = erase_with_exdev_at(SUB_RENAME, &tree, false, &log).unwrap_err();
 
@@ -119,7 +117,7 @@ fn a_directory_swapped_before_the_removal_is_kept() {
     let (dir, tree, sub) = tree();
     let moved = dir.path().join("moved");
     let memory = Memory::default();
-    let log = Log::new(Path::new("erase.log"), 1, Box::new(memory.clone()));
+    let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
     let (from, to) = (sub.clone(), moved.clone());
     seam::set(Stage::Hide, Some("sub"), move |_| {
         fs::rename(&from, &to).unwrap();
@@ -146,7 +144,7 @@ fn a_directory_swapped_before_the_removal_is_kept() {
 fn a_lower_directory_that_is_not_empty_is_kept() {
     let (_dir, tree, sub) = tree();
     let memory = Memory::default();
-    let log = Log::new(Path::new("erase.log"), 1, Box::new(memory.clone()));
+    let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
     let late = sub.clone();
     seam::set(Stage::Hide, Some("sub"), move |_| {
         write_file(&late, "late.txt", b"written meanwhile");

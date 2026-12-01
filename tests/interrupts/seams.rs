@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -38,22 +38,34 @@ fn interrupt_at_stage() {
     fs::write(&path, original).unwrap();
     fs::write(&sentinel, b"keep").unwrap();
 
+    // the bytes of the hidden file once the pass has written them, read at the seam.
+    let written = Rc::new(RefCell::new(Vec::new()));
     if stage == Stage::PutBack {
-        // a verify mismatch enters recovery independently of the signal.
+        // a read-back mismatch enters recovery independently of the signal: another writer flips
+        // the first byte the pass wrote.
         let parent = fixture.path().to_path_buf();
+        let snapshot = Rc::clone(&written);
         seam::set(Stage::BeforeVerify, None, move |hidden| {
             let hidden = parent.join(std::ffi::OsStr::from_bytes(hidden.to_bytes()));
+            let bytes = fs::read(&hidden).unwrap();
             fs::OpenOptions::new()
                 .write(true)
                 .open(hidden)
                 .unwrap()
-                .write_all(b"x")
+                .write_all(&[!bytes[0]])
                 .unwrap();
+            snapshot.replace(bytes);
         });
     }
     let delivered = Rc::new(Cell::new(false));
     let observed = Rc::clone(&delivered);
-    seam::set(stage, None, move |_| {
+    let parent = fixture.path().to_path_buf();
+    let snapshot = Rc::clone(&written);
+    seam::set(stage, None, move |hidden| {
+        if matches!(stage, Stage::BeforeVerify | Stage::Written) {
+            let hidden = parent.join(std::ffi::OsStr::from_bytes(hidden.to_bytes()));
+            snapshot.replace(fs::read(hidden).unwrap());
+        }
         raise(signal).unwrap();
         observed.set(true);
     });
@@ -66,11 +78,16 @@ fn interrupt_at_stage() {
     assert_eq!(fs::read(&sentinel).unwrap(), b"keep");
     let kept = fs::read(&path).unwrap();
     assert_eq!(kept.len(), original.len());
+    let written = written.borrow();
     match stage {
-        Stage::BeforeVerify | Stage::Written => assert_eq!(kept, vec![0; original.len()]),
+        // the file keeps what the pass wrote, which is not the original.
+        Stage::BeforeVerify | Stage::Written => {
+            assert_eq!(kept, *written);
+            assert_ne!(kept, original);
+        }
         Stage::PutBack => {
-            assert_eq!(kept[0], b'x');
-            assert!(kept[1..].iter().all(|&byte| byte == 0));
+            assert_eq!(kept[0], !written[0]);
+            assert_eq!(kept[1..], written[1..]);
         }
         _ => assert_eq!(kept, original),
     }
@@ -85,7 +102,12 @@ fn interrupt_at_stage() {
     assert_eq!(record["size"], original.len());
     assert_eq!(record["result"], "error");
     if stage == Stage::PutBack {
-        assert!(record["detail"].as_str().unwrap().contains("verify failed"));
+        assert!(
+            record["detail"]
+                .as_str()
+                .unwrap()
+                .contains("read-back found different bytes")
+        );
     } else {
         assert_eq!(record["detail"], "interrupted");
     }
@@ -235,24 +257,15 @@ fn erase_with_log(path: &Path, log: &Path, recursive: bool) -> ExitCode {
 }
 
 fn erase_paths_with_log(paths: &[&Path], log: &Path, recursive: bool) -> ExitCode {
-    let mut args = vec![
-        "mudo",
-        "-f",
-        "--verify",
-        "--zero",
-        "--log",
-        log.to_str().unwrap(),
-    ];
+    let mut args = vec!["mudo", "-y", "--read-back", "--log", log.to_str().unwrap()];
     args.extend(paths.iter().map(|path| path.to_str().unwrap()));
     if recursive {
         args.push("-r");
     }
     let cli = crate::cli::Cli::try_parse_from(args).unwrap();
     let opts = Options {
-        passes: cli.passes + 1,
-        zero: cli.zero,
-        verify: cli.verify,
-        force: cli.force,
+        read_back: cli.read_back,
+        force: cli.yes,
         verbose: cli.verbose,
         quiet: cli.quiet,
         kill_holders: cli.kill_holders,

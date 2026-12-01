@@ -68,7 +68,7 @@ function Invoke-VolumeCheck([int]$SizeMiB) {
         }
         $file = Join-Path $target 'erase.txt'
         [System.IO.File]::WriteAllText($file, 'disposable file')
-        & $sudo $Binary apt opt gop stop remove -f --verify $file
+        & $sudo $Binary apt opt gop stop remove -f --read-back $file
         if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $file)) {
             throw 'file erase on fat32 failed'
         }

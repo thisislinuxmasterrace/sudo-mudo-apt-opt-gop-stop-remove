@@ -9,7 +9,7 @@ use super::sysfs::read_text;
 use super::target::Target;
 
 /// the lines of the summary: what the device is, what will be done, and that it cannot be undone.
-pub(super) fn summary(target: &Target, facts: &Facts, passes: u32) -> Vec<String> {
+pub(super) fn summary(target: &Target, facts: &Facts) -> Vec<String> {
     let (model, serial) = identity(target);
     let mut lines = Vec::new();
     if target.shown == target.path {
@@ -61,10 +61,7 @@ pub(super) fn summary(target: &Target, facts: &Facts, passes: u32) -> Vec<String
             ));
         }
     }
-    lines.push(format!(
-        "method: overwrite, {}",
-        crate::ui::count(passes.into(), "pass", "passes")
-    ));
+    lines.push("method: overwrite, 1 pass".to_owned());
     lines.push("destructive overwrite: existing data may be lost; remapped blocks and other copies are not covered".to_owned());
     lines
 }

@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn object_log_keeps_assessment_fields() {
         let memory = Memory::default();
-        let log = Log::new(Path::new("erase.log"), 1, Box::new(memory.clone()));
+        let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
         log_object(
             Some(&log),
             Path::new("file"),
@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn interrupted_object_is_logged_once_however_many_parents_stop() {
         let memory = Memory::default();
-        let log = Log::new(Path::new("erase.log"), 1, Box::new(memory.clone()));
+        let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
         let interrupted = || -> io::Result<bool> {
             Err(io::Error::new(
                 io::ErrorKind::Interrupted,

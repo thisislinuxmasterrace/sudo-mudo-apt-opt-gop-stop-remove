@@ -277,9 +277,6 @@ fn erase_dir_at(
     )? {
         return Ok(true);
     }
-    if opts.verbose {
-        crate::ui::message!(plain, "  removing directory {}", crate::ui::shown(shown));
-    }
     check_interrupted()?;
     remove_checked(parent, name, st, shown).map(|()| false)
 }
@@ -395,6 +392,7 @@ fn erase_file_at(
     opts: &Options,
 ) -> io::Result<Handled> {
     check_hard_links(shown, st.st_nlink > 1, opts)?;
+    crate::progress::file(shown);
     // --read-back reads the file back, so it needs the read bit too.
     let owner_bits = if opts.read_back {
         Mode::S_IRUSR | Mode::S_IWUSR
@@ -552,6 +550,9 @@ fn overwrite_hidden(file: &mut File, _hidden: &CStr, opts: &Options) -> io::Resu
             format!("{err}; the contents may be partly overwritten"),
         )
     })?;
+    // the bar counts a file by its length, holes included, as the card does.
+    let written: u64 = ranges.iter().map(|range| range.end - range.start).sum();
+    crate::progress::add(len.saturating_sub(written));
     if let Some(expected) = &expected {
         #[cfg(test)]
         super::at::seam::fire(super::at::seam::Stage::BeforeVerify, _hidden);

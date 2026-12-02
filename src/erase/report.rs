@@ -28,6 +28,8 @@ pub(super) const HARD_LINK_ALLOWED: &str = "hard_link_allowed";
 /// a directory kept because entries inside it failed or were refused. those entries carry their
 /// own codes; the directory itself had no error.
 const HOLDS_FAILED: &str = "holds_failed";
+/// a directory kept because an entry inside it, at any depth, matched `--exclude`.
+const HOLDS_EXCLUDED: &str = "holds_excluded";
 
 /// the error of a directory kept because entries inside it failed. it prints as its text alone,
 /// so the human message stays the same, and its log entry is `kept` instead of an i/o failure.
@@ -70,6 +72,28 @@ pub(crate) struct Tally {
     pub(crate) failed: u64,
     /// windows files whose name is removed at the next reboot; they are counted as erased too.
     pub(crate) names_at_reboot: u64,
+    /// of the failed entries, the regular files; the summary names them as files.
+    pub(crate) failed_files: u64,
+    /// of the kept entries, the directories kept because entries inside them failed.
+    pub(crate) holding: u64,
+    /// of the kept entries, the directories kept because they hold entries `--exclude` kept.
+    pub(crate) holding_excluded: u64,
+}
+
+impl Tally {
+    /// the counts of both tallies together.
+    pub(crate) fn plus(self, other: Self) -> Self {
+        Self {
+            erased: self.erased + other.erased,
+            removed: self.removed + other.removed,
+            kept: self.kept + other.kept,
+            failed: self.failed + other.failed,
+            names_at_reboot: self.names_at_reboot + other.names_at_reboot,
+            failed_files: self.failed_files + other.failed_files,
+            holding: self.holding + other.holding,
+            holding_excluded: self.holding_excluded + other.holding_excluded,
+        }
+    }
 }
 
 thread_local! {
@@ -80,6 +104,9 @@ thread_local! {
             kept: 0,
             failed: 0,
             names_at_reboot: 0,
+            failed_files: 0,
+            holding: 0,
+            holding_excluded: 0,
         })
     };
     /// set when the file being erased had its name removal queued for the next reboot, and taken
@@ -93,12 +120,17 @@ fn add(change: impl FnOnce(&mut Tally)) {
     TALLY.set(tally);
 }
 
-fn count(done: Done) {
+fn count(done: Done, kind: Kind) {
     add(|tally| match done {
         Done::Erased => tally.erased += 1,
         Done::Removed => tally.removed += 1,
         Done::Kept | Done::Skipped => tally.kept += 1,
-        Done::Refused | Done::Failed => tally.failed += 1,
+        Done::Refused | Done::Failed => {
+            tally.failed += 1;
+            if kind == Kind::File {
+                tally.failed_files += 1;
+            }
+        }
     });
 }
 
@@ -124,7 +156,13 @@ pub(super) fn log_object(
     done: Done,
     detail: Option<&'static str>,
 ) {
-    count(done);
+    count(done, kind);
+    match detail {
+        Some(HOLDS_FAILED) => add(|tally| tally.holding += 1),
+        Some(HOLDS_EXCLUDED) => add(|tally| tally.holding_excluded += 1),
+        _ => {}
+    }
+    crate::progress::entry(shown, size, done);
     let erased = done == Done::Erased;
     let name_at_reboot = AT_REBOOT.replace(false) && erased;
     if let Some(log) = log {
@@ -162,12 +200,12 @@ pub(super) fn log_done(
             };
             log_object(log, shown, kind, size, done, detail);
         }
-        Ok(true) => log_object(log, shown, kind, size, Done::Kept, Some("holds_excluded")),
+        Ok(true) => log_object(log, shown, kind, size, Done::Kept, Some(HOLDS_EXCLUDED)),
         Err(err) if err.kind() == io::ErrorKind::Interrupted => {
             // the entry the interrupt stopped may be partly overwritten; the directories above it
             // are only stopped and keep their entries.
             if kind == Kind::File {
-                count(Done::Failed);
+                count(Done::Failed, kind);
             }
             if let Some(log) = log {
                 log.interrupted_entry(&Entry {
@@ -199,7 +237,8 @@ pub(super) fn log_done(
 /// a regular file that failed may have been written part way, unless the read-back found the
 /// written bytes changed: then every byte was written.
 fn failed(log: Option<&Log>, shown: &Path, kind: Kind, size: u64, err: &io::Error) {
-    count(Done::Failed);
+    count(Done::Failed, kind);
+    crate::progress::entry(shown, size, Done::Failed);
     let code = Code::of_io(err, Code::Io);
     let mismatch = code == Code::ReadBackMismatch;
     if let Some(log) = log {

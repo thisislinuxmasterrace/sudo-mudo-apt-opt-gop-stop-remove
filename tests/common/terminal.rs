@@ -120,6 +120,38 @@ impl Terminal {
         reader.join().unwrap();
         text
     }
+
+    /// reads like `converse` for a run that asks nothing, and runs `action` once, as soon as the
+    /// terminal has shown `marker`.
+    pub fn watch(self, marker: &str, action: impl FnOnce()) -> Vec<u8> {
+        let Self { master, slave } = self;
+        drop(slave);
+        let (sender, receiver) = mpsc::channel();
+        let reader = std::thread::spawn(move || read_until_closed(master, &sender));
+        let mut text = Vec::new();
+        let mut action = Some(action);
+        loop {
+            match receiver.recv_timeout(SILENCE) {
+                Ok(chunk) => text.extend_from_slice(&chunk),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    panic!(
+                        "the terminal stayed silent: {}",
+                        String::from_utf8_lossy(&text)
+                    )
+                }
+            }
+            if action.is_some()
+                && text
+                    .windows(marker.len())
+                    .any(|window| window == marker.as_bytes())
+            {
+                (action.take().unwrap())();
+            }
+        }
+        reader.join().unwrap();
+        text
+    }
 }
 
 fn read_until_closed(mut master: File, sender: &mpsc::Sender<Vec<u8>>) {
@@ -152,7 +184,17 @@ fn at_question(output: &[u8]) -> bool {
 
 /// runs `command` with stdin and stderr on a new terminal and stdout on a pipe; `steps` answer its
 /// questions. the terminal's text, echo included, is the `stderr` of the output.
-pub fn run_on_terminal(mut command: Command, steps: Vec<Step<'_>>) -> Output {
+pub fn run_on_terminal(command: Command, steps: Vec<Step<'_>>) -> Output {
+    run_with(command, |terminal| terminal.converse(steps))
+}
+
+/// like `run_on_terminal` for a run that asks nothing: `action` runs once the terminal has shown
+/// `marker`.
+pub fn run_watching(command: Command, marker: &str, action: impl FnOnce()) -> Output {
+    run_with(command, |terminal| terminal.watch(marker, action))
+}
+
+fn run_with(mut command: Command, read: impl FnOnce(Terminal) -> Vec<u8>) -> Output {
     let terminal = Terminal::new();
     terminal.attach(&mut command);
     let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
@@ -163,7 +205,7 @@ pub fn run_on_terminal(mut command: Command, steps: Vec<Step<'_>>) -> Output {
         stdout.read_to_end(&mut bytes).unwrap();
         bytes
     });
-    let stderr = without_eof_echo(&terminal.converse(steps));
+    let stderr = without_eof_echo(&read(terminal));
     let status = child.wait().unwrap();
     Output {
         status,

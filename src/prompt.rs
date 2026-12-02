@@ -36,6 +36,9 @@ pub(crate) fn read_line(prompt: &str) -> Reply {
     if !can_ask() {
         return Reply::NoAnswer;
     }
+    // no live line is drawn while a question is open, such as a windows question in the middle of
+    // an erase.
+    let _paused = crate::progress::pause();
     crate::ui::prompt(prompt);
     let result = read_answer();
     if crate::erase::interrupted() {

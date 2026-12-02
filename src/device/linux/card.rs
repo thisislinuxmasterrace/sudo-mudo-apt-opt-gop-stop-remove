@@ -4,10 +4,13 @@
 //! device's path is typed. `?` and `-v` add the details: every fact read, and how the drive's own
 //! commands work. nothing printed here comes from a write.
 
-use crate::card::layout::{Line, glyph, verdict_glyph, words};
+use std::time::Duration;
+
+use crate::card::layout::{Line, glyph, label, verdict_glyph, words};
 use crate::device::advice::{self, Hints, Platform};
 use crate::preview::human_bytes;
 use crate::ui::glyph::Glyph;
+use crate::ui::paint::Paint;
 use crate::ui::{count, shown, shown_str};
 
 use super::facts::{Facts, Rotational};
@@ -194,9 +197,19 @@ impl<'a> Device<'a> {
     }
 
     /// the line after the device is written: the path with what the card said about it, so each
-    /// device of a run is told apart.
-    pub(super) fn erased(&self) -> String {
-        format!("erased {} ({})", self.shown(), self.counts())
+    /// device of a run is told apart, and the time the write took:
+    /// `erased /dev/sdb (whole disk, 2.0 tib) in 11 s`, only the first word painted.
+    pub(super) fn erased(&self, elapsed: Duration) -> Line {
+        let took = crate::progress::render::took(elapsed)
+            .map(|took| format!(" in {took}"))
+            .unwrap_or_default();
+        Line::item(
+            0,
+            vec![
+                label("erased", Paint::Ok),
+                words(format!(" {} ({}){took}", self.shown(), self.counts())),
+            ],
+        )
     }
 }
 

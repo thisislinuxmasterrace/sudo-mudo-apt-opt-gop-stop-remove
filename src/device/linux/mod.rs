@@ -231,12 +231,22 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         None => None,
     };
 
+    // one bar for every device of the run; it goes when the run returns.
+    let total = states.iter().map(|facts| facts.size).sum();
+    let _bar = crate::progress::start(
+        crate::progress::Work::Device,
+        Some(total),
+        opts.quiet,
+        cli.verbose,
+    );
     for (index, ((target, facts), file)) in targets
         .iter()
         .zip(&states)
         .zip(files.iter_mut())
         .enumerate()
     {
+        crate::progress::target(&target.shown);
+        crate::progress::file(&target.shown);
         let shown = crate::ui::shown(&target.shown);
         let rest = "this device and any later targets were not erased";
         // before the first device nothing has been written: the run stops like a refusal (exit
@@ -326,9 +336,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                 return stop(code, format!("{shown}: {err}"));
             }
         };
-        if cli.verbose {
-            crate::ui::message!(info, "erasing {shown} (1 pass)");
-        }
+        let begun = std::time::Instant::now();
         match overwrite(file, facts.size, buf.as_mut_slice(), opts) {
             Ok(()) => {
                 if let Some(log) = &log_file {
@@ -341,7 +349,9 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                         ..document::RunResult::default()
                     }),
                 );
-                crate::ui::message!(success, "{}", devices[index].erased());
+                if !cli.quiet {
+                    print(Stream::Stderr, &[devices[index].erased(begun.elapsed())]);
+                }
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {
                 if let Some(log) = &log_file {

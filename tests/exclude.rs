@@ -60,13 +60,12 @@ fn failed_tree_still_reports_its_excluded_entries() {
     assert_exit(&out, 4);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let warning = format!("kept {}: 1 entry excluded by --exclude", path_str(&tree));
-    let failure = format!(
-        "{}: 1 entry could not be erased, {} was kept",
-        path_str(&tree),
-        path_str(&tree)
-    );
+    // the fifo has its own error; the run ends with one summary instead of a line for the tree. the
+    // total counts the fifo too, so the erased file, the fifo and the tree add up to it.
+    let failure =
+        "not finished: erased 1 of 3 entries; kept 1 entry and the directory that holds it\n";
     let warning_at = stderr.find(&warning).unwrap_or_else(|| panic!("{stderr}"));
-    let failure_at = stderr.find(&failure).unwrap_or_else(|| panic!("{stderr}"));
+    let failure_at = stderr.find(failure).unwrap_or_else(|| panic!("{stderr}"));
     assert!(warning_at < failure_at, "{stderr}");
     assert!(kept.exists() && pipe.exists() && tree.exists());
     assert!(!erased.exists());

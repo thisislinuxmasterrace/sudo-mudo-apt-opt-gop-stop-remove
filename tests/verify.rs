@@ -20,8 +20,10 @@ fn verbose_names_the_one_random_pass() {
     let out = run(&["--read-back", "-v", "-y", path_str(&file)], "");
     assert_exit(&out, 0);
     let text = String::from_utf8_lossy(&out.stderr);
-    assert!(text.contains("(1 pass)"), "{text}");
-    assert!(text.contains("  pass 1/1: random\n"), "{text}");
+    // the pass line comes before the write, the entry's line once it is erased.
+    let pass = text.find("  pass 1/1: random\n");
+    let erased = text.find(&format!("erased {} (14 bytes)\n", file.display()));
+    assert!(pass.is_some() && pass < erased, "{text}");
     assert!(!text.contains("pass 2"), "{text}");
     assert!(!file.exists());
 }

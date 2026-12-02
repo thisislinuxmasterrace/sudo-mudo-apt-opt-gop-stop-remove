@@ -18,7 +18,6 @@ use crate::document::Code;
 use crate::document::Refusal;
 use crate::erase::Options;
 use crate::preview::human_bytes;
-use crate::progress::Progress;
 
 /// keeps every fill file on the directory selected before confirmation.
 pub struct Directory {
@@ -143,26 +142,11 @@ fn wipe_pass(
     limit: Option<u64>,
     bound: Option<u64>,
 ) -> io::Result<Outcome> {
-    // the size is only known when a limit is given (tests); a wipe runs until the volume is full.
-    let mut progress = Progress::new(limit, opts.quiet);
-    let result = fill_and_release(dir, opts, limit, bound, &mut progress);
-    progress.finish();
-    result
-}
-
-fn fill_and_release(
-    dir: &Directory,
-    opts: &Options,
-    limit: Option<u64>,
-    bound: Option<u64>,
-    progress: &mut Progress,
-) -> io::Result<Outcome> {
     let before = dir.free_bytes();
     if opts.verbose {
-        progress.finish();
         crate::ui::message!(info, "{}", crate::erase::PASS_LINE);
     }
-    let done = fill::fill_pass(dir, limit, bound, opts.verbose, progress)?;
+    let done = fill::fill_pass(dir, limit, bound, opts.verbose)?;
     if done.written == 0 {
         return Ok(Outcome {
             written: 0,
@@ -170,7 +154,6 @@ fn fill_and_release(
         });
     }
     if done.exceeded {
-        progress.finish();
         crate::ui::message!(
             warning,
             "{}: warning: the fill stopped after writing more than the volume size: the filesystem probably compresses or deduplicates the data, free space may not be wiped",
@@ -182,7 +165,6 @@ fn fill_and_release(
         });
     }
     if opts.verbose {
-        progress.finish();
         crate::ui::message!(
             info,
             "  pass 1/1 done: {} written",
@@ -191,7 +173,7 @@ fn fill_and_release(
     }
     // so the volume is not left full when the run ends.
     if let Some(before) = before {
-        space_given_back(dir, before, opts, progress)?;
+        space_given_back(dir, before, opts)?;
     }
     Ok(Outcome {
         written: done.written,
@@ -201,18 +183,12 @@ fn fill_and_release(
 
 /// waits for the filesystem to free the blocks of the finished fill, so the volume does not look
 /// full when the run ends. a timeout only warns: the filesystem frees the space later by itself.
-fn space_given_back(
-    dir: &Directory,
-    before: u64,
-    opts: &Options,
-    progress: &mut Progress,
-) -> io::Result<()> {
+fn space_given_back(dir: &Directory, before: u64, opts: &Options) -> io::Result<()> {
     let waited = release::wait_for_space(
         before,
         || dir.free_bytes(),
         || {
             if opts.verbose {
-                progress.finish();
                 crate::ui::message!(
                     plain,
                     "  waiting for the filesystem to free the space of the fill"
@@ -228,7 +204,6 @@ fn space_given_back(
         result => result?,
     };
     if !back {
-        progress.finish();
         crate::ui::message!(
             warning,
             "{}: warning: the space of the fill was not freed within {} seconds, the volume may still look full for a while",
@@ -343,14 +318,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let selected = Directory::open(dir.path(), false).unwrap();
         let opts = options();
-        let mut progress = Progress::new(None, true);
-        space_given_back(&selected, 0, &opts, &mut progress).unwrap();
+        space_given_back(&selected, 0, &opts).unwrap();
 
         // the fill is done when the wait starts, so a signal there only ends the wait.
         let _guard = crate::erase::InterruptGuard::install().unwrap();
         raise(Signal::SIGTERM).unwrap();
         assert!(crate::erase::check_interrupted().is_err());
-        space_given_back(&selected, u64::MAX, &opts, &mut progress).unwrap();
+        space_given_back(&selected, u64::MAX, &opts).unwrap();
     }
 
     #[test]
@@ -424,13 +398,7 @@ mod tests {
         if std::env::var_os(CHILD).is_some() {
             let dir = tempfile::tempdir().unwrap();
             let selected = Directory::open(dir.path(), false).unwrap();
-            space_given_back(
-                &selected,
-                u64::MAX,
-                &options(),
-                &mut Progress::new(None, true),
-            )
-            .unwrap();
+            space_given_back(&selected, u64::MAX, &options()).unwrap();
             return;
         }
 

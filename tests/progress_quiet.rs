@@ -4,8 +4,9 @@ mod common;
 
 use common::*;
 
-/// smoke test only: this erase is shorter than the progress interval, so it would print nothing even on a
-/// terminal. it does not prove that progress is absent; the rule itself is the `wanted` unit test in progress.rs.
+/// smoke test only: this erase is shorter than ten seconds, so it would print no progress line even
+/// without a terminal. the bar on a terminal is checked in `progress_terminal.rs`, the progress lines
+/// in the unit tests of `progress/screen.rs` and `progress/render.rs`.
 #[test]
 fn piped_stderr_erase_has_no_progress_line_smoke() {
     let dir = tempfile::tempdir().unwrap();

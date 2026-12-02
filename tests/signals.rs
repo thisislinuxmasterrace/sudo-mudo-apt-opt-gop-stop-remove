@@ -56,7 +56,6 @@ mod interrupt {
         stderr: String,
         entries: Vec<String>,
         len: Option<u64>,
-        path: String,
     }
 
     fn erase_and_interrupt(signals: &[Signal]) -> Run {
@@ -111,17 +110,31 @@ mod interrupt {
             stderr,
             entries,
             len,
-            path: path_str(&file).to_owned(),
         }
     }
+
+    /// what the first signal prints: the stop, then one summary with the file that may be partly
+    /// overwritten.
+    const STOPPING: &str = "stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)\n";
+    const INTERRUPTED: &str = "interrupted: erased 0 of 1 entry; big.bin may be partly overwritten and is kept\n  help: run the same command again to erase the rest\n";
 
     #[test]
     fn sigint_keeps_partly_erased_file_under_its_name() {
         let run = erase_and_interrupt(&[Signal::SIGINT]);
 
         assert_eq!(run.code, Some(4), "stderr:\n{}", run.stderr);
-        assert!(run.stderr.contains(&format!("interrupted: {}: ", run.path)));
-        assert!(run.stderr.contains("interrupted by signal"));
+        let stopping = run.stderr.find(STOPPING);
+        let interrupted = run.stderr.find(INTERRUPTED);
+        assert!(
+            stopping.is_some() && stopping < interrupted,
+            "{}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr.contains("interrupted by signal"),
+            "{}",
+            run.stderr
+        );
         assert_eq!(run.entries, ["big.bin"]);
         assert_eq!(run.len, Some(BIG_FILE));
     }
@@ -140,7 +153,8 @@ mod interrupt {
         let run = erase_and_interrupt(&[Signal::SIGHUP]);
 
         assert_eq!(run.code, Some(4), "stderr:\n{}", run.stderr);
-        assert!(run.stderr.contains("interrupted by signal"));
+        assert!(run.stderr.contains(STOPPING), "{}", run.stderr);
+        assert!(run.stderr.contains(INTERRUPTED), "{}", run.stderr);
         assert_eq!(run.entries, ["big.bin"]);
         assert_eq!(run.len, Some(BIG_FILE));
     }
@@ -154,6 +168,14 @@ mod interrupt {
 
         assert!(matches!(run.code, Some(4 | 130)), "stderr:\n{}", run.stderr);
         assert_eq!(run.entries.len(), 1);
+        // the exit at once ends with its fixed line, written from the signal handler.
+        if run.code == Some(130) {
+            assert!(
+                run.stderr.ends_with("quit at once: the file being written may stay partly overwritten under a hidden name in its directory\n"),
+                "{}",
+                run.stderr
+            );
+        }
     }
 
     #[test]
@@ -199,7 +221,12 @@ mod interrupt {
         // name and size, and no hidden name is left behind. the pass line is printed after hiding the
         // only file in the tree, so the signal interrupts an active recursive erase.
         assert_eq!(status.code(), Some(4), "stderr:\n{stderr}");
-        assert!(stderr.contains("interrupted"), "stderr:\n{stderr}");
+        // the tree, its directory and the big file are 3 entries; the file is named relative to
+        // the tree.
+        assert!(
+            stderr.contains("interrupted: erased 0 of 3 entries; sub/big.bin may be partly overwritten and is kept; the rest is untouched\n"),
+            "stderr:\n{stderr}"
+        );
         assert!(tree.is_dir());
         assert_eq!(
             fs::metadata(tree.join("sub/big.bin")).unwrap().len(),

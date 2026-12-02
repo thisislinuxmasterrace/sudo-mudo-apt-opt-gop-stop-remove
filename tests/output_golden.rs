@@ -152,6 +152,82 @@ fn wipe_sizes(text: &str) -> String {
         .collect()
 }
 
+/// the live lines a slow run draws on a terminal: frames written over each other with `\r` and the
+/// blank line that clears them, `\r` + spaces + `\r`. a run that takes longer than half a second
+/// on a busy machine draws them, a quick one does not, so they are left out.
+fn without_animation(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('\r') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        loop {
+            let end = rest[1..]
+                .find(['\r', '\n'])
+                .map_or(rest.len(), |end| end + 1);
+            let body = &rest[1..end];
+            let next = &rest[end..];
+            rest = next;
+            if !next.starts_with('\r') {
+                break;
+            }
+            if !body.is_empty() && body.bytes().all(|byte| byte == b' ') {
+                rest = &next[1..];
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// the time a result line names (` in 11 s`, ` in 23 min 18 s`) depends on the machine, so it is
+/// left out of result lines.
+fn without_times(text: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| {
+            let result = ["erased ", "\x1b[32merased\x1b[0m "]
+                .iter()
+                .any(|start| line.starts_with(start));
+            if !result {
+                return line.to_owned();
+            }
+            let mut line = line.to_owned();
+            while let Some((at, len)) = elapsed_at(&line) {
+                line.replace_range(at..at + len, "");
+            }
+            line
+        })
+        .collect()
+}
+
+/// where ` in <n> s`, ` in <n> min <n> s` or ` in <n> h <n> min` starts in `line`, and its length.
+fn elapsed_at(line: &str) -> Option<(usize, usize)> {
+    line.match_indices(" in ").find_map(|(at, _)| {
+        let mut rest = &line[at + 4..];
+        let mut units = 0;
+        loop {
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let unit = ["h", "min", "s"].into_iter().find(|unit| {
+                digits > 0
+                    && rest[digits..].starts_with(&format!(" {unit}"))
+                    && !rest[digits + 1 + unit.len()..]
+                        .starts_with(|ch: char| ch.is_ascii_alphanumeric())
+            });
+            let Some(unit) = unit else {
+                break;
+            };
+            units += 1;
+            rest = &rest[digits + 1 + unit.len()..];
+            match rest.strip_prefix(' ') {
+                Some(after) if after.starts_with(|ch: char| ch.is_ascii_digit()) => rest = after,
+                _ => break,
+            }
+        }
+        (units > 0).then(|| (at, line.len() - at - rest.len()))
+    })
+}
+
 fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool) -> Value {
     // wipe-free deliberately refuses tmpfs. its dry run uses the temporary directory's host filesystem.
     let fixture = tempfile::tempdir_in(if matches!(scenario, "wipe-dry" | "wipe-decline") {
@@ -267,7 +343,9 @@ fn invocation(
     let mut stdout = normalize(out.stdout)
         .replace(fixture, "<fixture>")
         .replace(&tool_version, "\"tool_version\":\"<version>\"");
-    let mut stderr = normalize(out.stderr).replace(fixture, "<fixture>");
+    let mut stderr = without_times(&without_animation(
+        &normalize(out.stderr).replace(fixture, "<fixture>"),
+    ));
     if scenario == "wipe-dry" {
         stdout = wipe_sizes(&stdout);
     }
@@ -438,6 +516,27 @@ fn golden_baseline_is_canonical() {
         render(&cases) == BASELINE,
         "linux.json is not canonical; bless it"
     );
+}
+
+#[test]
+fn live_lines_and_elapsed_times_are_left_out() {
+    let drawn = "card\n\r| checking 3 entries\r/ checking 9 entries\r                    \rerased 1 file (14 bytes) in 2 s\n";
+    assert_eq!(
+        without_times(&without_animation(drawn)),
+        "card\nerased 1 file (14 bytes)\n"
+    );
+    let free = "\x1b[32merased\x1b[0m the free space of /x: 2.0 mib written in 23 min 18 s; temporary\n  files removed\n";
+    assert_eq!(
+        without_times(free),
+        "\x1b[32merased\x1b[0m the free space of /x: 2.0 mib written; temporary\n  files removed\n"
+    );
+    // other lines keep their times, and a path with ` in ` keeps it.
+    let kept = "  git: could not check (no complete answer in 5 s)\nerased 1 file (2 bytes) in 1 h 2 min\nerased <tmp>/in 5 sets (3 bytes)\n";
+    assert_eq!(
+        without_times(kept),
+        "  git: could not check (no complete answer in 5 s)\nerased 1 file (2 bytes)\nerased <tmp>/in 5 sets (3 bytes)\n"
+    );
+    assert_eq!(without_animation("plain\n"), "plain\n");
 }
 
 #[test]

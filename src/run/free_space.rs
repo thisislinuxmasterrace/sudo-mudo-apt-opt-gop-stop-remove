@@ -81,7 +81,16 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
     }
 
     let shown = crate::ui::shown(dir);
-    match wipe::wipe_selected(&selected, opts) {
+    // the bar counts against the free space measured before the question.
+    let bar = crate::progress::start(
+        crate::progress::Work::FreeSpace,
+        free.filter(|&free| free > 0),
+        opts.quiet,
+        cli.verbose,
+    );
+    let result = wipe::wipe_selected(&selected, opts);
+    let elapsed = bar.finish();
+    match result {
         Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
             let text = format!(
                 "interrupted: {shown}: free space was partly wiped, the temporary files are removed"
@@ -112,14 +121,10 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
         Ok(outcome) => {
             let written = outcome.written;
             document::set_result(0, document::TargetResult::FreeSpace { written });
-            if !cli.yes {
-                crate::ui::section("result", true);
+            if !cli.quiet {
+                let lines = super::summary::free_space(dir, written, elapsed);
+                super::screen::print_lines(crate::ui::stream::Stream::Stderr, &lines);
             }
-            crate::ui::message!(
-                success,
-                "free space of {shown} erased ({} written)",
-                preview::human_bytes(written)
-            );
             ExitCode::from(EXIT_DONE)
         }
         Err(err) => {

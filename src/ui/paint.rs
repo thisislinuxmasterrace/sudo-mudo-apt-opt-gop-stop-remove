@@ -1,12 +1,5 @@
 //! the few styles of the output. color marks only labels and glyphs, so a reader without color loses
 //! nothing: the words carry the meaning.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the result line paints `erased` with the progress bar, not there yet"
-    )
-)]
 
 /// one style from the legend of the interface. each paints a label, a glyph or a copyable command,
 /// never a whole sentence.

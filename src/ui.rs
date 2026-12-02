@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::io::{self, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // the output core of the next interface: per-stream decisions, glyphs, wrapping and the error shape.
@@ -12,6 +12,7 @@ pub(crate) mod glyph;
 pub(crate) mod paint;
 pub(crate) mod stream;
 mod terminal;
+pub(crate) mod width;
 pub(crate) mod wrap;
 
 // a heading is separated from earlier output by a blank line, but the first line of a stream is not blank.
@@ -46,7 +47,6 @@ macro_rules! message {
     (plain, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Plain, format_args!($($arg)*)) };
     (info, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Info, format_args!($($arg)*)) };
     (warning, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Warning, format_args!($($arg)*)) };
-    (success, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Success, format_args!($($arg)*)) };
     // what --i-know-what-i-am-doing let through: printed even when stderr carries only errors.
     (flag_warning, $($arg:tt)*) => { $crate::ui::flag_warning(format_args!($($arg)*)) };
 }
@@ -64,7 +64,6 @@ pub(crate) enum Tone {
     Info,
     Warning,
     Error,
-    Success,
 }
 
 fn color_policy(terminal: bool, no_color: bool, dumb: bool) -> bool {
@@ -111,7 +110,6 @@ fn styled(text: &str, tone: Tone, color: bool) -> String {
         Tone::Info => "2",
         Tone::Warning => "33",
         Tone::Error => "1;31",
-        Tone::Success => "32",
     };
     format!("\x1b[{code}m{text}\x1b[0m")
 }
@@ -149,9 +147,19 @@ pub(crate) fn error_reason(error: &impl fmt::Display) -> String {
     out
 }
 
-fn write_stderr(text: &str, tone: Tone) {
+/// writes `text` on stderr with the live progress line blanked first, so the two never share a
+/// line. every stderr line goes through here.
+fn to_stderr(text: &str) {
     mark_used(true);
-    let _ = writeln!(io::stderr().lock(), "{}", styled(text, tone, colors(true)));
+    crate::progress::cleared(|| {
+        let mut out = io::stderr().lock();
+        let _ = out.write_all(text.as_bytes());
+        let _ = out.flush();
+    });
+}
+
+fn write_stderr(text: &str, tone: Tone) {
+    to_stderr(&format!("{}\n", styled(text, tone, colors(true))));
 }
 
 pub(crate) fn diagnostic(tone: Tone, args: fmt::Arguments<'_>) {
@@ -173,9 +181,8 @@ pub(crate) fn warning(text: &str, always: bool) {
     if errors_only() && !always {
         return;
     }
-    mark_used(true);
     let label = paint::paint("warning:", paint::Paint::Warn, colors(true));
-    let _ = writeln!(io::stderr().lock(), "{label} {text}");
+    to_stderr(&format!("{label} {text}\n"));
 }
 
 /// a label that asks for attention, such as `still there:`, painted for stderr.
@@ -189,8 +196,7 @@ pub(crate) fn attention(label: &str, text: &str) {
     if errors_only() {
         return;
     }
-    mark_used(true);
-    let _ = writeln!(io::stderr().lock(), "{} {text}", attention_label(label));
+    to_stderr(&format!("{} {text}\n", attention_label(label)));
 }
 
 /// prints `error` in the `error:`/`note:`/`help:` shape on stderr and records it for the json
@@ -207,9 +213,7 @@ pub(crate) fn refusal(code: crate::document::Code, path: Option<&Path>, error: &
 /// prints `error` in the `error:`/`note:`/`help:` shape on stderr without recording it: it is
 /// recorded already, or the document has no entry for it. errors are printed in every mode.
 pub(crate) fn print_error(error: &error::Error) {
-    mark_used(true);
-    let text = error.render(&stream::Output::probe(stream::Stream::Stderr));
-    let _ = io::stderr().lock().write_all(text.as_bytes());
+    to_stderr(&error.render(&stream::Output::probe(stream::Stream::Stderr)));
 }
 
 /// the `note:` under the error just printed: why it happened. it belongs to the error, so it is
@@ -244,7 +248,7 @@ pub(crate) fn section(title: &str, stderr: bool) {
     let gap = if mark_used(stderr) { "\n" } else { "" };
     let title = styled(title, Tone::Heading, colors(stderr));
     if stderr {
-        let _ = writeln!(io::stderr().lock(), "{gap}{title}");
+        to_stderr(&format!("{gap}{title}\n"));
     } else {
         let _ = writeln!(io::stdout().lock(), "{gap}{title}");
     }
@@ -257,14 +261,7 @@ pub(crate) fn stdout_line(args: fmt::Arguments<'_>) {
 
 /// a question on stderr, in bold like every question; the cursor stays after it for the answer.
 pub(crate) fn prompt(text: &str) {
-    mark_used(true);
-    let mut out = io::stderr().lock();
-    let _ = write!(
-        out,
-        "{}",
-        paint::paint(text, paint::Paint::Bold, colors(true))
-    );
-    let _ = out.flush();
+    to_stderr(&paint::paint(text, paint::Paint::Bold, colors(true)));
 }
 
 /// lines already laid out for `stream` (`card::render`). stderr leaves them out when it carries
@@ -274,12 +271,18 @@ pub(crate) fn block(stream: stream::Stream, text: &str) {
     if text.is_empty() || (stderr && errors_only()) {
         return;
     }
-    mark_used(stderr);
     if stderr {
-        let _ = io::stderr().lock().write_all(text.as_bytes());
+        to_stderr(text);
     } else {
+        mark_used(false);
         let _ = io::stdout().lock().write_all(text.as_bytes());
     }
+}
+
+/// the closing lines of a run that did not finish, already laid out for stderr: like an error,
+/// they are printed in every mode.
+pub(crate) fn summary(text: &str) {
+    to_stderr(text);
 }
 
 /// `1,291`: a count with a comma between each group of three digits.
@@ -300,15 +303,6 @@ pub(crate) fn count_grouped(n: u64, one: &str, many: &str) -> String {
     format!("{} {}", grouped(n), if n == 1 { one } else { many })
 }
 
-pub(crate) fn stderr_colors() -> bool {
-    colors(true)
-}
-
-pub(crate) fn progress(text: &str, color: bool) -> String {
-    mark_used(true);
-    styled(text, Tone::Heading, color)
-}
-
 /// `1 pass`, `3 passes`: a count with its noun in the right number.
 pub(crate) fn count(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -326,51 +320,6 @@ pub(crate) fn risks(notes: &[String], heading: bool) {
     for note in notes {
         write_stderr(&format!("{indent}{note}"), Tone::Warning);
     }
-}
-
-/// the last line of a path erase. one target is named; several are counted.
-pub(crate) fn result(
-    targets: &[PathBuf],
-    erased: usize,
-    kept: usize,
-    failed: bool,
-    quiet: bool,
-    heading: bool,
-) {
-    if (quiet || errors_only()) && !failed {
-        return;
-    }
-    if heading {
-        section("result", true);
-    }
-    // windows can accept deletion queued for reboot; successful handling is not immediate removal.
-    let action = if cfg!(windows) { "processed" } else { "erased" };
-    let total = targets.len() as u64;
-    let (text, tone) = if failed {
-        (
-            format!(
-                "incomplete: {erased} of {} {action}, see the errors above",
-                count(total, "target", "targets")
-            ),
-            Tone::Error,
-        )
-    } else if kept == 0 {
-        let what = match targets {
-            [only] => shown(only),
-            _ => count(total, "target", "targets"),
-        };
-        (format!("{action} {what}"), Tone::Success)
-    } else {
-        (
-            format!(
-                "{action} {}; {} kept because of --exclude",
-                count(erased as u64, "target", "targets"),
-                kept
-            ),
-            Tone::Success,
-        )
-    };
-    write_stderr(&text, tone);
 }
 
 #[cfg(test)]
@@ -477,17 +426,11 @@ mod tests {
 
     #[test]
     fn all_terminal_tones_match_golden_sequences() {
-        let tones = [
-            Tone::Heading,
-            Tone::Info,
-            Tone::Warning,
-            Tone::Error,
-            Tone::Success,
-        ];
+        let tones = [Tone::Heading, Tone::Info, Tone::Warning, Tone::Error];
         let actual = tones.map(|tone| styled("text", tone, true)).join("\n");
         assert_eq!(
             actual,
-            "\x1b[1;36mtext\x1b[0m\n\x1b[2mtext\x1b[0m\n\x1b[33mtext\x1b[0m\n\x1b[1;31mtext\x1b[0m\n\x1b[32mtext\x1b[0m"
+            "\x1b[1;36mtext\x1b[0m\n\x1b[2mtext\x1b[0m\n\x1b[33mtext\x1b[0m\n\x1b[1;31mtext\x1b[0m"
         );
         assert!(
             tones

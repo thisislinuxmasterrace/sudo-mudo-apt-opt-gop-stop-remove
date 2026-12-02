@@ -37,7 +37,17 @@ impl Card<'_> {
             .sum()
     }
 
-    fn bytes(&self) -> u64 {
+    /// every entry the run meets, the fifos, sockets and devices the erase refuses included: the
+    /// total of the lines that end the run, so their erased and kept counts add up to it.
+    pub(crate) fn all_entries(&self) -> u64 {
+        self.targets
+            .iter()
+            .map(|target| target.summary.objects() + target.summary.other)
+            .sum()
+    }
+
+    /// bytes the erase would write, over the whole run.
+    pub(crate) fn bytes(&self) -> u64 {
         self.targets.iter().map(|target| target.summary.bytes).sum()
     }
 

@@ -76,6 +76,7 @@ extern "system" fn console_handler(ctrl_type: u32) -> BOOL {
         return 0;
     }
     if erase::raise_interrupt() {
+        crate::progress::write_quit_line();
         std::process::exit(crate::EXIT_SECOND_SIGNAL.into());
     }
     if ends_process {

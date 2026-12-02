@@ -44,14 +44,10 @@ fn yes_prints_the_card_on_stderr_then_erases() {
     let file = write_file(dir.path(), "data");
     let out = run(&["-y", path_str(&file)], "");
     assert_exit(&out, 0);
-    let action = if cfg!(windows) { "processed" } else { "erased" };
+    // the result repeats what the card's question would have asked, in the past tense.
     assert_eq!(
         card_skeleton(&String::from_utf8_lossy(&out.stderr)),
-        format!(
-            "{}{action} {}\n",
-            file_card(path_str(&file)),
-            file.display()
-        )
+        format!("{}erased 1 file (14 bytes)\n", file_card(path_str(&file)))
     );
     assert!(out.stdout.is_empty());
     assert!(!file.exists());
@@ -221,13 +217,44 @@ fn result_distinguishes_erased_and_excluded_targets() {
         "",
     );
     assert_exit(&out, 0);
-    let action = if cfg!(windows) { "processed" } else { "erased" };
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let result = stderr
+        .lines()
+        .find(|line| line.starts_with("erased "))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    // the kept tree is not erased, so the line counts entries: the file of the first target out of
+    // the file and the tree.
     assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains(&format!("{action} 1 target; 1 kept because of --exclude"))
+        result.starts_with("erased 1 of 2 entries")
+            && result.ends_with("; 1 directory kept because of --exclude"),
+        "{stderr}"
     );
     assert!(!erased.exists());
     assert!(tree.join("f0.txt").exists());
+}
+
+#[test]
+fn a_tree_kept_by_exclude_still_counts_what_was_erased_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    let erased = write_file(&tree, "a.txt");
+    let kept = write_file(&tree, "b.log");
+    let out = run(&["-rf", "--exclude", "*.log", path_str(&tree)], "");
+    assert_exit(&out, 0);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("nothing was erased"), "{stderr}");
+    let result = stderr
+        .lines()
+        .find(|line| line.starts_with("erased "))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    assert!(
+        result.starts_with("erased 1 of 2 entries")
+            && result.ends_with("; 1 directory kept because of --exclude"),
+        "{stderr}"
+    );
+    assert!(!erased.exists());
+    assert!(kept.exists());
 }
 
 #[cfg(unix)]
@@ -239,12 +266,17 @@ fn incomplete_tree_does_not_get_a_success_footer() {
     let out = run(&["-rf", path_str(&tree)], "");
     assert_exit(&out, 4);
     let text = String::from_utf8_lossy(&out.stderr);
+    // one error for the fifo, then one summary for the run. the total counts the file, the fifo
+    // and the directory, so the erased and kept counts add up to it.
     assert!(
-        text.contains("incomplete: 0 of 1 target erased, see the errors above"),
+        text.contains(
+            "not finished: erased 1 of 3 entries; kept 1 entry and the directory that holds it\n"
+        ),
         "{text}"
     );
+    assert_eq!(text.matches("error: ").count(), 1, "{text}");
     assert!(
-        !text.contains(&format!("erased {}", tree.display())),
+        !text.lines().any(|line| line.starts_with("erased ")),
         "{text}"
     );
     assert!(tree.join("pipe").exists());

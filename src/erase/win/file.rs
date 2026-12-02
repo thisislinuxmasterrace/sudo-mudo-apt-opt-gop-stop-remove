@@ -82,6 +82,7 @@ impl Drop for ReadOnly {
 /// overwrites the file's contents, then deletes it. if the delete fails, the contents are already
 /// gone and the file remains.
 pub(super) fn erase_file(path: &Path, opts: &Options) -> io::Result<()> {
+    crate::progress::file(path);
     let mut keep = ReadOnly::clear(path)?;
     let result = match open_for_overwrite(path) {
         Ok(file) => erase_open(path, file, opts, &mut keep),

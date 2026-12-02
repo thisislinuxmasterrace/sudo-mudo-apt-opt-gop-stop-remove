@@ -1,12 +1,5 @@
 //! the glyphs of the output and their ascii stand-ins. the words carry the meaning; a glyph only helps
 //! the eye, so the ascii form loses nothing.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the progress bar and the spinner use the rest, not there yet"
-    )
-)]
 
 /// one glyph that stands in front of a line or inside one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

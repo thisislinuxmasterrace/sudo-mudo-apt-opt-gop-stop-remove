@@ -4,7 +4,6 @@ use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::ops::Range;
 
-use crate::progress::Progress;
 use crate::verify::Expected;
 
 use super::Options;
@@ -14,34 +13,20 @@ use super::pattern::{PASS_LINE, fill};
 /// size of the buffer used for each write, in bytes.
 const BUFFER_SIZE: usize = 1024 * 1024;
 
-/// `expected` is the seed of the read-back: the pass writes its bytes, so the check can reproduce them.
+/// `expected` is the seed of the read-back: the pass writes its bytes, so the check can reproduce
+/// them. the written bytes go to the run's progress bar.
 pub(super) fn overwrite(
     file: &mut File,
     ranges: &[Range<u64>],
     opts: &Options,
     expected: Option<&Expected>,
 ) -> io::Result<()> {
-    let size: u64 = ranges.iter().map(|range| range.end - range.start).sum();
-    let mut progress = Progress::new(Some(size), opts.quiet);
-    let result = overwrite_pass(file, ranges, opts, expected, &mut progress);
-    progress.finish();
-    result
-}
-
-fn overwrite_pass(
-    file: &mut File,
-    ranges: &[Range<u64>],
-    opts: &Options,
-    expected: Option<&Expected>,
-    progress: &mut Progress,
-) -> io::Result<()> {
     let mut buf = vec![0u8; BUFFER_SIZE];
     if opts.verbose {
-        progress.finish();
         crate::ui::message!(info, "{PASS_LINE}");
     }
     for range in ranges {
-        overwrite_range(file, range, expected, &mut buf, progress)?;
+        overwrite_range(file, range, expected, &mut buf)?;
     }
     fault_io!("fsync", file.sync_all())
 }
@@ -51,7 +36,6 @@ fn overwrite_range(
     range: &Range<u64>,
     expected: Option<&Expected>,
     buf: &mut [u8],
-    progress: &mut Progress,
 ) -> io::Result<()> {
     file.seek(SeekFrom::Start(range.start))?;
 
@@ -65,7 +49,7 @@ fn overwrite_range(
             None => fill(&mut buf[..chunk]),
         }
         fault_io!("write", file.write_all(&buf[..chunk]))?;
-        progress.add(chunk as u64);
+        crate::progress::add(chunk as u64);
         offset += chunk as u64;
         remaining -= chunk as u64;
     }
@@ -88,58 +72,6 @@ mod tests {
             quiet,
             read_back: false,
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    #[ignore = "waits for the terminal progress interval"]
-    fn overwrite_progress_counts_only_the_selected_range() {
-        use std::io::Read;
-        use std::process::{Command, Stdio};
-        use std::time::Duration;
-
-        const CHILD: &str = "MUDO_TEST_OVERWRITE_PROGRESS_CHILD";
-        const MIB: u64 = 1 << 20;
-        if std::env::var_os(CHILD).is_some() {
-            let mut file = tempfile::tempfile().unwrap();
-            let range = MIB..3 * MIB;
-            let opts = options(false);
-            crate::fault::with_hook(
-                "write",
-                2,
-                || std::thread::sleep(Duration::from_millis(550)),
-                || overwrite(&mut file, std::slice::from_ref(&range), &opts, None),
-            )
-            .unwrap();
-            return;
-        }
-
-        let terminal = nix::pty::openpty(None, None).unwrap();
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "erase::overwrite::tests::overwrite_progress_counts_only_the_selected_range",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .env("NO_COLOR", "1")
-            .stderr(Stdio::from(terminal.slave))
-            .output()
-            .unwrap();
-        let mut bytes = Vec::new();
-        let error = File::from(terminal.master)
-            .read_to_end(&mut bytes)
-            .unwrap_err();
-        assert_eq!(error.raw_os_error(), Some(libc::EIO));
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let progress = String::from_utf8_lossy(&bytes);
-        assert!(output.status.success(), "{stdout}{progress}");
-        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}{progress}");
-        assert!(
-            progress.contains("progress: 100% 2.0 mib of 2.0 mib"),
-            "{progress}"
-        );
     }
 
     #[cfg(unix)]
@@ -191,14 +123,7 @@ mod tests {
 
         let mut file = OpenOptions::new().write(true).open(&path).unwrap();
         let len = original.len() as u64;
-        overwrite_range(
-            &mut file,
-            &(0..len),
-            None,
-            &mut vec![0u8; BUFFER_SIZE],
-            &mut Progress::new(None, true),
-        )
-        .unwrap();
+        overwrite_range(&mut file, &(0..len), None, &mut vec![0u8; BUFFER_SIZE]).unwrap();
         drop(file);
 
         let contents = fs::read(&path).unwrap();
@@ -224,7 +149,7 @@ mod tests {
         let st = fstatat(&parent, name.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW).unwrap();
         let hidden = hide_entry(&parent, name.as_c_str(), &st, &path).unwrap();
 
-        // the pass as overwrite_pass writes it, with seed A; the read-back with seed A matches.
+        // the pass as overwrite writes it, with seed A; the read-back with seed A matches.
         let written = Expected::from_seed([0xA; SEED_LEN]);
         let hidden_path = dir.path().join(hidden.to_str().unwrap());
         let mut file = OpenOptions::new()
@@ -237,7 +162,6 @@ mod tests {
             &(0..len),
             Some(&written),
             &mut vec![0u8; BUFFER_SIZE],
-            &mut Progress::new(None, true),
         )
         .unwrap();
         file.sync_all().unwrap();

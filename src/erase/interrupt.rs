@@ -28,9 +28,11 @@ pub(crate) fn interrupted() -> bool {
 }
 
 /// returned by the write loops once an interrupt was recorded. it is passed up unchanged, so the
-/// walk stops and the partly written file keeps its name.
+/// walk stops and the partly written file keeps its name. the first loop that sees it takes the
+/// progress line away and says that the run is stopping.
 pub(crate) fn check_interrupted() -> io::Result<()> {
     if interrupted() {
+        crate::progress::stopping();
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "interrupted by signal",
@@ -64,7 +66,8 @@ impl InterruptGuard {
             if fault_io!("sigaction_query", ignores(signal))? {
                 continue;
             }
-            // safety: on_unix_interrupt only does an atomic swap and calls _exit, both allowed in a signal handler.
+            // safety: on_unix_interrupt only does atomic operations, write(2) and _exit, all allowed in
+            // a signal handler.
             let old = unsafe { sigaction(signal, &action) }.map_err(io::Error::from)?;
             guard.previous.push((signal, old));
         }
@@ -105,6 +108,7 @@ impl Drop for InterruptGuard {
 #[cfg(unix)]
 extern "C" fn on_unix_interrupt(_signal: libc::c_int) {
     if raise_interrupt() {
+        crate::progress::write_quit_line();
         // safety: _exit is async-signal-safe and does not return.
         unsafe { libc::_exit(crate::EXIT_SECOND_SIGNAL.into()) }
     }
@@ -228,6 +232,11 @@ mod tests {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(130), "{stdout}{stderr}");
+            // the static line is the last thing the handler writes before it exits.
+            assert!(
+                stderr.ends_with(crate::progress::quit_line()),
+                "{stdout}{stderr}"
+            );
             return;
         }
 

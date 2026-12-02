@@ -3,6 +3,8 @@
 mod free_space;
 pub(crate) mod refusal;
 mod screen;
+mod summary;
+mod targets;
 
 pub use free_space::run_wipe_free;
 
@@ -10,16 +12,19 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::time::Duration;
 
-use crate::card::{Card, Mode, layout::Line};
+use crate::card::{self, Card, Mode, layout::Line};
 use crate::cli::Cli;
 use crate::confirm::{NotConfirmed, confirm_card};
 use crate::document::{self, Code, Refusal};
+use crate::progress::Work;
 use crate::ui::error::Error;
 use crate::ui::shown;
-use crate::ui::stream::Stream;
+use crate::ui::stream::{Output, Stream};
 use crate::{EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, NAME, device, erase, log, preview, safety};
 use screen::{leftovers, print_dry_run, print_lines};
+use targets::{End, Outcome, Targets};
 
 /// prints a refusal or a failure as `<name>: <text>` and records it for the json document. only
 /// the free-space run still uses this form; the erase of paths and devices prints `error:`.
@@ -160,6 +165,8 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
 
     // the volume probes run while the tree is counted, and are joined before anything is printed
     // or written. every run counts: the card is printed for the question, a dry run and -y alike.
+    // the spinner turns while they and the copies pass run, and goes before the card.
+    let checking = crate::progress::checking(opts.quiet);
     let probes = crate::probes::start(paths);
     let parts = preview::summarize(
         paths,
@@ -175,6 +182,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         &cli.exclude,
         cli.dry_run && cli.log.is_some(),
     );
+    drop(checking);
     // the log's target records repeat the document's targets, from the same reports as the card.
     let planned = if cli.json || (cli.log.is_some() && !cli.dry_run) {
         document_targets(&card)
@@ -247,158 +255,61 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         },
         None => None,
     };
-    let mut failed = false;
-    let mut erased = 0;
-    let mut kept = 0;
-    for (index, path) in paths.iter().enumerate() {
-        if log_file.as_ref().is_some_and(|log| log.failed()) {
-            log_stopped_run();
-            break;
-        }
-        if erase::interrupted() {
-            return interrupted_before(index, path);
-        }
-        // the target's record goes before its entries.
-        if let Some(log) = &log_file
-            && let Some(target) = planned.get(index)
-        {
-            log.target(target);
-            if log.failed() {
-                // before the first target nothing has changed yet, so the run stops like a log
-                // that could not be created (exit code 1).
-                if index == 0 {
-                    crate::ui::print_error(&refusal::during("the log could not be written"));
-                    return stopped();
-                }
-                log_stopped_run();
-                break;
-            }
-        }
-        if cli.verbose {
-            crate::ui::message!(info, "erasing {} (1 pass)", shown(path));
-        }
-        erase::take_changed();
-        erase::take_tally();
-        let errors_before = document::error_count();
+    // one bar for every target of the run; the result takes its place.
+    let bar = crate::progress::start(Work::Erase, Some(card.bytes()), opts.quiet, cli.verbose);
+    let outcome = Targets {
+        paths,
+        cli,
+        opts,
+        planned: &planned,
+        log: log_file.as_deref(),
         #[cfg(unix)]
-        let result = erase::erase_selected(
-            path,
-            &selected[index],
-            opts,
-            &cli.exclude,
-            log_file.as_deref(),
-        );
-        #[cfg(not(unix))]
-        let result = erase::erase_path(path, opts, &cli.exclude, log_file.as_deref());
-        let changed = erase::take_changed();
-        // a target that an interrupt stopped before any change keeps a null result.
-        let untouched = !changed
-            && result
-                .as_ref()
-                .is_err_and(|err| err.kind() == std::io::ErrorKind::Interrupted);
-        // the error is recorded before the result, so a named file whose read-back differed is
-        // counted as a mismatch like an entry of a tree.
-        let failure = match &result {
-            Err(err) if err.kind() != std::io::ErrorKind::Interrupted => {
-                let text = format!("{}: {}", shown(path), crate::ui::error_reason(err));
-                // the entries of a tree name their own errors; a target without them gets this one.
-                if document::error_count() == errors_before {
-                    document::error(Code::of_io(err, Code::Io), Some(path), &text);
-                }
-                Some(text)
+        selected: &selected,
+    }
+    .erase();
+    let elapsed = bar.finish();
+    conclude(&card, &outcome, elapsed, cli)
+}
+
+/// the lines that take the place of the bar, and the exit code.
+fn conclude(card: &Card<'_>, outcome: &Outcome, elapsed: Duration, cli: &Cli) -> ExitCode {
+    let print = |lines: Vec<Line>| {
+        crate::ui::summary(&card::render(&lines, &Output::probe(Stream::Stderr)));
+    };
+    let entries = card.all_entries();
+    let done = outcome.tally.erased + outcome.tally.removed;
+    match &outcome.end {
+        End::NothingChanged => NotConfirmed::Interrupted.stop(),
+        End::LogBeforeStart => {
+            crate::ui::print_error(&refusal::during("the log could not be written"));
+            stopped()
+        }
+        End::Interrupted { file } => {
+            print(summary::interrupted(entries, done, file.as_deref()));
+            ExitCode::from(EXIT_INCOMPLETE)
+        }
+        End::NotStarted { path } => {
+            print(summary::not_started(entries, done, path));
+            ExitCode::from(EXIT_INCOMPLETE)
+        }
+        End::Finished { failed: true } => {
+            print(summary::not_finished(
+                entries,
+                &outcome.tally,
+                erase::disk_error_seen(),
+            ));
+            leftovers(card, cli.quiet && cli.yes);
+            ExitCode::from(EXIT_INCOMPLETE)
+        }
+        End::Finished { failed: false } => {
+            if !cli.quiet {
+                let lines = summary::erased(&card.action(), elapsed, entries, &outcome.tally);
+                print_lines(Stream::Stderr, &lines);
             }
-            _ => None,
-        };
-        if !untouched {
-            record_result(index, cli.read_back, errors_before);
-        }
-        match &result {
-            Ok(false) => erased += 1,
-            Ok(true) => kept += 1,
-            Err(_) => {}
-        }
-        if let Err(err) = result
-            && err.kind() == std::io::ErrorKind::Interrupted
-        {
-            // an interrupt in the hard-link inventory or before the first entry left this path as
-            // it was.
-            if !changed {
-                return interrupted_before(index, path);
-            }
-            let text = if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
-                format!(
-                    "interrupted: {}: an entry may be partly overwritten, the rest was kept",
-                    shown(path)
-                )
-            } else {
-                format!(
-                    "interrupted: {}: {err}",
-                    shown(path),
-                    err = crate::ui::error_reason(&err)
-                )
-            };
-            crate::ui::failure!("{text}");
-            document::error(Code::Interrupted, Some(path), text);
-            document::interrupted();
-            return ExitCode::from(EXIT_INCOMPLETE);
-        }
-        if let Some(text) = failure {
-            crate::ui::print_error(&refusal::during(text));
-            failed = true;
+            leftovers(card, cli.quiet && cli.yes);
+            ExitCode::from(EXIT_DONE)
         }
     }
-
-    // a line that could not be written leaves its object erased without a line: that is not a success.
-    let failed = failed || log_file.as_ref().is_some_and(|log| log.failed());
-    crate::ui::result(paths, erased, kept, failed, cli.quiet, false);
-    leftovers(&card, cli.quiet && cli.yes);
-    if failed {
-        ExitCode::from(EXIT_INCOMPLETE)
-    } else {
-        ExitCode::from(EXIT_DONE)
-    }
-}
-
-/// a log record failed after an earlier target was erased.
-fn log_stopped_run() {
-    crate::ui::print_error(&refusal::during(
-        "the log could not be written: the remaining paths were not erased",
-    ));
-}
-
-/// the json result of the target at `index`, from what its erase counted. with read-back, a file
-/// kept because its bytes differed is one of the errors this target recorded.
-fn record_result(index: usize, read_back: bool, errors_before: usize) {
-    let tally = erase::take_tally();
-    let mismatched = document::errors_since(errors_before, Code::ReadBackMismatch);
-    document::set_result(
-        index,
-        document::TargetResult::Erase(document::RunResult {
-            erased: tally.erased,
-            removed: tally.removed,
-            kept: tally.kept,
-            failed: tally.failed,
-            names_at_reboot: tally.names_at_reboot,
-            read_back: read_back.then_some((tally.erased, mismatched)),
-        }),
-    );
-}
-
-/// ends the run after an interrupt that came before anything in `paths[index]` was changed: with
-/// nothing erased yet it ends like a question that was not confirmed (exit code 3), otherwise this
-/// and the later paths are not erased (exit code 4).
-fn interrupted_before(index: usize, path: &Path) -> ExitCode {
-    if index == 0 {
-        return NotConfirmed::Interrupted.stop();
-    }
-    let text = format!(
-        "interrupted: {}: not erased, the remaining paths were skipped",
-        shown(path)
-    );
-    crate::ui::failure!("{text}");
-    document::error(Code::Interrupted, Some(path), text);
-    document::interrupted();
-    ExitCode::from(EXIT_INCOMPLETE)
 }
 
 /// routes ctrl+c, sigterm and sighup to the interrupt flag from the question to the end of the erase.

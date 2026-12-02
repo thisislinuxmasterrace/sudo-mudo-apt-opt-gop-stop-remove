@@ -6,7 +6,6 @@ use std::io::{self, Write};
 use super::{Directory, temp};
 use crate::erase;
 use crate::preview::human_bytes;
-use crate::progress::Progress;
 
 const CHUNK: usize = 1024 * 1024;
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -26,7 +25,6 @@ pub(super) fn fill_pass(
     limit: Option<u64>,
     bound: Option<u64>,
     verbose: bool,
-    progress: &mut Progress,
 ) -> io::Result<Done> {
     #[cfg(windows)]
     // fat32 reports disk full when a write crosses its per-file limit, even with free space left.
@@ -37,7 +35,7 @@ pub(super) fn fill_pass(
     #[cfg(not(windows))]
     let file_limit = None;
     fill_pass_with(limit, bound, |remaining| {
-        fill_file(dir, remaining, file_limit, verbose, progress)
+        fill_file(dir, remaining, file_limit, verbose)
     })
 }
 
@@ -102,7 +100,6 @@ fn fill_file(
     limit: Option<u64>,
     file_limit: Option<u64>,
     verbose: bool,
-    progress: &mut Progress,
 ) -> Result<Fill, FillError> {
     dir.check()?;
     let mut file = temp::create(dir).map_err(FillError::Create)?;
@@ -129,11 +126,10 @@ fn fill_file(
         match write_chunk(&mut file, &buf[..want]) {
             Ok(n) => {
                 written += n as u64;
-                progress.add(n as u64);
+                crate::progress::add(n as u64);
                 // a long fill runs for hours on big disks; show that it is moving.
                 if verbose && written / GIB > reported_gib {
                     reported_gib = written / GIB;
-                    progress.finish();
                     crate::ui::message!(info, "    {} written", human_bytes(written));
                 }
             }
@@ -208,14 +204,7 @@ mod tests {
         let selected = Directory::open(&link, false).unwrap();
         fs::remove_file(&link).unwrap();
         symlink(&replacement, &link).unwrap();
-        let fill = fill_file(
-            &selected,
-            Some(21),
-            None,
-            false,
-            &mut Progress::new(None, true),
-        )
-        .unwrap();
+        let fill = fill_file(&selected, Some(21), None, false).unwrap();
         assert_eq!(fill.written, 21);
         let location = fs::read_link(format!("/proc/self/fd/{}", fill.file.as_raw_fd())).unwrap();
         assert_eq!(location.parent(), Some(original.as_path()));
@@ -334,7 +323,6 @@ mod tests {
             Some(limit),
             None,
             false,
-            &mut Progress::new(None, true),
         )
         .unwrap();
 
@@ -351,13 +339,7 @@ mod tests {
             std::fs::write(&sentinel, b"sentinel").unwrap();
             let selected = Directory::open(dir.path(), false).unwrap();
             let result = crate::fault::with_failure(call, 1, libc::EIO, || {
-                fill_file(
-                    &selected,
-                    Some(4096),
-                    None,
-                    false,
-                    &mut Progress::new(None, true),
-                )
+                fill_file(&selected, Some(4096), None, false)
             });
             assert!(
                 matches!(result, Err(FillError::Write(error)) if error.raw_os_error() == Some(libc::EIO))
@@ -374,14 +356,7 @@ mod tests {
         let pass_limit = 32;
 
         for (file_limit, file_too_large) in [(pass_limit, false), (16, true), (64, false)] {
-            let fill = fill_file(
-                &selected,
-                Some(pass_limit),
-                Some(file_limit),
-                false,
-                &mut Progress::new(None, true),
-            )
-            .unwrap();
+            let fill = fill_file(&selected, Some(pass_limit), Some(file_limit), false).unwrap();
 
             let expected = pass_limit.min(file_limit);
             assert_eq!(fill.written, expected);
@@ -396,7 +371,6 @@ mod tests {
     #[test]
     fn bounded_files_roll_over_until_pass_limit() {
         let dir = tempfile::tempdir().unwrap();
-        let mut progress = Progress::new(None, true);
         let mut calls = 0;
         let done = fill_pass_with(Some(3 * MIB), None, |remaining| {
             calls += 1;
@@ -405,7 +379,6 @@ mod tests {
                 remaining,
                 Some(2 * MIB),
                 false,
-                &mut progress,
             )
         })
         .unwrap();
@@ -417,14 +390,12 @@ mod tests {
     #[test]
     fn writing_past_the_volume_size_stops_the_pass() {
         let dir = tempfile::tempdir().unwrap();
-        let mut progress = Progress::new(None, true);
         let done = fill_pass_with(None, Some(2 * MIB), |remaining| {
             fill_file(
                 &Directory::open(dir.path(), false).unwrap(),
                 remaining,
                 None,
                 false,
-                &mut progress,
             )
         })
         .unwrap();

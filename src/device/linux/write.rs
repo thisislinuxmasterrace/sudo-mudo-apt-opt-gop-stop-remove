@@ -10,7 +10,6 @@ use std::path::Path;
 use std::ptr::NonNull;
 
 use crate::erase::{self, Options};
-use crate::progress::Progress;
 use crate::run::refusal::{BYPASS, plain};
 use crate::ui::error::{Error, Help, Message};
 
@@ -133,28 +132,14 @@ pub(super) fn buffer_for(logical: u64) -> io::Result<AlignedBuf> {
 
 /// writes one pass of random data over the whole device, then `fdatasync`. the buffer is allocated by
 /// the caller, so a failed allocation is known before the first write. the caller checks the state
-/// right before.
+/// right before; the written bytes go to the run's progress bar.
 pub(super) fn overwrite(
     file: &mut File,
     size: u64,
     buf: &mut [u8],
     opts: &Options,
 ) -> io::Result<()> {
-    let mut progress = Progress::new(Some(size), opts.quiet);
-    let result = overwrite_pass(file, size, buf, opts, &mut progress);
-    progress.finish();
-    result
-}
-
-fn overwrite_pass(
-    file: &mut File,
-    size: u64,
-    buf: &mut [u8],
-    opts: &Options,
-    progress: &mut Progress,
-) -> io::Result<()> {
     if opts.verbose {
-        progress.finish();
         crate::ui::message!(info, "{}", erase::PASS_LINE);
     }
     file.seek(SeekFrom::Start(0))?;
@@ -169,7 +154,7 @@ fn overwrite_pass(
                 format!("write failed at offset {offset}: {err}"),
             )
         })?;
-        progress.add(len as u64);
+        crate::progress::add(len as u64);
         offset += len as u64;
     }
     sync_pass(file)

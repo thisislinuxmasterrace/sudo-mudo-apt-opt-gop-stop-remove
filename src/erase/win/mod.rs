@@ -238,9 +238,6 @@ fn erase_dir_contents(
         return Ok(true);
     }
 
-    if opts.verbose {
-        crate::ui::message!(plain, "  removing directory {}", crate::ui::shown(path));
-    }
     if !super::streams::names(selected)?.is_empty() {
         return Err(io::Error::other(
             "directory acquired named data streams; the directory is kept",

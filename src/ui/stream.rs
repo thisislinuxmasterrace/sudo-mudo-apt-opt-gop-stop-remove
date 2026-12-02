@@ -3,10 +3,7 @@
 //! the terminal.
 #![cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "--color and the progress bar use the rest, not there yet"
-    )
+    expect(dead_code, reason = "--color uses the rest, not there yet")
 )]
 
 use std::ffi::OsString;
@@ -131,12 +128,14 @@ pub(crate) struct Output {
     terminal: bool,
     color: bool,
     unicode: bool,
+    animate: bool,
     width: Option<usize>,
 }
 
 impl Output {
     /// asks the system about `stream` now, with the recorded `--color` and the process environment. on
-    /// windows a console stream gets color only if escape sequences can be switched on for it.
+    /// windows a console stream whose escape sequences cannot be switched on gets no color and ascii
+    /// glyphs; a live line is still redrawn there with `\r`.
     pub(crate) fn probe(stream: Stream) -> Self {
         let terminal = terminal::is_terminal(stream);
         let width = if terminal {
@@ -146,13 +145,24 @@ impl Output {
         };
         let output = Self::decide(color_choice(), &Env::from_process(), terminal, width);
         #[cfg(windows)]
-        if output.color && terminal && !terminal::enable_vt(stream) {
-            return Self {
-                color: false,
-                ..output
-            };
+        if terminal && !terminal::enable_vt(stream) {
+            return output.without_escapes();
         }
         output
+    }
+
+    /// a console that takes no escape sequences: no color, and ascii, since such a console is
+    /// conhost, which has no font fallback either.
+    #[cfg_attr(
+        not(any(windows, test)),
+        allow(dead_code, reason = "only windows consoles refuse escape sequences")
+    )]
+    fn without_escapes(self) -> Self {
+        Self {
+            color: false,
+            unicode: false,
+            ..self
+        }
     }
 
     /// the decisions without asking the system; `width` is what the stream reported, if anything.
@@ -166,12 +176,19 @@ impl Output {
             terminal,
             color: color_decision(choice, env, terminal),
             unicode: unicode_decision(env, terminal, cfg!(windows)),
+            animate: terminal && !env.dumb,
             width: width.filter(|_| terminal),
         }
     }
 
     pub(crate) fn terminal(&self) -> bool {
         self.terminal
+    }
+
+    /// whether a live line (the spinner, the bar) is drawn: only on a terminal whose `TERM` is not
+    /// `dumb`. color settings play no part: `NO_COLOR` keeps the bar.
+    pub(crate) fn animate(&self) -> bool {
+        self.animate
     }
 
     pub(crate) fn color(&self) -> bool {
@@ -375,7 +392,30 @@ mod tests {
         let output = Output::decide(ColorChoice::Auto, &env, true, Some(50));
         assert!(!output.color());
         assert!(output.unicode());
+        assert!(output.animate());
         assert_eq!(output.wrap_width(), Some(50));
+    }
+
+    #[test]
+    fn only_a_terminal_that_is_not_dumb_animates() {
+        let env = Env::default();
+        assert!(Output::decide(ColorChoice::Never, &env, true, None).animate());
+        assert!(!Output::decide(ColorChoice::Always, &env, false, None).animate());
+        let dumb = Env { dumb: true, ..env };
+        assert!(!Output::decide(ColorChoice::Always, &dumb, true, Some(80)).animate());
+    }
+
+    #[test]
+    fn a_console_without_escape_sequences_gets_plain_ascii() {
+        let env = Env {
+            utf8_locale: true,
+            windows_terminal: true,
+            ..Env::default()
+        };
+        let plain = Output::decide(ColorChoice::Always, &env, true, Some(80)).without_escapes();
+        assert!(!plain.color() && !plain.unicode());
+        // the live line is still redrawn, with carriage returns only.
+        assert!(plain.animate());
     }
 
     #[test]

@@ -182,7 +182,10 @@ def invoke(binary, fixture, sig, profile, delay):
     later_inside = profile == "later" and len(fixture.targets) == 1
     pass_started = False
     target_number = 2 if profile == "later" and len(fixture.targets) > 1 else 1
-    current_target = 0
+    # `-v` names each file once it is erased: the target being written is one past the targets
+    # named so far.
+    current_target = 1
+    target_lines = tuple(b"erased " + bytes(target) + b" (" for target in fixture.targets)
     deadline = time.monotonic() + 45
     completed = False
     try:
@@ -228,7 +231,7 @@ def invoke(binary, fixture, sig, profile, delay):
                                 pidfd = os.pidfd_open(pid)
                             except ProcessLookupError:
                                 pass
-                        if line.startswith(b"erasing "):
+                        if line.startswith(target_lines):
                             current_target += 1
                         if line.startswith(pass_prefix) and (
                                 not fixture.targets or current_target == target_number):
@@ -313,7 +316,7 @@ def check_log(fixture, run, kept):
     errors = 0
     tree_untouched = False
     between_targets = any(
-        line.startswith("interrupted: ") and line.endswith(": not erased, the remaining paths were skipped")
+        line.startswith("interrupted: erased ") and line.endswith(" and the paths after it are untouched")
         for line in run.output.splitlines()
     )
     # an interrupt before anything in a path was changed ends with exit code 3 on the first path and
@@ -403,8 +406,9 @@ def validate(fixture, run, sig, scenario):
         require(not kept, "success left erase targets behind")
         if scenario == "wipe":
             total = re.search(
-                rf"^free space of {re.escape(str(fixture.root))} erased \(([0-9]+(?:\.[0-9]+)?) "
-                r"(bytes?|kib|mib|gib) written\)$", run.output, re.MULTILINE,
+                rf"^erased the free space of {re.escape(str(fixture.root))}: ([0-9]+(?:\.[0-9]+)?) "
+                r"(bytes?|kib|mib|gib) written(?: in [0-9a-z ]+)?; temporary files removed$",
+                run.output, re.MULTILINE,
             )
             require(total is not None, "wipe success diagnostic missing")
             unit = {"byte": 1, "bytes": 1, "kib": 1024, "mib": MIB, "gib": 1024 * MIB}[total[2]]
@@ -412,9 +416,9 @@ def validate(fixture, run, sig, scenario):
             require(written > 0 and written >= fixture.free_bytes - 2 * MIB,
                     "wipe success did not account for the fixture's free space")
         else:
-            target = (str(fixture.targets[0]) if len(fixture.targets) == 1
-                      else f"{len(fixture.targets)} targets")
-            require(f"erased {target}" in lines, "erase success diagnostic missing")
+            # the result counts what the question named: `erased 4 files (...)`, `erased 1 directory (...)`.
+            result = re.compile(r"^erased [0-9,]+ (file|files|directory|directories) \(")
+            require(any(result.match(line) for line in lines), "erase success diagnostic missing")
     elif run.code == 3:
         require(sig is not None and run.delivered and "nothing was erased" in lines,
                 "exit 3 without a delivered signal and abort diagnostic")
@@ -426,8 +430,7 @@ def validate(fixture, run, sig, scenario):
                           "the temporary files are removed")
             reported = diagnostic in lines
         else:
-            reported = any(line.startswith(f"interrupted: {target}: ")
-                           for target in fixture.targets for line in lines)
+            reported = any(line.startswith("interrupted: erased ") for line in lines)
         require(sig is not None and run.delivered and reported,
                 "exit 4 without a delivered signal and matching interrupt diagnostic")
         require(scenario == "wipe" or kept, "interrupt left no erase targets")

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use super::super::facts::Partition;
 use super::*;
@@ -81,7 +82,22 @@ fn a_hard_disk_card_has_its_facts_verdict_advice_and_not_checked() {
         device.question(),
         "erase 1 whole disk (2.0 tib)? type /dev/sdb to confirm [?]:"
     );
-    assert_eq!(device.erased(), "erased /dev/sdb (whole disk, 2.0 tib)");
+    assert_eq!(
+        text(&[device.erased(Duration::from_millis(400))]),
+        "erased /dev/sdb (whole disk, 2.0 tib)\n"
+    );
+    // the time the write took, and only the first word in color.
+    let env = Env {
+        utf8_locale: true,
+        ..Env::default()
+    };
+    assert_eq!(
+        crate::card::render(
+            &[device.erased(Duration::from_secs(4 * 3600 + 7 * 60))],
+            &Output::decide(ColorChoice::Always, &env, true, None)
+        ),
+        "\x1b[32merased\x1b[0m /dev/sdb (whole disk, 2.0 tib) in 4 h 7 min\n"
+    );
 }
 
 #[test]
@@ -174,8 +190,8 @@ fn a_partition_names_its_disk_and_the_question_names_a_partition() {
         "erase 1 partition (1.0 gib)? type /dev/sdb1 to confirm [?]:"
     );
     assert_eq!(
-        device.erased(),
-        "erased /dev/sdb1 (partition of /dev/sdb, 1.0 gib)"
+        text(&[device.erased(Duration::from_secs(11))]),
+        "erased /dev/sdb1 (partition of /dev/sdb, 1.0 gib) in 11 s\n"
     );
 }
 

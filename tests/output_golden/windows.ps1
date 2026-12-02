@@ -46,6 +46,12 @@ function Normalize-Text([string]$Value, [string]$Root) {
     return $Value.Replace("`r`n", "`n")
 }
 
+# the time a result line names (` in 11 s`, ` in 23 min 18 s`, ` in 2 h 5 min`) depends on the vm,
+# so it is left out of result lines, as on linux.
+function Remove-Elapsed([string]$Value) {
+    return $Value -creplace '(?m)^((?:\x1b\[32m)?erased(?:\x1b\[0m)? [^\n]*?) in [0-9]+ (?:h [0-9]+ min|min [0-9]+ s|s)(?![0-9A-Za-z])', '$1'
+}
+
 # whether the vm's volume reports flash decides this warning. the json and log cases record the
 # medium as captured; the warning is dropped from stderr like on linux and checked against that
 # medium instead, so it is optional but consistent within a case.
@@ -137,7 +143,7 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
         $arguments += @(Get-CaseArguments $Case $root $file $tree $log)
         $result = Invoke-Pipe $arguments
         $result.stdout = Normalize-Text $result.stdout $root
-        $result.stderr = Normalize-Text $result.stderr $root
+        $result.stderr = Remove-Elapsed (Normalize-Text $result.stderr $root)
         if ($Case -eq 'version') {
             # the corpus keeps the program name as printed and drops the release number.
             $result.stdout = $result.stdout -creplace ' [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\n\z', " <version>`n"

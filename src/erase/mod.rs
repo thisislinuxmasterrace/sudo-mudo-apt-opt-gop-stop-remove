@@ -46,7 +46,7 @@ pub(crate) use interrupt::{check_interrupted, interrupted};
 pub(crate) use mount::unescape_mountinfo;
 pub(crate) use mount::{MountTable, device, is_mount_boundary_in, link_count};
 pub(crate) use pattern::{PASS_LINE, fill};
-pub(crate) use report::take_tally;
+pub(crate) use report::{Tally, take_tally};
 #[cfg(unix)]
 pub use selected::Selected;
 #[cfg(all(unix, test))]
@@ -67,16 +67,49 @@ fn special_file() -> std::io::Error {
     .into_io_kind(std::io::ErrorKind::Unsupported)
 }
 
-/// prints the error of one entry inside a tree and records it for the json document.
+/// prints the error of one entry inside a tree and records it for the json document. an interrupt
+/// is recorded only: the run's `interrupted:` summary tells it once.
 fn entry_failed(path: &std::path::Path, err: &std::io::Error) {
-    let text = format!(
-        "{}: {}",
-        crate::ui::shown(path),
-        crate::ui::error_reason(err)
-    );
-    crate::ui::failure!("{text}");
+    let reason = crate::ui::error_reason(err);
+    let text = format!("{}: {reason}", crate::ui::shown(path));
     let code = crate::document::Code::of_io(err, crate::document::Code::Io);
     crate::document::error(code, Some(path), text);
+    note_error(err);
+    ENTRY_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if err.kind() != std::io::ErrorKind::Interrupted {
+        crate::ui::print_error(&crate::ui::error::Error::new(
+            crate::EXIT_INCOMPLETE,
+            crate::ui::error::Message::path(path).and_text(format!(": {reason}")),
+        ));
+    }
+}
+
+/// errors of entries inside trees so far: a target whose entries named their own errors needs no
+/// error line of its own.
+static ENTRY_ERRORS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn entry_errors() -> usize {
+    ENTRY_ERRORS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// set once the disk itself reported an error, so the summary can say to check its health.
+static DISK_ERROR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// records what the summary needs to know about a failed entry or target.
+pub(crate) fn note_error(err: &std::io::Error) {
+    #[cfg(unix)]
+    let disk = err.raw_os_error() == Some(libc::EIO);
+    // error_crc and error_io_device.
+    #[cfg(windows)]
+    let disk = matches!(err.raw_os_error(), Some(23 | 1117));
+    if disk {
+        DISK_ERROR.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// true when an entry failed with an i/o error of the disk itself.
+pub(crate) fn disk_error_seen() -> bool {
+    DISK_ERROR.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 thread_local! {
@@ -105,6 +138,17 @@ thread_local! {
 /// the change it announces, so a change is never missed.
 pub(crate) fn note_changed() {
     CHANGED.set(true);
+    CHANGED_ANY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// set by the first change of the process, for the progress thread, which cannot read the
+/// erase thread's own flag.
+static CHANGED_ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// true once the erase has changed anything: a signal after that stops a run with partial
+/// results, before it the run ends with nothing erased.
+pub(crate) fn changed_any() -> bool {
+    CHANGED_ANY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// false only when the erase on this thread is known to have changed nothing since the last call, so

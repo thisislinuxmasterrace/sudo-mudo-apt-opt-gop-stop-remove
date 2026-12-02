@@ -195,6 +195,8 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
             return;
         }
     };
+    // the spinner's count grows only here, so a check that hangs shows a count that stays.
+    crate::progress::counted();
 
     // refuse_hard_links is unix-only (root): on windows the link count is not read for it.
     if walk.refuse_hard_links && meta.is_file() && erase::link_count(path, &meta) > 1 {

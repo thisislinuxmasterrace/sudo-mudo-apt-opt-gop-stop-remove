@@ -263,7 +263,7 @@ function Invoke-Case([string]$Scenario, [string]$EventName, [int]$Iteration, [in
             if ((Get-Volume -DriveLetter $drive).SizeRemaining -lt ($freeBefore - 2MB)) {
                 throw 'free space was not restored after wipe'
             }
-            $match = [regex]::Match($output, 'free space of .+ erased \(([0-9]+(?:\.[0-9]+)?) (bytes?|kib|mib|gib) written\)')
+            $match = [regex]::Match($output, 'erased the free space of .+: ([0-9]+(?:\.[0-9]+)?) (bytes?|kib|mib|gib) written')
             if ($match.Success) {
                 $units = @{ byte = 1; bytes = 1; kib = 1KB; mib = 1MB; gib = 1GB }
                 $count = [double]::Parse($match.Groups[1].Value, [cultureinfo]::InvariantCulture)
@@ -294,7 +294,7 @@ function Invoke-Case([string]$Scenario, [string]$EventName, [int]$Iteration, [in
         if ($Scenario -eq 'log' -and ($outcome -notin @('aborted', 'console') -or
             $removed.Count -ne 0 -or (Test-Path -LiteralPath $log))) {
             $expectedErrors = if ($interruptMessage) {
-                [int]($output -notmatch 'not erased, the remaining paths were skipped')
+                [int]($output -notmatch 'and the paths after it are untouched')
             } elseif ($outcome -eq 'console') { -1 } else { 0 }
             Assert-Log $log $before $removed $expectedErrors ($outcome -eq 'console')
         }

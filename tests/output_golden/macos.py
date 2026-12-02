@@ -48,6 +48,18 @@ SNAPSHOT_REASON = re.compile(
 )
 
 
+# the time a result line names (` in 11 s`, ` in 23 min 18 s`, ` in 2 h 5 min`) depends on the
+# runner, so it is left out of result lines, as on linux.
+ELAPSED = re.compile(
+    r"(?m)^((?:\x1b\[32m)?erased(?:\x1b\[0m)? [^\n]*?)"
+    r" in [0-9]+ (?:h [0-9]+ min|min [0-9]+ s|s)(?![0-9A-Za-z])"
+)
+
+
+def without_times(text):
+    return ELAPSED.sub(r"\1", text)
+
+
 def strip_flash(text):
     """drop the flash warning lines, and the gap after a block that held nothing else."""
     stripped, count = FLASH.subn("", text)
@@ -236,7 +248,7 @@ def run_case(binary, sudo, case, quiet, env):
         def normalize(data):
             return data.decode("utf-8").replace(tmp, "<tmp>")
 
-        stdout, stderr = normalize(raw_stdout), normalize(raw_stderr)
+        stdout, stderr = normalize(raw_stdout), without_times(normalize(raw_stderr))
         if base == "wipe-dry":
             stdout = FREE_SPACE.sub(r"\1<size>", stdout)
         if base == "wipe-decline":

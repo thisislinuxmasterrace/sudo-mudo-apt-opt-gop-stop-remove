@@ -252,14 +252,17 @@ try {
         Show-Result $Name $result
         $stderr = $result.Stderr
         # the tree may be shown in another spelling than the temp path, so match its name only.
+        # the entry's error comes when it happens; the tree's kept line and the summary follow.
+        $failure = [regex]::Match($stderr, 'error: .*held\.bin: ')
         $kept = [regex]::Match($stderr, 'kept .*excluded-tree: 1 entry excluded by --exclude')
-        $failure = [regex]::Match($stderr, 'excluded-tree: 1 entry could not be erased')
-        $ordered = $kept.Success -and $failure.Success -and $failure.Index -gt $kept.Index
+        $summary = [regex]::Match($stderr, 'not finished: erased 0 of 2 entries')
+        $ordered = $failure.Success -and $kept.Success -and $summary.Success -and
+            $failure.Index -lt $kept.Index -and $kept.Index -lt $summary.Index
         $unchanged = (Get-Sha256 $keep) -eq $keepHash -and (Get-Sha256 $held) -eq $heldHash
         if ($result.ExitCode -eq 4 -and $ordered -and $unchanged) {
-            Add-Result $Name 'PASS' 'exit 4, kept line before the failure line, both files unchanged'
+            Add-Result $Name 'PASS' 'exit 4, the error, the kept line and the summary in order, both files unchanged'
         } else {
-            Add-Result $Name 'FAIL' "exit $($result.ExitCode), kept line before failure: $ordered, files unchanged: $unchanged"
+            Add-Result $Name 'FAIL' "exit $($result.ExitCode), error, kept line and summary in order: $ordered, files unchanged: $unchanged"
         }
     }
 }

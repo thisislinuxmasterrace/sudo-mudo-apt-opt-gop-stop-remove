@@ -4,17 +4,16 @@ every flag, exit code and file format. `sudo mudo apt opt gop stop remove --help
 
 ## flags
 
-usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
+usage: `sudo mudo apt opt gop stop remove [options] <path>...` to erase files and trees, `sudo mudo apt opt gop stop remove free-space [options] <dir>` to erase [free space](free-space.md). a mode word counts only as the first word after `remove`; a file with that name is written `./free-space` or after `--`.
 
 | flag | default | meaning |
 | --- | --- | --- |
-| `[PATHS]...` | | files to erase; directories need `-r`. required unless `--wipe-free` or `--files-from` is given. a block device switches the run to [device erase](devices.md) |
+| `[PATHS]...` | | files to erase; directories need `-r`. required unless `--files-from` is given. a block device switches the run to [device erase](devices.md) |
 | `-r`, `--recursive` | off | erase directories and their contents |
 | `--exclude <GLOB>` | | skip matching entries inside `-r` trees. repeatable. needs `-r`. see [exclude globs](#exclude-globs) |
 | `--files-from <FILE>` | | read more paths from `FILE`, one per line. `-` is stdin |
 | `-0`, `--null` | off | with `--files-from`: entries are separated by nul bytes |
-| `--wipe-free <DIR>` | | erase the free space of the filesystem holding `DIR` instead of files. see [wipe-free](wipe-free.md) |
-| `-n`, `--dry-run` | off | print the [card](usage.md#before-anything-is-erased) on stdout and change nothing. wins over `-y` without an error. before 0.4 `-n` counted passes: in `-n 3 file`, `3` is now a path, and when it is missing the error adds `note: -n now means --dry-run; --passes was removed in 0.4`. the same note follows `devices cannot be mixed with files` for `-n 3 /dev/sdb` and clap's conflict for `--wipe-free <dir> -n 3` |
+| `-n`, `--dry-run` | off | print the [card](usage.md#before-anything-is-erased) on stdout and change nothing. wins over `-y` without an error. before 0.4 `-n` counted passes: in `-n 3 file`, `3` is now a path, and when it is missing the error adds `note: -n now means --dry-run; --passes was removed in 0.4`. the same note follows `devices cannot be mixed with files` for `-n 3 /dev/sdb` and the extra argument of `free-space -n 3 <dir>` |
 | `--json` | off | print one json document on stdout for every outcome, errors included. see [json document](#json-document) |
 | `--read-back` | off | read each file back after writing; a file whose bytes differ is kept. see [guarantees and limits](guarantees-and-limits.md#what---read-back-proves) |
 | `--log <FILE>` | | record every erased object as json lines. the file must not exist. see [log format](#log-format) |
@@ -22,14 +21,14 @@ usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
 | `-f`, `--force` | off | same as `-y` |
 | `--i-know-what-i-am-doing` | off | allow protected system paths, hard-linked files under root and some [device refusals](devices.md#refusals). a warning is printed every time. `-y` does not imply it |
 | `--kill-holders` | off | close the programs that hold a locked file. windows only; elsewhere exit code 2 |
-| `-v`, `--verbose` | off | add the details that `?` shows at the question to the card: every copy with its commands, the facts of each volume, what reaches the old blocks, everything not checked. also print the pass line (`pass 1/1: random`) before each file is written, and name each entry once it is done: `erased <path> (<size>)` for a file, `removed <path>` for a directory or a link; on a terminal these lines go above the progress bar. with `--wipe-free -n`, describe the volume that would be filled, see [wipe-free](wipe-free.md#advice); for a device, every fact read and how the drive's own erase commands work, see [devices](devices.md#the-card) |
+| `-v`, `--verbose` | off | add the details that `?` shows at the question to the card: every copy with its commands, the facts of each volume, what reaches the old blocks, everything not checked. also print the pass line (`pass 1/1: random`) before each file is written, and name each entry once it is done: `erased <path> (<size>)` for a file, `removed <path>` for a directory or a link; on a terminal these lines go above the progress bar. with `free-space -n`, describe the volume that would be filled, see [free-space](free-space.md#advice); for a device, every fact read and how the drive's own erase commands work, see [devices](devices.md#the-card) |
 | `-q`, `--quiet` | off | no spinner, progress bar, progress lines or result line, and no card with `-y`; errors, the copies left (`warning: <path>: still there: ...`) and one `not checked:` line still print. the card and the question stay when there is a question, and a dry run prints its whole card |
 | `-h`, `--help` | | print help (`-h` short, `--help` long) |
 | `-V`, `--version` | | print the version |
 
 every erase writes one pass of random data. more passes reach nothing that one pass misses, so 0.4 has no pass count.
 
-combinations that are argument errors (exit code 2): `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-y` (unless `-n`), and `--wipe-free` together with paths, `--files-from`, `--exclude`, `--log` or `--read-back`. a run that would ask its question (no `-y`, no `-n`) when stdin or stderr is not a terminal is a usage error too.
+combinations that are argument errors (exit code 2): `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-y` (unless `-n`), an option of erasing paths given to `free-space` (`error: --read-back works only when erasing files`), and the reserved word `vault` (`error: vault is planned and not part of 0.4`). a run that would ask its question (no `-y`, no `-n`) when stdin or stderr is not a terminal is a usage error too.
 
 ### removed options
 
@@ -40,7 +39,8 @@ these options of earlier versions are gone. they stay hidden through 0.4.x and e
 | `--passes <N>` | `error: --passes was removed in 0.4` / `note: one pass of random data is written; more passes reach nothing it misses` |
 | `--zero` | `error: --zero was removed in 0.4` / `note: the final bytes are random` |
 | `--verify` | `error: --verify was renamed in 0.4` / `help: --read-back` |
-| `--explain` | `error: --explain was removed in 0.4: every preview shows the verdict and copies` / `help: sudo mudo apt opt gop stop remove -n -v <paths>`; also with `--wipe-free`, whose description is now `-n -v` |
+| `--explain` | `error: --explain was removed in 0.4: every preview shows the verdict and copies` / `help: sudo mudo apt opt gop stop remove -n -v <paths>`; also before `--wipe-free`, whose description is now `free-space -n -v` |
+| `--wipe-free` | `error: --wipe-free was replaced in 0.4` / `help: sudo mudo apt opt gop stop remove free-space <dir>` |
 
 ## exit codes
 
@@ -48,11 +48,11 @@ each code has one meaning in every mode. the checks run in this order: sudo (1),
 
 | code | meaning |
 | --- | --- |
-| 0 | done: everything was erased; a dry run (also with `--json` or `-v`); `--wipe-free` finished; `--help` or `--version`; directories kept because of `--exclude`, also `nothing to erase` when `--exclude` keeps every entry |
-| 1 | stopped, nothing changed: no sudo; a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--read-back` or `-r` on a device, `--wipe-free` on a file or on a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given, a log that could not be created or take its `start` record or the first target's record after the answer |
+| 0 | done: everything was erased; a dry run (also with `--json` or `-v`); `free-space` finished; `--help` or `--version`; directories kept because of `--exclude`, also `nothing to erase` when `--exclude` keeps every entry |
+| 1 | stopped, nothing changed: no sudo; a missing path, a directory without `-r`, a protected path, a special file, a mount point given as a target, a hard-linked file under root given as a path, a device refusal, `--read-back` or `-r` on a device, `free-space` on a file, a protected directory, a filesystem root or a tmpfs, ramfs, network, fuse or unrecognized filesystem, a log that exists or lies inside the tree, an unreadable `--files-from` file, an empty list when no other path is given, a log that could not be created or take its `start` record or the first target's record after the answer |
 | 2 | bad usage, found before any change: an unknown flag, a [removed option](#removed-options), a wrong command word, no paths, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows, a question that cannot be asked because stdin or stderr is not a terminal (for a device on linux also with `-f`, and the help says to run it from a terminal instead of adding `-y`) |
-| 3 | not confirmed, nothing changed: an answer other than `y`, `yes` or `?`, end of input (`nothing was erased (no answer)`), a wrong name or entry count for a large run or a wrong device path, the same for `--wipe-free`; a signal at the question or before anything is changed, `-y` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
-| 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-y` leaving a locked file), a declined windows question after something was changed, a log record could not be written once the log was started, a `--read-back` mismatch, a file that changed size during the overwrite (kept under its name), `--wipe-free` wrote nothing, failed or stopped because the fill wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
+| 3 | not confirmed, nothing changed: an answer other than `y`, `yes` or `?`, end of input (`nothing was erased (no answer)`), a wrong name or entry count for a large run or a wrong device path, the same for `free-space`; a signal at the question or before anything is changed, `-y` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
+| 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-y` leaving a locked file), a declined windows question after something was changed, a log record could not be written once the log was started, a `--read-back` mismatch, a file that changed size during the overwrite (kept under its name), `free-space` failed or stopped because the fill wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
 | 130 | a second ctrl+c, sigterm or sighup: the tool prints `quit at once: ...` and exits at once without restoring the name of the file being erased |
 
 other codes are not used now; treat an unknown code as a failure.
@@ -101,8 +101,9 @@ with `-y` there is no question, so code 3 comes only from a signal before the fi
 | `time` | utc, rfc 3339, whole seconds, as in every record but `target` |
 | `run_id` | 128 random bits in lowercase hex, new for every run |
 | `tool_version` | the program version |
-| `mode` | `erase` or `device`, as in the json document |
+| `mode` | `erase`, `free_space` or `device`, as in the json document |
 | `read_back` | whether `--read-back` was given |
+| `volume` | `free-space` only: the directory whose filesystem is filled |
 | `paths` | the targets in the order they are erased, as given; names that are not utf-8 are written with replacement characters (their `target` and `entry` records carry `path_bytes`) |
 
 `target` repeats the target of the [json document](#json-document) without its `result`: `path`, `kind`, `counts`, `coverage`, `hard_linked`, `verdict`, `facts`, `copies`, `not_checked` and `could_not_check` for a file or tree, `path`, `kind` (`device` or `partition`) and `counts.bytes` for a device. the target is assessed once, before the question, from the same pass as the document, so `--log` alone also runs the git and snapshot queries that `--json` runs. it is written right before the target's entries, so a target that the run never reached has no record; `start` still names it.
@@ -127,6 +128,7 @@ with `-y` there is no question, so code 3 comes only from a signal before the fi
 | --- | --- |
 | `outcome`, `exit_code` | as in the json document |
 | `erased`, `removed`, `kept`, `failed` | the entries above by `result`: `kept` counts kept and skipped entries, `failed` failed and refused ones |
+| `written` | `free-space` only, instead of the counts: the bytes the fill wrote, `null` when it was interrupted or failed. a `free-space` log has no `target` or `entry` records |
 
 an entry records what was done, not what an overwrite reached: the target's `verdict`, `copies` and `not_checked` say that. an internal hard-link name records `removed` and does not claim that the remaining name was overwritten. a macos dataless file records `removed` with `cloud_placeholder`: nothing was overwritten and the cloud copy is not erased. see [assessments](guarantees-and-limits.md#assessments).
 
@@ -155,7 +157,7 @@ the human errors on stderr are the same with and without `--json`. when the run 
 | key | value |
 | --- | --- |
 | `tool_version` | the program version |
-| `mode` | `erase`, `free_space` (`--wipe-free`), `device` (a disk or partition: erased on linux, refused by its name on macos and windows; also devices mixed with files and a link to a device, both refused), `version`, or `none` for an error before the mode is known (sudo, the command words, the arguments) |
+| `mode` | `erase`, `free_space` (`free-space`), `device` (a disk or partition: erased on linux, refused by its name on macos and windows; also devices mixed with files and a link to a device, both refused), `version`, or `none` for an error before the mode is known (sudo, the command words, the arguments) |
 | `dry_run` | whether nothing was meant to change |
 | `outcome` | from the exit code: `previewed` (0, dry run), `done` (0), `refused` (1), `usage_error` (2), `declined` (3), `incomplete` (4) or `interrupted` (4 after a signal) |
 | `exit_code` | the exit code of the process |
@@ -215,7 +217,7 @@ the refusals of a file or tree target follow the `error:` / `note:` / `help:` sh
 | `is_directory` | `<path> is a directory` | `help: sudo mudo apt opt gop stop remove -r <path as given>` |
 | `filesystem_root` | `/ is a filesystem root`, or `<path> names '.' or '..'` | `note: no option allows erasing a root, '.' or '..'` |
 | `hard_link` | `<path> has N other names (hard links)` | `note: erasing the contents empties every name; as root this is done only when every name is inside the same erased tree`, `help: add --i-know-what-i-am-doing to erase it anyway` |
-| `mount_point` | `<path> is a mount point (another filesystem starts here)` | `help: erase what is inside it, or its free space:` and the `--wipe-free` command |
+| `mount_point` | `<path> is a mount point (another filesystem starts here)` | `help: erase what is inside it, or its free space:` and the `free-space` command |
 
 ## progress
 

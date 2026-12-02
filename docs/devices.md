@@ -67,7 +67,7 @@ every refusal has the `error:`, `note:`, `help:` shape and ends with `nothing wa
   error: /dev/sdb1 is a partition of /dev/sdb, mounted at /mnt/usb
     note: firmware commands erase the whole drive, including other partitions
     help: erase its files, or its free space:
-      sudo mudo apt opt gop stop remove --wipe-free /mnt/usb
+      sudo mudo apt opt gop stop remove free-space /mnt/usb
   ```
 - is used as swap.
 - has holders (sysfs `holders`: device-mapper, md or lvm on top of it).

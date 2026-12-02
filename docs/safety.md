@@ -20,19 +20,19 @@ on windows, reparse points that are not recognized as symbolic links or junction
 
 ## protected locations
 
-refused for erase and for `--wipe-free`:
+refused for erase and for `free-space`:
 
 - unix: `/bin`, `/sbin`, `/usr`, `/etc`, `/boot`, `/lib`, `/lib64`, `/dev`, `/proc`, `/sys`, `/System`, `/Library`, also under their resolved paths (`/private/etc` on macos), and everything inside them.
 - windows: the system folders, read from `SystemRoot`, `ProgramFiles` and `SystemDrive`.
-- the root of a filesystem on windows; on unix only `/`. other unix mount points are refused as erase targets [because they are mount points](#mount-points), and `--wipe-free` accepts them.
+- the root of a filesystem on windows; on unix only `/`. other unix mount points are refused as erase targets [because they are mount points](#mount-points), and `free-space` accepts them.
 
 `/var`, `/opt`, `/Volumes` and `/private` are refused as directories only: files inside them can be erased, so volumes under `/Volumes` and `/private/tmp` stay usable.
 
-for erase only, on unix, `/home`, `/Users`, `/root`, `/srv`, `/mnt`, `/media` and `/run` are refused as exact targets (their contents stay erasable), and `/efi` with everything inside it; on windows, `%SystemDrive%\Users`. `--wipe-free` is not affected.
+for erase only, on unix, `/home`, `/Users`, `/root`, `/srv`, `/mnt`, `/media` and `/run` are refused as exact targets (their contents stay erasable), and `/efi` with everything inside it; on windows, `%SystemDrive%\Users`. `free-space` is not affected.
 
 on unix a directory is compared by device and inode with the protected ones and their ancestors, not by spelling. `/USR/bin` on a case-insensitive macos volume is `/usr/bin`, and a bind mount of `/usr` at `~/x` is refused too. windows compares the volume and file index the same way, so `\\localhost\C$\Windows\System32` is refused like `C:\Windows\System32`. an ancestor that cannot be opened refuses the target on unix and is skipped on windows.
 
-the home directory (`$HOME` or the passwd entry on unix, `%USERPROFILE%` on windows) is refused for erase as a directory; files inside it can be erased. both platforms also protect the invoking sudo account's home. unix resolves it before argument parsing, even when sudo resets `$HOME` to root's home. windows reads the profile of the process that started `sudo.exe` from its token when the invocation check runs; if that fails, only `%USERPROFILE%` is protected. `--wipe-free` does not refuse home, because it changes no existing files.
+the home directory (`$HOME` or the passwd entry on unix, `%USERPROFILE%` on windows) is refused for erase as a directory; files inside it can be erased. both platforms also protect the invoking sudo account's home. unix resolves it before argument parsing, even when sudo resets `$HOME` to root's home. windows reads the profile of the process that started `sudo.exe` from its token when the invocation check runs; if that fails, only `%USERPROFILE%` is protected. `free-space` does not refuse home, because it changes no existing files.
 
 recursive erasure also refuses protected directories found below a target, including home. that directory and its contents stay intact; other selected entries may already be erased, and the run returns code 4. `-y` does not bypass this check; the protected-path override still applies. on windows each directory the walk enters is compared by volume and file index with the system folders and the home directories, so a recursive erase that reaches a home keeps it. a directory that is a reparse point is refused instead of listed. other accounts' profiles are protected only through `%SystemDrive%\Users` itself.
 

@@ -66,7 +66,7 @@ before the question the tool shows the copies it found nearby (git, editor backu
 
 - [usage](docs/usage.md): confirmation, scripts, interrupts and windows locks
 - [reference](docs/reference.md): flags, exit codes and json formats
-- [free-space wiping](docs/wipe-free.md) and [linux devices](docs/devices.md)
+- [free-space wiping](docs/free-space.md) and [linux devices](docs/devices.md)
 - [all documentation](docs/README.md), including build and contribution notes
 
 [mit license](LICENSE).

@@ -13,7 +13,7 @@
 | network or remote storage | server-side copies and snapshots |
 | cloud placeholders and sync services | the provider's copy, its versions and its trash |
 
-the tool warns about copy-on-write, network, fuse and unknown filesystems. overlay, f2fs, nilfs2 and ubifs count as copy-on-write or log-structured (on overlay the lower layer's copy is never overwritten; lower-layer directories are covered in [safety](safety.md#paths-and-symlinks)). tmpfs and ramfs are memory: old pages may sit in swap. for a symlink the warnings describe the filesystem that holds the link. flash warnings need a device the system reports as flash (see [assessments](#assessments)); no warning does not establish safe media. a file erase continues; [free-space wiping](wipe-free.md) refuses memory, network, fuse and unknown filesystems.
+the tool warns about copy-on-write, network, fuse and unknown filesystems. overlay, f2fs, nilfs2 and ubifs count as copy-on-write or log-structured (on overlay the lower layer's copy is never overwritten; lower-layer directories are covered in [safety](safety.md#paths-and-symlinks)). tmpfs and ramfs are memory: old pages may sit in swap. for a symlink the warnings describe the filesystem that holds the link. flash warnings need a device the system reports as flash (see [assessments](#assessments)); no warning does not establish safe media. a file erase continues; [free-space wiping](free-space.md) refuses memory, network, fuse and unknown filesystems.
 
 cloud placeholders are read from metadata without reading the file's data, with one warning per run. on macos a dataless file has no local data: only its name is removed. downloads are turned off while it is opened, so nothing is downloaded; when they cannot be turned off, the file is kept with an error. on windows a file marked offline or recall on access is overwritten, and opening it may download it first; cloud-provider files are reparse points and stay refused. the provider keeps its copy either way. a missing flag does not prove the data is local.
 
@@ -65,7 +65,7 @@ the verdict, snapshots and checks that gave no answer never make the question sa
 
 the bytes come from a per-file random seed held in memory; the generator is not cryptographic. a sparse-file read-back reads the whole logical length, including holes. linux requests a cache drop with `posix_fadvise(DONTNEED)`; macos does not drop the cache.
 
-a mismatch (`read-back found different bytes`) keeps the file under its name and returns exit 4; other paths continue. the read-back adds the owner's read permission, which a kept file retains. it is refused for devices (exit 1), conflicts with `--wipe-free` (exit 2), and is ignored in a dry run. it was called `--verify` before 0.4; that name now stops with exit code 2 and `help: --read-back`.
+a mismatch (`read-back found different bytes`) keeps the file under its name and returns exit 4; other paths continue. the read-back adds the owner's read permission, which a kept file retains. it is refused for devices (exit 1), is an argument error with `free-space` (exit 2), and is ignored in a dry run. it was called `--verify` before 0.4; that name now stops with exit code 2 and `help: --read-back`.
 
 ## other limits
 

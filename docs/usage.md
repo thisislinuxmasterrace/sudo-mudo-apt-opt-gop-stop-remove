@@ -102,7 +102,7 @@ find build -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -n --json -
 find build -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -y -0 --files-from -
 ```
 
-for unused volume space, see [wipe-free](wipe-free.md). a [log](reference.md#log-format) is a record, not proof of erasure.
+for unused volume space, see [free-space](free-space.md). a [log](reference.md#log-format) is a record, not proof of erasure.
 
 ## in scripts
 

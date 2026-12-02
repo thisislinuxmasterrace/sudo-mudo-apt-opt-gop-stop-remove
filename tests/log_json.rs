@@ -352,7 +352,10 @@ fn log_write_failure_stops_the_erase_with_exit_four() {
     let log = dir.path().join("erase.log");
 
     // room for the start and target records and a few entries, not for all forty.
-    let out = run_with_file_limit(8, &["-r", "-y", "--log", path_str(&log), path_str(&tree)]);
+    let out = run_with_file_limit(
+        4096,
+        &["-r", "-y", "--log", path_str(&log), path_str(&tree)],
+    );
 
     assert_exit(&out, 4);
     assert!(String::from_utf8_lossy(&out.stderr).contains("could not write the log"));
@@ -372,7 +375,7 @@ fn log_write_failure_stops_the_erase_with_exit_four() {
 fn a_log_without_room_for_its_start_stops_with_nothing_erased() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("erase.log");
-    // a path longer than one block makes the start record too long to write.
+    // a path longer than 1024 bytes makes the start record too long to write.
     let mut deep = dir.path().to_path_buf();
     for _ in 0..6 {
         deep.push("x".repeat(200));
@@ -380,7 +383,7 @@ fn a_log_without_room_for_its_start_stops_with_nothing_erased() {
     fs::create_dir_all(&deep).unwrap();
     let target = write_file(&deep, "data");
 
-    let out = run_with_file_limit(1, &["-y", "--log", path_str(&log), path_str(&target)]);
+    let out = run_with_file_limit(1024, &["-y", "--log", path_str(&log), path_str(&target)]);
 
     assert_exit(&out, 1);
     assert_eq!(fs::read(&target).unwrap(), b"sensitive data");

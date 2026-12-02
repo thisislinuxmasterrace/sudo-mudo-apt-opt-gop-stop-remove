@@ -321,7 +321,7 @@ fn a_log_that_cannot_be_written_is_an_error_of_the_document() {
 
     // room for the start and target records and a few entries, not for all forty.
     let out = run_with_file_limit(
-        8,
+        4096,
         &["-rf", "--json", "--log", path_str(&log), path_str(&tree)],
     );
 
@@ -341,11 +341,15 @@ fn a_log_that_cannot_take_the_first_target_stops_with_nothing_changed() {
     use std::fs;
 
     let dir = tempfile::tempdir().unwrap();
-    let tree = make_tree(dir.path(), "tree", 3);
+    // a long name makes the target record too long for what the start record leaves of 1024 bytes:
+    // each record holds the path once, the target record adds its facts.
+    let tree = make_tree(dir.path(), &"t".repeat(250), 3);
     let log = dir.path().join("erase.log");
 
-    let out =
-        run_with_one_block_file_limit(&["-rf", "--json", "--log", path_str(&log), path_str(&tree)]);
+    let out = run_with_file_limit(
+        1024,
+        &["-rf", "--json", "--log", path_str(&log), path_str(&tree)],
+    );
 
     assert_exit(&out, 1);
     assert_eq!(fs::read_dir(&tree).unwrap().count(), 3);

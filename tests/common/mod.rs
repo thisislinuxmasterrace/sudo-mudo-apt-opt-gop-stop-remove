@@ -184,23 +184,28 @@ pub fn log_records_of(path: &Path, kind: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// runs the binary with a file size limit of one block, so a log that grows past it cannot be written.
-/// SIGXFSZ is ignored first, so the failed write is an error and does not end the process.
+/// runs the binary with a file size limit of `bytes`, a multiple of 1024, so a log that grows past it
+/// cannot be written. SIGXFSZ is ignored first, so the failed write is an error and does not end the
+/// process. the block of `ulimit -f` is 512 bytes in dash and 1024 in the `sh` of macos, so the shell
+/// first measures its own block by writing past one.
 #[cfg(unix)]
-pub fn run_with_one_block_file_limit(args: &[&str]) -> Output {
-    run_with_file_limit(1, args)
-}
-
-/// like `run_with_one_block_file_limit`, with a limit of `blocks` blocks of the shell's `ulimit`.
-#[cfg(unix)]
-pub fn run_with_file_limit(blocks: u32, args: &[&str]) -> Output {
+pub fn run_with_file_limit(bytes: u32, args: &[&str]) -> Output {
+    assert!(
+        bytes.is_multiple_of(1024),
+        "{bytes} is not a multiple of 1024"
+    );
+    let probe = tempfile::tempdir().unwrap();
     Command::new("sudo")
         .args(["-n", "sh"])
         .arg("-c")
         .arg(format!(
-            "trap '' XFSZ; ulimit -f {blocks} && exec \"$0\" apt opt gop stop remove \"$@\""
+            "trap '' XFSZ; probe=$1; shift; \
+             (ulimit -f 1; head -c 2048 /dev/zero > \"$probe\") 2>/dev/null; \
+             block=$(wc -c < \"$probe\"); \
+             ulimit -f $(({bytes} / block)) && exec \"$0\" apt opt gop stop remove \"$@\""
         ))
         .arg(BIN)
+        .arg(probe.path().join("block"))
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

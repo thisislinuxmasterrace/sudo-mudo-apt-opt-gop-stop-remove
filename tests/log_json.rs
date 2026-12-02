@@ -375,18 +375,20 @@ fn log_write_failure_stops_the_erase_with_exit_four() {
 fn a_log_without_room_for_its_start_stops_with_nothing_erased() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("erase.log");
-    // a path longer than 1024 bytes makes the start record too long to write.
-    let mut deep = dir.path().to_path_buf();
-    for _ in 0..6 {
-        deep.push("x".repeat(200));
-    }
-    fs::create_dir_all(&deep).unwrap();
-    let target = write_file(&deep, "data");
+    // the start record lists every path: five long names make it longer than 1024 bytes, while
+    // each path stays under the 1024 bytes macos allows for one path.
+    let targets: Vec<PathBuf> = (0..5)
+        .map(|index| write_file(dir.path(), &format!("{index}{}", "x".repeat(200))))
+        .collect();
+    let mut args = vec!["-y", "--log", path_str(&log)];
+    args.extend(targets.iter().map(|target| path_str(target)));
 
-    let out = run_with_file_limit(1024, &["-y", "--log", path_str(&log), path_str(&target)]);
+    let out = run_with_file_limit(1024, &args);
 
     assert_exit(&out, 1);
-    assert_eq!(fs::read(&target).unwrap(), b"sensitive data");
+    for target in &targets {
+        assert_eq!(fs::read(target).unwrap(), b"sensitive data");
+    }
     assert!(!log.exists());
     assert!(String::from_utf8_lossy(&out.stderr).contains("could not write the log"));
 }

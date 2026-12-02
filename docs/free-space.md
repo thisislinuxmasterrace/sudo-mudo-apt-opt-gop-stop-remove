@@ -3,9 +3,9 @@
 `free-space <dir>` overwrites the free blocks of the filesystem that holds `<dir>`, so data deleted earlier is harder to recover from unused space. it does not touch any existing file. before 0.4 this was `--wipe-free <dir>`, which is now an argument error that names the new command.
 
 ```sh
-sudo mudo apt opt gop stop remove free-space -n /home      # shows the space it would fill
-sudo mudo apt opt gop stop remove free-space -n -v /home   # advice about the volume, writes nothing
-sudo mudo apt opt gop stop remove free-space /home         # asks, then fills it once with random data
+sudo mudo apt opt gop stop remove free-space -n /home      # shows the card: the space and what a fill meets
+sudo mudo apt opt gop stop remove free-space -n -v /home   # the card with its details, writes nothing
+sudo mudo apt opt gop stop remove free-space /home         # shows the card, asks, then fills once with random data
 ```
 
 `free-space` is a mode only as the first word after `remove`. a file named `free-space` is written `./free-space` or put after `--`; when such a file exists in the current directory, the mode prints `note: ./free-space exists; to erase that file, write ./free-space`. the word `vault` is reserved for a planned mode and is an argument error in 0.4.
@@ -18,14 +18,33 @@ one pass of random data fills temporary files until the volume is full, then rem
 - free-space wiping does not reach names and metadata: directory entries and journal records of deleted files may keep their names.
 - the selected directory is kept open before confirmation, on unix and windows, and fill files are created relative to it; windows also measures the free space through it. changing the path or its symlinks cannot redirect the fill. on unix, protection and filesystem checks use the open directory again before creating each file.
 - a disk quota or a failed flush ends the run with exit code 4; only a full volume ends the fill normally.
-- displayed space estimates and warnings are path-based observations, not an atomic snapshot of the retained directory.
-- the dry run and the prompt show the free space. the run is root, so blocks reserved for root (ext4 reserves 5% by default) are filled too and the shown figure includes them. if nothing could be written and the temporary files are gone, nothing changed: the run ends with an error and exit code 1.
+- the free space is measured through the retained directory; the other facts of the card are path-based observations, not an atomic snapshot of it.
+- the card and the question show the free space. the run is root, so blocks reserved for root (ext4 reserves 5% by default) are filled too and the shown figure includes them. if nothing could be written and the temporary files are gone, nothing changed: the run ends with an error and exit code 1.
 - other programs writing to the volume may fail while it is full. on large disks this takes a long time. `-v` prints a line for every gigabyte written and the total. a [progress bar](reference.md#progress) labelled `erasing free space` counts against the free space measured before the question; without a terminal a long fill prints a line at each tenth. a finished fill ends with `erased the free space of <dir>: <size> written in <time>; temporary files removed`. `-q` leaves out the bar and that line.
-- the prompt is skipped with `-y`. ctrl+c, sigterm or sighup stops the fill, removes the temporary files and ends with exit code 4.
+- `-y` skips the question, not the card; `-q` with `-y` leaves the card out too. ctrl+c, sigterm or sighup stops the fill, removes the temporary files and ends with exit code 4.
 
-## advice
+## the card
 
-`free-space -n -v` is a dry run that also describes the volume that would be filled (before 0.4 this was `--explain --wipe-free`): the filesystem and how it writes (copy-on-write, log-structured, ext3/ext4 journal mode when the mount options name it), the storage medium, trim on flash storage, encryption (dm-crypt, ecryptfs, and filevault or bitlocker when they are reported on), local snapshots on macos and shadow copies on windows, and blocks reserved for root. it then says what a fill cannot reach there. it writes nothing and asks nothing, also with `-f`, and the refusals below still apply. read-only `btrfs`, `zfs`, `diskutil`, `tmutil` and windows management queries may run; what they cannot tell stays unknown.
+before anything is written, the run shows one card: on stdout for a dry run, on stderr before the question or with `-y`. with `--json` and `-n` or `-y` only the document is printed.
+
+```
+  free space of /home  212.0 gib
+    · ext4 on /dev/sda2, including 9.8 gib reserved for root
+    · /home stays full while this runs: programs writing to it may fail
+
+  · the fill writes free blocks in place: reported rotational, ext4
+  not checked: blocks held by open files, backup tools, swap
+
+erase the free space of /home (212.0 gib)? [y/N/?]
+```
+
+- the first line names the directory (a relative one made absolute, links kept as written) and its free space. the facts under it say which filesystem gets filled and where it lives (the device on linux, the mount point on macos, the drive on windows) with the blocks reserved for root, that the volume runs full, and how many snapshots hold blocks that are not free space (`6 local snapshots hold blocks that are not free space`; btrfs and zfs snapshots of the subvolume or dataset on linux, shadow copies on windows).
+- the verdict judges the fill by the levels of an [assessment](guarantees-and-limits.md#assessments), and none of them is positive: `· the fill writes free blocks in place` only on linux, for a filesystem that writes in place on a disk that reports itself rotational, with no lvm or other layer below; `! the fill may miss old blocks: ssd keeps spare blocks it does not expose`; `! the fill will not reach old blocks: apfs is copy-on-write` (also btrfs, zfs and the other copy-on-write and log-structured filesystems, and an overlay, which fills its upper layer only); `? cannot tell if the fill reaches old blocks` when the disk does not report its type, under lvm (`lvm volume; its snapshots are not checked`) or another device layer. random data does not compress, so filesystem compression does not change the verdict. volume encryption that is on is named at the end: `(luks encrypts them)`.
+- `not checked:` names the blocks that open files hold, backup tools and swap (linux), the trash (macos) or the recycle bin (windows), with a snapshot count that could not be read first.
+- the question names the directory and the space, `erase the free space of /home (212.0 gib)? [y/N/?]`. only `y` or `yes` starts the fill, whatever its size; `?` prints the details and asks again. a dry run with `--log` adds `--log is not written in a dry run`.
+- `-v`, and `?` at the question, add the details: the facts again, the commands that list the snapshots, a dim line with the filesystem, mount, medium, compression and encryption, what reaches the old blocks for the verdict's reason (the drive's own erase or destroying the key on an ssd, with `sudo fstrim -v <mount>` or `Optimize-Volume -DriveLetter <letter> -ReTrim` to run after the fill; deleting the snapshots first on copy-on-write; `sudo lvs` under lvm; the command that shows what the disk reports when its type is unknown), what filevault or bitlocker turned on later leaves in free blocks, and everything not checked, including what a fill never reaches: names and metadata of deleted files, the filesystem journal, spare blocks inside the drive and hibernation.
+
+the facts come from read-only lookups: sysfs and the mount table on linux, with `btrfs` or `zfs` for their snapshots, `diskutil` and `tmutil` on macos, and one powershell process for shadow copies and bitlocker on windows. what they cannot tell stays unknown. a dry run writes nothing and asks nothing, also with `-y`, and the refusals below still apply.
 
 ## what it refuses
 
@@ -40,10 +59,10 @@ nothing was erased
 - protected locations and the filesystem root (`/` on unix): the fill puts temporary files in the directory, so another directory on the same filesystem is named instead. no option lifts this; `--i-know-what-i-am-doing` is an option of erasing paths and an argument error here. see [safety](safety.md#protected-locations). the home directory and other mount points are not refused.
 - a path that is not a directory.
 - tmpfs and ramfs, which have no disk blocks to erase.
-- network filesystems and remote drives, whose free space belongs to the server and other users; any fuse mount, where the program behind it decides where the data goes; any filesystem type the tool does not recognize or cannot read. a plain erase only warns about these types.
+- network filesystems and remote drives, whose free space belongs to the server and other users; any fuse mount, where the program behind it decides where the data goes; any filesystem type the tool does not recognize or cannot read. an erase of files names these types in its verdict instead.
 - bsd systems: the filesystem type is not determined there, so `free-space` is refused.
 
-copy-on-write and log-structured filesystems (apfs, btrfs, zfs, refs, bcachefs, overlay, f2fs, nilfs2, ubifs) are allowed with a warning.
+copy-on-write and log-structured filesystems (apfs, btrfs, zfs, refs, bcachefs, overlay, f2fs, nilfs2, ubifs) are allowed; the card's verdict says that the fill will not reach their old blocks.
 
 ## limits
 

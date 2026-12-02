@@ -76,6 +76,13 @@ fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
 /// drops `.` components, so `./a` and `a` are the same path. a path made only of `.` stays `.`,
 /// while the empty path stays empty: it must be refused, not turned into the current directory.
 pub fn normalize(path: &Path) -> PathBuf {
+    // a windows device path such as `\\.\PhysicalDrive0` stays as given: its components add an
+    // implicit root, and `\\.\PhysicalDrive0\` names something else.
+    if let Some(Component::Prefix(prefix)) = path.components().next()
+        && matches!(prefix.kind(), std::path::Prefix::DeviceNS(_))
+    {
+        return path.to_path_buf();
+    }
     let normalized: PathBuf = path
         .components()
         .filter(|component| !matches!(component, Component::CurDir))
@@ -154,6 +161,15 @@ mod tests {
         );
         assert_eq!(normalize(Path::new("./")), PathBuf::from("."));
         assert_eq!(normalize(Path::new(".")), PathBuf::from("."));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_keeps_a_device_path_without_a_trailing_separator() {
+        assert_eq!(
+            normalize(Path::new(r"\\.\PhysicalDrive0")),
+            PathBuf::from(r"\\.\PhysicalDrive0")
+        );
     }
 
     #[test]

@@ -122,7 +122,9 @@ mod tests {
             bad_link(link, &BadLink::Dotted).render(&output),
             "error: /dev/disk/by-id/../x is a link under /dev/disk/ named with '..' or '.'\n  help: name it without '..' or '.'\n"
         );
-        let missing = std::io::Error::from_raw_os_error(2);
+        // a fixed text: the system's own text for a missing file differs on windows.
+        let missing =
+            std::io::Error::new(std::io::ErrorKind::NotFound, "no such file or directory");
         assert!(
             bad_link(link, &BadLink::Unresolved(missing))
                 .render(&output)

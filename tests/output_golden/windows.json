@@ -209,6 +209,34 @@
       "log": null
     }
   },
+  "device": {
+    "pipe": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "error: \\\\.\\PhysicalDrive0 is a whole disk\n  note: only files, trees and free space are erased here\nto erase a whole disk, check the device name first, then:\n  -> this pc: settings > system > recovery > reset this pc > remove everything, with clean data\nnone of these is run from here; each erases the whole drive for good.\ntrim is not an erase.\nnothing was erased\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "error: \\\\.\\PhysicalDrive0 is a whole disk\n  note: only files, trees and free space are erased here\nto erase a whole disk, check the device name first, then:\n  -> this pc: settings > system > recovery > reset this pc > remove everything, with clean data\nnone of these is run from here; each erases the whole drive for good.\ntrim is not an erase.\nnothing was erased\n",
+      "log": null
+    }
+  },
+  "device-mixed": {
+    "pipe": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "error: devices cannot be mixed with files\n  help: erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> this pc: settings > system > recovery > reset this pc > remove everything, with clean data\nnone of these is run from here; each erases the whole drive for good.\ntrim is not an erase.\nnothing was erased\n",
+      "log": null
+    },
+    "pipe-quiet": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "error: devices cannot be mixed with files\n  help: erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> this pc: settings > system > recovery > reset this pc > remove everything, with clean data\nnone of these is run from here; each erases the whole drive for good.\ntrim is not an erase.\nnothing was erased\n",
+      "log": null
+    }
+  },
   "stdin-needs-force": {
     "pipe": {
       "exit": 2,

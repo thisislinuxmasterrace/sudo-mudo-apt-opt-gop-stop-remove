@@ -197,6 +197,18 @@
     "stderr": ["sudo mudo apt opt gop stop remove: <tmp>: refusing to fill a memory filesystem (tmpfs or ramfs), it has no disk blocks to wipe and filling it uses ram and swap\n","\u001b[1;31msudo mudo apt opt gop stop remove: <tmp>: refusing to fill a memory filesystem (tmpfs or ramfs), it has no disk blocks to wipe and filling it uses ram and swap\u001b[0m\n"],
     "log": null
   },
+  "device": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": ["error: /dev/null is not a block device\n  note: only whole disks and partitions are erased as devices\nnothing was erased\n","\u001b[1;31merror:\u001b[0m /dev/null is not a block device\n  note: only whole disks and partitions are erased as devices\nnothing was erased\n"],
+    "log": null
+  },
+  "device-mixed": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": ["error: devices cannot be mixed with files\n  help: erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> nwipe, or boot shredos (it runs nwipe) to erase the system disk\nnone of these is run from here; each erases the whole drive for good.\nblkdiscard and trim are not an erase.\nnothing was erased\n","\u001b[1;31merror:\u001b[0m devices cannot be mixed with files\n  \u001b[36mhelp:\u001b[0m erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> nwipe, or boot shredos (it runs nwipe) to erase the system disk\nnone of these is run from here; each erases the whole drive for good.\nblkdiscard and trim are not an erase.\nnothing was erased\n"],
+    "log": null
+  },
   "stdin-needs-force": {
     "exit": 2,
     "stdout": "",

@@ -22,23 +22,22 @@ PREFIX = ["apt", "opt", "gop", "stop", "remove"]
 # exit code 2. each one also runs with both on a terminal, where the answer is typed at the question.
 TERMINAL_CASES = {"decline-terminal": "decline", "wipe-decline-terminal": "wipe-decline"}
 ANSWER = b"n\n"
-# the card's question and the free-space question end differently.
-QUESTIONS = (b"[y/N/?] ", b"[y/N] ")
-FREE_SPACE = re.compile(
-    r"(?m)^(  free space \(including blocks reserved for root\): )"
-    r"[0-9]+(?:\.[0-9]+)? (?:bytes|kib|mib|gib|tib|pib)$"
+# the erase card and the free-space card end their questions alike.
+QUESTIONS = (b"[y/N/?] ",)
+# the free-space card describes the runner's volume: its free space, mount point, medium and
+# snapshots. the corpus keeps the card's shape and its fixed lines; the facts and the verdict
+# become placeholders, checked to be there.
+SIZE = r"[0-9]+(?:\.[0-9]+)? (?:b|kib|mib|gib|tib)"
+FREE_SPACE_CARD = re.compile(
+    r"(?m)^  free space of <tmp>  " + SIZE + r"\n((?:    [^\n]*\n)+)\n  [^\n]* the fill [^\n]*\n"
+)
+FREE_SPACE_QUESTION = re.compile(
+    r"(erase the free space of <tmp> \()" + SIZE + r"(\)\? \[y/N/\?\])"
 )
 TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 # the corpus keeps the program name as printed and drops the release number.
 VERSION = re.compile(r" [0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\n\Z")
-# whether the runner's volume reports flash decides this warning. the json and log cases record the
-# medium as captured; the warning is dropped from stderr like on linux and checked against that
-# medium instead, so it is optional but consistent within a case.
-FLASH = re.compile(
-    r"(?m)^[^\n]*: on a flash \(non-rotational\) device,"
-    r" the device may keep old data in blocks it remapped\n"
-)
 # the runner decides how many local snapshots its volume has: only known or null is recorded, and
 # the reason that a count above 0 adds is dropped with it.
 SNAPSHOT_COUNT = re.compile(r'"snapshots":[0-9]+')
@@ -60,12 +59,13 @@ def without_times(text):
     return ELAPSED.sub(r"\1", text)
 
 
-def strip_flash(text):
-    """drop the flash warning lines, and the gap after a block that held nothing else."""
-    stripped, count = FLASH.subn("", text)
-    if count and stripped.startswith("\n"):
-        stripped = stripped[1:]
-    return stripped, count > 0
+def free_space_card(text):
+    def card(match):
+        if " stays full while this runs: programs writing to it may fail\n" not in match.group(1):
+            raise ValueError(f"the free-space card lost a fact: {match.group(0)}")
+        return "  free space of <tmp>  <size>\n    <volume facts>\n\n  <fill verdict>\n"
+
+    return FREE_SPACE_QUESTION.sub(r"\1<size>\2", FREE_SPACE_CARD.sub(card, text))
 
 
 # the json document lists the snapshots as a copy only while the count is above 0, so the copy is
@@ -252,24 +252,16 @@ def run_case(binary, sudo, case, quiet, env):
             return data.decode("utf-8").replace(tmp, "<tmp>")
 
         stdout, stderr = normalize(raw_stdout), without_times(normalize(raw_stderr))
-        if base == "wipe-dry":
-            stdout = FREE_SPACE.sub(r"\1<size>", stdout)
-        if base == "wipe-decline":
-            stderr = FREE_SPACE.sub(r"\1<size>", stderr)
+        if base in ("wipe-dry", "wipe-decline"):
+            stdout, stderr = free_space_card(stdout), free_space_card(stderr)
         if case == "version":
             stdout = VERSION.sub(" <version>\n", stdout)
         if case == "existing-log" and log.read_bytes() != b"existing log":
             raise ValueError("the existing log changed")
         record = None if case == "existing-log" else read_log(log, normalize, sudo, env)
-        stderr, flash = strip_flash(stderr)
         stdout = card_snapshots(volume_facts(stdout))
         stderr = card_snapshots(stderr)
         record = None if record is None else volume_facts(record)
-        recorded = stdout + (record or "")
-        # only the free-space run still prints the flash warning; the erase card names the medium in
-        # its verdict instead. a printed warning must match the recorded medium.
-        if flash and '"medium":' in recorded and '"medium":"flash"' not in recorded:
-            raise ValueError(f"{case}: the flash warning does not match the recorded medium")
         if returncode < 0:
             raise ValueError(f"{case} terminated by signal {-returncode}")
         return [returncode, stdout, stderr, record]

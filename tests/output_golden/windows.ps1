@@ -52,11 +52,6 @@ function Remove-Elapsed([string]$Value) {
     return $Value -creplace '(?m)^((?:\x1b\[32m)?erased(?:\x1b\[0m)? [^\n]*?) in [0-9]+ (?:h [0-9]+ min|min [0-9]+ s|s)(?![0-9A-Za-z])', '$1'
 }
 
-# whether the vm's volume reports flash decides this warning. the json and log cases record the
-# medium as captured; the warning is dropped from stderr like on linux and checked against that
-# medium instead, so it is optional but consistent within a case.
-$flashWarning = [regex]'(?m)^[^\n]*: on a flash \(non-rotational\) device, the device may keep old data in blocks it remapped\n'
-
 # the vm decides how many shadow copies its volume has: only known or null is recorded, and the
 # reason that a count above 0 adds is dropped with it.
 # the json document lists the shadow copies as a copy only while the count is above 0, so the copy
@@ -158,21 +153,9 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
             if ([IO.File]::ReadAllText($log) -cne 'existing log') { throw 'the existing log changed' }
             $result['log'] = $null
         } else { $result['log'] = Read-FixtureLog $log $root }
-        $flash = $flashWarning.IsMatch($result.stderr)
-        if ($flash) {
-            $result.stderr = $flashWarning.Replace($result.stderr, '')
-            # a block that held only the warning leaves its gap behind.
-            if ($result.stderr.StartsWith("`n", [StringComparison]::Ordinal)) { $result.stderr = $result.stderr.Substring(1) }
-        }
         $result.stdout = Normalize-CardSnapshots (Normalize-VolumeFacts $result.stdout)
         $result.stderr = Normalize-CardSnapshots $result.stderr
         if ($null -ne $result['log']) { $result['log'] = Normalize-VolumeFacts $result['log'] }
-        $recorded = $result.stdout + [string]$result['log']
-        # only the free-space run still prints the flash warning; the erase card names the medium in
-        # its verdict instead. a printed warning must match the recorded medium.
-        if ($flash -and $recorded.Contains('"medium":') -and -not $recorded.Contains('"medium":"flash"')) {
-            throw "${Case}: the flash warning does not match the recorded medium"
-        }
         return $result
     } finally {
         Remove-Item -LiteralPath $root -Recurse -Force

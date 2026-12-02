@@ -131,25 +131,48 @@ fn normalize_log(text: &str) -> String {
     out
 }
 
-fn wipe_sizes(text: &str) -> String {
-    let label = "  free space (including blocks reserved for root): ";
-    text.split_inclusive('\n')
-        .map(|line| {
-            let Some(size) = line
-                .strip_suffix('\n')
-                .and_then(|line| line.strip_prefix(label))
-            else {
-                return line.to_owned();
-            };
-            let (number, unit) = size.split_once(' ').unwrap();
-            assert!(number.parse::<f64>().is_ok_and(|size| size > 0.0));
-            assert!(matches!(
-                unit,
-                "bytes" | "kib" | "mib" | "gib" | "tib" | "pib"
-            ));
-            format!("{label}<size>\n")
-        })
-        .collect()
+fn assert_size(size: &str) {
+    let (number, unit) = size.split_once(' ').unwrap();
+    assert!(number.parse::<f64>().is_ok_and(|size| size > 0.0), "{size}");
+    assert!(
+        matches!(unit, "b" | "kib" | "mib" | "gib" | "tib"),
+        "{size}"
+    );
+}
+
+/// the free-space card describes the volume of the machine that runs it: its free space, device,
+/// reserved blocks, mount point, medium and snapshots. the corpus keeps the card's shape and its
+/// fixed lines, and puts placeholders for the facts and the verdict, which are checked to be there.
+fn free_space_card(text: &str) -> String {
+    const QUESTION: &str = "erase the free space of <tmp> (";
+    let mut out = String::new();
+    let mut lines = text.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        if let Some(rest) = line.strip_prefix("  free space of <tmp>  ") {
+            assert_size(rest.trim_end_matches('\n'));
+            out.push_str("  free space of <tmp>  <size>\n");
+            let facts: Vec<&str> = lines.by_ref().take_while(|line| *line != "\n").collect();
+            assert!(
+                facts.iter().any(|fact| fact
+                    .ends_with(" stays full while this runs: programs writing to it may fail\n")),
+                "{facts:?}"
+            );
+            out.push_str("    <volume facts>\n\n");
+            let verdict = lines.next().unwrap();
+            assert!(verdict.contains(" the fill "), "{verdict}");
+            out.push_str("  <fill verdict>\n");
+        } else if let Some(at) = line.find(QUESTION) {
+            let rest = &line[at + QUESTION.len()..];
+            let end = rest.find(")? [y/N/?]").unwrap();
+            assert_size(&rest[..end]);
+            out.push_str(&line[..at + QUESTION.len()]);
+            out.push_str("<size>");
+            out.push_str(&rest[end..]);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// the live lines a slow run draws on a terminal: frames written over each other with `\r` and the
@@ -352,14 +375,9 @@ fn invocation(
     let mut stderr = without_times(&without_animation(
         &normalize(out.stderr).replace(fixture, "<fixture>"),
     ));
-    if scenario == "wipe-dry" {
-        stdout = wipe_sizes(&stdout);
-    }
-    if scenario == "wipe-decline" {
-        stderr = wipe_sizes(&stderr);
-    }
     if matches!(scenario, "wipe-dry" | "wipe-decline") {
-        stderr = strip_wipe_flash(color, &stderr);
+        stdout = free_space_card(&stdout);
+        stderr = free_space_card(&stderr);
     }
     if scenario == "version" {
         let version = format!(" {}\n", env!("CARGO_PKG_VERSION"));
@@ -426,23 +444,6 @@ fn render(cases: &[(&str, [Value; 4])]) -> String {
 }
 
 // the host volume used by the two wipe cases may report flash; the corpus never records that line.
-fn strip_wipe_flash(color: bool, stderr: &str) -> String {
-    let warning = "warning: <tmp>: on a flash (non-rotational) device, the device may keep old data in blocks it remapped";
-    let line = if color {
-        format!("\x1b[33m{warning}\x1b[0m\n")
-    } else {
-        format!("{warning}\n")
-    };
-    match stderr.strip_prefix(&line) {
-        Some("") => String::new(),
-        Some(rest) => match rest.strip_prefix('\n') {
-            Some(rest) if !rest.is_empty() => rest.to_owned(),
-            _ => stderr.to_owned(),
-        },
-        None => stderr.to_owned(),
-    }
-}
-
 fn blessing() -> bool {
     // an empty value counts as unset, like in tests/windows/vm/run.sh.
     let value = std::env::var_os("MUDO_GOLDEN_BLESS").filter(|value| !value.is_empty());
@@ -546,25 +547,14 @@ fn live_lines_and_elapsed_times_are_left_out() {
 }
 
 #[test]
-fn wipe_flash_warning_is_stripped_exactly() {
-    let warning = "warning: <tmp>: on a flash (non-rotational) device, the device may keep old data in blocks it remapped";
-    let other = "warning: <tmp>: something else\n";
-    let rest = "targets\n";
-    for (color, line) in [
-        (false, format!("{warning}\n")),
-        (true, format!("\x1b[33m{warning}\x1b[0m\n")),
-    ] {
-        assert_eq!(strip_wipe_flash(color, &line), "");
-        assert_eq!(strip_wipe_flash(color, &format!("{line}\n{rest}")), rest);
-        assert_eq!(strip_wipe_flash(color, rest), rest);
-        assert_eq!(strip_wipe_flash(color, other), other);
-        let unseparated = format!("{line}{rest}");
-        assert_eq!(strip_wipe_flash(color, &unseparated), unseparated);
-    }
+fn the_free_space_card_keeps_its_shape_without_the_machines_volume() {
+    let card = "  free space of <tmp>  28.6 gib\n    - ext4 on /dev/sda2, including 5.6 gib reserved for root\n    - / stays full while this runs: programs writing to it may fail\n    - 2 btrfs snapshots of this subvolume hold blocks that are not free space\n\n  \x1b[33m?\x1b[0m cannot tell if the fill reaches old blocks: / does not report its disk type\n  not checked: blocks held by open files, backup tools, swap\n\n\x1b[1merase the free space of <tmp> (28.6 gib)? [y/N/?] \x1b[0mn\nnothing was erased\n";
     assert_eq!(
-        strip_wipe_flash(true, &format!("{warning}\n")),
-        format!("{warning}\n")
+        free_space_card(card),
+        "  free space of <tmp>  <size>\n    <volume facts>\n\n  <fill verdict>\n  not checked: blocks held by open files, backup tools, swap\n\n\x1b[1merase the free space of <tmp> (<size>)? [y/N/?] \x1b[0mn\nnothing was erased\n"
     );
+    let other = "error: <tmp> is on tmpfs\nnothing was erased\n";
+    assert_eq!(free_space_card(other), other);
 }
 
 #[test]

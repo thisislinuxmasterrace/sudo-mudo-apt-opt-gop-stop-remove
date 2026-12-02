@@ -61,14 +61,14 @@
   },
   "wipe-dry": {
     "exit": 0,
-    "stdout": ["dry run: would fill the free space of\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n","\u001b[1;36mdry run: would fill the free space of\u001b[0m\n  <tmp>\n\n\u001b[1;36msummary\u001b[0m\n  free space (including blocks reserved for root): <size>\n  1 pass\n"],
+    "stdout": "  free space of <tmp>  <size>\n    <volume facts>\n\n  <fill verdict>\n  not checked: blocks held by open files, backup tools, swap\n\ndry run: nothing was erased\n",
     "stderr": "",
     "log": null
   },
   "wipe-decline": {
     "exit": [2,3],
     "stdout": "",
-    "stderr": ["error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -y to erase without a question, or -n to only look\n","\u001b[1;36mfree space\u001b[0m\n  <tmp>\n\n\u001b[1;36msummary\u001b[0m\n  free space (including blocks reserved for root): <size>\n  1 pass\n\n\u001b[1;36mrisks\u001b[0m\n\u001b[33m  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\u001b[0m\n\n\u001b[1mcontinue? [y/N] \u001b[0mn\nnothing was erased\n"],
+    "stderr": ["error: cannot ask the question: stdin or stderr is not a terminal\n  help: add -y to erase without a question, or -n to only look\n","  free space of <tmp>  <size>\n    <volume facts>\n\n  <fill verdict>\n  not checked: blocks held by open files, backup tools, swap\n\n\u001b[1merase the free space of <tmp> (<size>)? [y/N/?] \u001b[0mn\nnothing was erased\n"],
     "log": null
   },
   "wipe-memory": {

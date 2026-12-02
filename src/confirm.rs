@@ -2,11 +2,10 @@
 //! device path, which also takes `?`.
 
 use std::ffi::OsStr;
-use std::path::Path;
 use std::process::ExitCode;
 
 use crate::EXIT_NOT_CONFIRMED;
-use crate::card::{self, Card, Mode, Typed, layout::Line};
+use crate::card::{self, Card, FreeSpace, Mode, Question, Typed, layout::Line};
 use crate::prompt::{self, Reply};
 use crate::ui::stream::{Output, Stream};
 
@@ -38,16 +37,6 @@ impl NotConfirmed {
             Self::NoAnswer => crate::ui::message!(plain, "nothing was erased (no answer)"),
         }
         ExitCode::from(EXIT_NOT_CONFIRMED)
-    }
-}
-
-/// a yes/no question; only `y` or `yes` confirms.
-fn ask(question: &str) -> Result<(), NotConfirmed> {
-    match prompt::read_line(&format!("{question} [y/N] ")) {
-        Reply::Line(answer) if prompt::is_yes(&answer) => Ok(()),
-        Reply::Line(_) => Err(NotConfirmed::Declined),
-        Reply::NoAnswer => Err(NotConfirmed::NoAnswer),
-        Reply::Interrupted => Err(NotConfirmed::Interrupted),
     }
 }
 
@@ -83,19 +72,37 @@ pub(crate) fn typed(
 /// the depth view and asks again; any other answer is the one answer. without a typed name or
 /// count only `y` or `yes` confirms; a typed one gets one try.
 pub(crate) fn confirm_card(card: &Card<'_>, verbose: bool) -> Result<(), NotConfirmed> {
+    ask_card(
+        card.lines(Mode::Question),
+        &|| card.depth(),
+        &card.question(),
+        verbose,
+    )
+}
+
+/// the free-space card on stderr, with the depth view under `-v`, and its question, which only
+/// `y` or `yes` confirms; `?` prints the depth view and asks again.
+pub(crate) fn confirm_free_space(card: &FreeSpace, verbose: bool) -> Result<(), NotConfirmed> {
+    ask_card(card.lines(), &|| card.depth(), &card.question(), verbose)
+}
+
+fn ask_card(
+    mut lines: Vec<Line>,
+    depth: &dyn Fn() -> Vec<Line>,
+    question: &Question,
+    verbose: bool,
+) -> Result<(), NotConfirmed> {
     let stderr = Output::probe(Stream::Stderr);
-    let mut lines = card.lines(Mode::Question);
     if verbose {
         lines.push(Line::Blank);
-        lines.extend(card.depth());
+        lines.extend(depth());
     }
     lines.push(Line::Blank);
     crate::ui::block(Stream::Stderr, &card::render(&lines, &stderr));
-    let question = card.question();
     loop {
         match prompt::read_line(&format!("{} ", question.text)) {
             Reply::Line(answer) if answer == "?" => {
-                let mut depth = card.depth();
+                let mut depth = depth();
                 depth.push(Line::Blank);
                 crate::ui::block(Stream::Stderr, &card::render(&depth, &stderr));
             }
@@ -146,24 +153,6 @@ fn composed(answer: &str) -> String {
             ch => ch,
         })
         .collect()
-}
-
-pub fn confirm_wipe(dir: &Path, space: &[String]) -> Result<(), NotConfirmed> {
-    crate::ui::section("free space", true);
-    crate::ui::message!(plain, "  {}", crate::ui::shown(dir));
-    crate::ui::section("summary", true);
-    for line in space {
-        crate::ui::message!(plain, "  {line}");
-    }
-    crate::ui::message!(plain, "  1 pass");
-    crate::ui::risks(
-        &[
-            "note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile".to_owned(),
-        ],
-        true,
-    );
-    crate::ui::message!();
-    ask("continue?")
 }
 
 #[cfg(test)]

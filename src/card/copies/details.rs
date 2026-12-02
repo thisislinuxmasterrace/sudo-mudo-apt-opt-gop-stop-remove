@@ -4,6 +4,7 @@
 use super::entry::{Action, Entry};
 use super::{cloud_text, from_current_dir, git_card, in_repository, staged_only, sync_entry};
 use crate::assessment::known_copies::{GitCopy, GitScope, KnownCopy};
+use crate::assessment::target::TargetVolume;
 use crate::card::Target;
 use crate::card::layout::{Line, glyph, whole, words};
 use crate::cli::NAME;
@@ -130,57 +131,51 @@ fn git_depth(git: &GitCopy, target: &Target<'_>) -> Entry {
 /// the snapshots of the target's subvolume, dataset or volume, with the command that lists them.
 fn snapshots_depth(target: &Target<'_>, tool: &str, n: usize) -> Entry {
     let volume = &target.report.facts.volume;
-    let mount = volume
-        .mount
-        .as_deref()
-        .map(|mount| shell_word(&shown(mount)));
     let at = volume
         .mount
         .as_deref()
         .map(|mount| format!(" at {}", shown(mount)))
         .unwrap_or_default();
     let n64 = n as u64;
-    let (text, listing) = match tool {
-        "btrfs" => (
-            format!(
-                "snapshots: {} of the btrfs subvolume{at}",
-                count(n64, "direct snapshot", "direct snapshots")
-            ),
-            format!(
-                "sudo btrfs subvolume list -s {}",
-                mount.unwrap_or_else(|| "<mount>".to_owned())
-            ),
+    let text = match tool {
+        "btrfs" => format!(
+            "snapshots: {} of the btrfs subvolume{at}",
+            count(n64, "direct snapshot", "direct snapshots")
         ),
-        "zfs" => (
-            format!(
-                "snapshots: {} of the zfs dataset{at}",
-                count(n64, "snapshot", "snapshots")
-            ),
-            "zfs list -t snapshot".to_owned(),
+        "zfs" => format!(
+            "snapshots: {} of the zfs dataset{at}",
+            count(n64, "snapshot", "snapshots")
         ),
-        "vss" => {
-            let letter = volume
-                .drive
-                .map_or_else(|| "<letter>".to_owned(), String::from);
-            (
-                format!(
-                    "snapshots: {} has {}",
-                    volume.label(),
-                    count(n64, "shadow copy", "shadow copies")
-                ),
-                format!("vssadmin list shadows /for={letter}:"),
-            )
-        }
-        _ => (
-            format!(
-                "snapshots: the volume{at} has {}",
-                count(n64, "local snapshot", "local snapshots")
-            ),
-            format!(
-                "diskutil apfs listSnapshots {}",
-                mount.unwrap_or_else(|| "<mount>".to_owned())
-            ),
+        "vss" => format!(
+            "snapshots: {} has {}",
+            volume.label(),
+            count(n64, "shadow copy", "shadow copies")
+        ),
+        _ => format!(
+            "snapshots: the volume{at} has {}",
+            count(n64, "local snapshot", "local snapshots")
         ),
     };
-    Entry::new(vec![words(text)]).with(Action::inline("list them:", listing))
+    Entry::new(vec![words(text)]).with(Action::inline("list them:", snapshot_listing(tool, volume)))
+}
+
+/// the command that lists the snapshots `tool` counted on `volume`.
+pub(in crate::card) fn snapshot_listing(tool: &str, volume: &TargetVolume) -> String {
+    let mount = || {
+        volume
+            .mount
+            .as_deref()
+            .map_or_else(|| "<mount>".to_owned(), |mount| shell_word(&shown(mount)))
+    };
+    match tool {
+        "btrfs" => format!("sudo btrfs subvolume list -s {}", mount()),
+        "zfs" => "zfs list -t snapshot".to_owned(),
+        "vss" => format!(
+            "vssadmin list shadows /for={}:",
+            volume
+                .drive
+                .map_or_else(|| "<letter>".to_owned(), String::from)
+        ),
+        _ => format!("diskutil apfs listSnapshots {}", mount()),
+    }
 }

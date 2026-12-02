@@ -19,8 +19,6 @@ mod placeholder;
 mod space;
 mod volume;
 
-use std::path::{Path, PathBuf};
-
 use crate::document::Code;
 
 pub(crate) use compression::Compression;
@@ -31,24 +29,20 @@ pub(crate) use crypt::Encryption;
 #[cfg(target_os = "linux")]
 pub(crate) use crypt::detect as assessment_encryption;
 #[cfg(target_os = "linux")]
-pub(crate) use crypt::detect_for_mount as encryption_for_mount;
-#[cfg(target_os = "linux")]
 pub(crate) use crypt::encrypted_file;
 pub(crate) use device_path::{BadLink, names_device};
 pub(crate) use flash::Medium;
 #[cfg(target_os = "linux")]
 pub(crate) use flash::block_dir;
-use flash::is_flash;
 #[cfg(target_os = "linux")]
 pub(crate) use flash::medium as assessment_medium;
-#[cfg(target_os = "linux")]
-pub(crate) use flash::medium_for_mount;
 #[cfg(target_os = "linux")]
 pub(crate) use flash::untrusted_reason as untrusted_medium_reason;
 #[cfg(target_os = "linux")]
 pub(crate) use fs_name::filesystem_name as assessment_filesystem;
 pub(crate) use fs_name::filesystem_name;
 pub(crate) use fs_name::opened_filesystem_name;
+#[cfg(windows)]
 pub(crate) use fs_name::remote_drive;
 pub(crate) use layers::Layers;
 #[cfg(all(test, target_os = "linux"))]
@@ -135,35 +129,6 @@ pub(crate) fn assessment_fs_reason(name: &str) -> Option<&'static str> {
     }
 }
 
-/// warnings for every path that lives on a copy-on-write, network, fuse or unrecognized filesystem.
-/// one line per distinct warning: many targets on one disk would otherwise repeat the same line, so
-/// a line names its first path and counts the others.
-pub fn warnings(paths: &[PathBuf]) -> Vec<String> {
-    let mut grouped: Vec<(String, &Path, usize)> = Vec::new();
-    for path in paths {
-        for message in path_warnings(path) {
-            match grouped.iter_mut().find(|(seen, ..)| *seen == message) {
-                Some((_, _, count)) => *count += 1,
-                None => grouped.push((message, path, 1)),
-            }
-        }
-    }
-    grouped
-        .into_iter()
-        .map(|(message, first, count)| grouped_line(first, count - 1, &message))
-        .collect()
-}
-
-/// `<first>[ and N more paths]: <message>`, the shape of every grouped path warning.
-fn grouped_line(first: &Path, more: usize, message: &str) -> String {
-    let first = crate::ui::shown(first);
-    match more {
-        0 => format!("{first}: {message}"),
-        1 => format!("{first} and 1 more path: {message}"),
-        more => format!("{first} and {more} more paths: {message}"),
-    }
-}
-
 /// why the free space of a filesystem with this refusal code is not filled: the `note:` of the
 /// refusal. no flag lifts these: the space belongs to a server or to other users, or is ram.
 pub(crate) fn free_space_note(code: Code) -> Option<&'static str> {
@@ -216,65 +181,6 @@ pub(crate) fn opened_wipe_refusal(file: &std::fs::File, remote: bool) -> Option<
     Some((code, on))
 }
 
-/// the warnings for one path, without the path.
-fn path_warnings(path: &Path) -> Vec<String> {
-    let mut found = Vec::new();
-    // a link is erased as a link: the storage that matters is the one that holds the link itself.
-    let holder = holder_of(path);
-    let holder = holder.as_path();
-    match filesystem_name(holder) {
-        Some(name) => found.extend(fs_warning(&name)),
-        None => found.push(UNREADABLE.to_owned()),
-    }
-    if is_flash(holder) {
-        found.push(
-            "on a flash (non-rotational) device, the device may keep old data in blocks it remapped"
-                .to_owned(),
-        );
-    }
-    if remote_drive(holder) {
-        found.push(
-            "remote drive, overwriting happens on the server, which may keep copies".to_owned(),
-        );
-    }
-    found
-}
-
-/// the path whose storage is described for `path`: the directory that holds a symbolic link, because
-/// erasing a link never touches its target (and a dangling target has no filesystem to read).
-fn holder_of(path: &Path) -> PathBuf {
-    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-            _ => PathBuf::from("."),
-        };
-    }
-    path.to_path_buf()
-}
-
-/// the type of a path could not be read: statfs failed, or a fuse mount had no mountinfo entry.
-const UNREADABLE: &str = "could not read the filesystem type, it may be a remote one";
-
-fn fs_warning(fs_name: &str) -> Option<String> {
-    let message = match classify(fs_name) {
-        Kind::Local => return None,
-        Kind::CopyOnWrite if fs_name == "overlay" => "overlay filesystem: a write to a file from a lower layer copies it up first, and the lower copy is never overwritten".to_owned(),
-        Kind::CopyOnWrite => {
-            format!("{fs_name} is copy-on-write or log-structured, old data may survive overwriting")
-        }
-        Kind::Memory => format!(
-            "{fs_name} is a memory filesystem, old pages may remain in swap"
-        ),
-        Kind::Network => format!(
-            "{fs_name} is a network filesystem, overwriting happens on the server, which may keep copies"
-        ),
-        Kind::FuseOrUnknown => format!(
-            "{fs_name} is a fuse or unrecognized filesystem, overwriting may happen on a remote server"
-        ),
-    };
-    Some(message)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,45 +214,12 @@ mod tests {
 
     #[test]
     fn memory_and_overlay_get_their_own_wording() {
-        assert!(fs_warning("tmpfs").is_some_and(|w| w.contains("old pages may remain in swap")));
-        assert!(
-            fs_warning("overlay").is_some_and(|w| w.contains("lower copy is never overwritten"))
-        );
         assert!(assessment_fs_reason("ramfs").is_some_and(|r| r.contains("swap")));
         assert!(assessment_fs_reason("overlay").is_some_and(|r| r.contains("copies it up")));
         assert!(
             assessment_fs_reason("f2fs")
                 .is_some_and(|r| r.contains("copy-on-write or log-structured"))
         );
-        assert!(
-            fs_warning("nilfs2").is_some_and(|w| w.contains("copy-on-write or log-structured"))
-        );
-    }
-
-    #[test]
-    fn paths_with_the_same_warning_share_one_line() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths: Vec<_> = (0..3).map(|n| dir.path().join(n.to_string())).collect();
-        for path in &paths {
-            std::fs::write(path, b"x").unwrap();
-        }
-
-        let one = warnings(&paths[..1]);
-        let all = warnings(&paths);
-
-        // whatever the temp directory's storage is, three files on it get the same lines.
-        assert_eq!(one.len(), all.len());
-        let first = crate::ui::shown(&paths[0]);
-        for (single, grouped) in one.iter().zip(&all) {
-            let message = single.strip_prefix(&format!("{first}: ")).unwrap();
-            assert_eq!(*grouped, format!("{first} and 2 more paths: {message}"));
-        }
-        if let Some(line) = warnings(&paths[..2]).first() {
-            assert!(
-                line.starts_with(&format!("{first} and 1 more path: ")),
-                "{line}"
-            );
-        }
     }
 
     #[test]
@@ -378,22 +251,6 @@ mod tests {
             );
         }
         assert_eq!(free_space_note(Code::Io), None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_is_described_by_its_directory_and_a_dangling_one_is_readable() {
-        let dir = tempfile::tempdir().unwrap();
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink("/nonexistent/target", &link).unwrap();
-
-        assert_eq!(holder_of(&link), dir.path());
-        assert!(
-            warnings(&[link])
-                .iter()
-                .all(|w| !w.contains("could not read the filesystem type"))
-        );
-        assert_eq!(holder_of(Path::new("plain")), Path::new("plain"));
     }
 
     #[test]
@@ -436,17 +293,6 @@ mod tests {
         for name in ["", "weirdfs", "unknown"] {
             assert_eq!(classify(name), Kind::FuseOrUnknown, "{name}");
         }
-    }
-
-    #[test]
-    fn warns_about_network_and_fuse_but_not_local() {
-        assert!(fs_warning("ceph").is_some_and(|w| w.contains("is a network filesystem")));
-        assert!(
-            fs_warning("fuse.sshfs")
-                .is_some_and(|w| w.contains("is a fuse or unrecognized filesystem"))
-        );
-        assert!(fs_warning("btrfs").is_some_and(|w| w.contains("copy-on-write")));
-        assert!(fs_warning("ext4").is_none());
     }
 
     #[cfg(unix)]

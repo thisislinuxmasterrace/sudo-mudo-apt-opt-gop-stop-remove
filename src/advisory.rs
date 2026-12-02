@@ -20,6 +20,7 @@ pub(crate) enum Failure {
 
 /// the status and output of a bounded tool run, or why there is none: a timeout and an output
 /// over the cap are told apart from the other failures.
+#[cfg(unix)]
 pub(crate) fn checked_output(command: &mut Command) -> Result<(ExitStatus, Vec<u8>), Failure> {
     output_with_timeout(command, Duration::from_secs(2))
 }

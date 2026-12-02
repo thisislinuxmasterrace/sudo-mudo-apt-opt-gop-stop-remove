@@ -178,13 +178,8 @@ impl TargetVerdict {
 
     /// the verdict line of the card, without the glyph: `<verdict>: <reason>[ (<x> encrypts them)]`.
     pub(crate) fn line(&self, target: &TargetFacts, files: &FileFacts) -> VerdictLine {
-        let volume = &target.volume;
-        let fs = volume
-            .filesystem
-            .as_deref()
-            .map_or_else(|| "the filesystem".to_owned(), crate::ui::shown_str);
-        let first = self.causes.first().copied().unwrap_or(Cause::MediumUnknown);
-        let reason = match first {
+        let first = self.first();
+        match first {
             Cause::Link => {
                 let target = target
                     .link
@@ -201,35 +196,8 @@ impl TargetVerdict {
                     text: "removes the name only: no local data; the cloud copy stays".to_owned(),
                 };
             }
-            Cause::CopyOnWrite if log_structured(volume.filesystem.as_deref()) => {
-                format!("{fs} is log-structured")
-            }
-            Cause::CopyOnWrite => format!("{fs} is copy-on-write"),
-            Cause::Overlay => {
-                "overlay copies the file up; the lower layer is never written".to_owned()
-            }
-            Cause::Compression => format!("{fs} compresses {}", compressed_subject(target, files)),
-            Cause::Network => format!("{fs} is a network filesystem; the server writes"),
-            Cause::RemoteDrive => {
-                format!("{} is a remote drive; the server writes", volume.label())
-            }
-            Cause::FuseOrUnknown => format!("{fs} is fuse or unrecognized"),
-            Cause::FsUnreadable => "the filesystem type could not be read".to_owned(),
-            Cause::Flash => match volume.layers.as_ref().and_then(|l| l.disk.as_deref()) {
-                Some(disk) => format!("ssd ({}), {fs}", crate::ui::shown_str(disk)),
-                None => format!("ssd, {fs}"),
-            },
-            Cause::Memory => format!("{fs} lives in ram; old pages may be in swap"),
-            Cause::DataJournal => format!("{fs} journals file data (data=journal)"),
-            Cause::MediumUnknown => format!("{} does not report its disk type", volume.label()),
-            Cause::Lvm => "lvm volume; its snapshots are not checked".to_owned(),
-            Cause::DeviceLayer if volume.layers.is_none() => {
-                format!("the device layers under {fs} could not be read")
-            }
-            Cause::DeviceLayer => format!("a device-mapper or loop layer sits under {fs}"),
-            Cause::JournalUnknown => format!("the journal mode of {fs} could not be read"),
-            Cause::Rotational => format!("reported rotational, {fs}"),
-        };
+            _ => {}
+        }
         let verdict = match (self.level, first) {
             (_, Cause::Memory) => "overwrite may miss old copies",
             (Level::WillNotReach, _) => "overwrite will not reach old blocks",
@@ -237,7 +205,40 @@ impl TargetVerdict {
             (Level::InPlace, _) => "overwrite writes in place",
             _ => "cannot tell if overwrite reaches old blocks",
         };
-        let encrypts = volume
+        let reason = reason(first, target, files);
+        self.verdict_line(verdict, &reason, target)
+    }
+
+    /// the verdict line of the free-space card: how a fill of the free blocks meets the same
+    /// storage. an ssd keeps spare blocks the fill cannot reach, and an overlay fills its upper
+    /// layer only; the other reasons read as they do for an overwrite.
+    pub(crate) fn fill_line(&self, target: &TargetFacts) -> VerdictLine {
+        let first = self.first();
+        let verdict = match (self.level, first) {
+            (_, Cause::Memory) => "the fill may miss old copies",
+            (Level::WillNotReach, _) => "the fill will not reach old blocks",
+            (Level::MayMiss, _) => "the fill may miss old blocks",
+            (Level::InPlace, _) => "the fill writes free blocks in place",
+            _ => "cannot tell if the fill reaches old blocks",
+        };
+        let reason = match first {
+            Cause::Flash => "ssd keeps spare blocks it does not expose".to_owned(),
+            Cause::Overlay => {
+                "overlay fills its upper layer; the lower layers are never written".to_owned()
+            }
+            cause => reason(cause, target, &FileFacts::default()),
+        };
+        self.verdict_line(verdict, &reason, target)
+    }
+
+    fn first(&self) -> Cause {
+        self.causes.first().copied().unwrap_or(Cause::MediumUnknown)
+    }
+
+    /// `<verdict>: <reason>[ (<x> encrypts them)]`, with the level's glyph.
+    fn verdict_line(&self, verdict: &str, reason: &str, target: &TargetFacts) -> VerdictLine {
+        let encrypts = target
+            .volume
             .encrypts()
             .map(|name| format!(" ({name} encrypts them)"))
             .unwrap_or_default();
@@ -245,6 +246,45 @@ impl TargetVerdict {
             glyph: self.level.glyph(),
             text: format!("{verdict}: {reason}{encrypts}"),
         }
+    }
+}
+
+/// the reason after the verdict for every cause from row 3 on. a link and a placeholder have whole
+/// lines of their own (`TargetVerdict::line`); here they only name the filesystem.
+fn reason(cause: Cause, target: &TargetFacts, files: &FileFacts) -> String {
+    let volume = &target.volume;
+    let fs = volume
+        .filesystem
+        .as_deref()
+        .map_or_else(|| "the filesystem".to_owned(), crate::ui::shown_str);
+    match cause {
+        Cause::Link | Cause::Placeholder => fs,
+        Cause::CopyOnWrite if log_structured(volume.filesystem.as_deref()) => {
+            format!("{fs} is log-structured")
+        }
+        Cause::CopyOnWrite => format!("{fs} is copy-on-write"),
+        Cause::Overlay => "overlay copies the file up; the lower layer is never written".to_owned(),
+        Cause::Compression => format!("{fs} compresses {}", compressed_subject(target, files)),
+        Cause::Network => format!("{fs} is a network filesystem; the server writes"),
+        Cause::RemoteDrive => {
+            format!("{} is a remote drive; the server writes", volume.label())
+        }
+        Cause::FuseOrUnknown => format!("{fs} is fuse or unrecognized"),
+        Cause::FsUnreadable => "the filesystem type could not be read".to_owned(),
+        Cause::Flash => match volume.layers.as_ref().and_then(|l| l.disk.as_deref()) {
+            Some(disk) => format!("ssd ({}), {fs}", crate::ui::shown_str(disk)),
+            None => format!("ssd, {fs}"),
+        },
+        Cause::Memory => format!("{fs} lives in ram; old pages may be in swap"),
+        Cause::DataJournal => format!("{fs} journals file data (data=journal)"),
+        Cause::MediumUnknown => format!("{} does not report its disk type", volume.label()),
+        Cause::Lvm => "lvm volume; its snapshots are not checked".to_owned(),
+        Cause::DeviceLayer if volume.layers.is_none() => {
+            format!("the device layers under {fs} could not be read")
+        }
+        Cause::DeviceLayer => format!("a device-mapper or loop layer sits under {fs}"),
+        Cause::JournalUnknown => format!("the journal mode of {fs} could not be read"),
+        Cause::Rotational => format!("reported rotational, {fs}"),
     }
 }
 
@@ -353,6 +393,15 @@ pub(crate) fn decide(target: &TargetFacts, files: &FileFacts) -> TargetVerdict {
         level: causes[0].level(),
         causes,
     }
+}
+
+/// the verdict of a free-space fill of the volume that holds a directory, by the same rows. the
+/// fill is random data, which no filesystem compresses, so compression is no cause here.
+pub(crate) fn decide_fill(dir: &TargetFacts) -> TargetVerdict {
+    let mut dir = dir.clone();
+    dir.kind = TargetKind::Dir;
+    dir.volume.compression = Compression::Unknown;
+    decide(&dir, &FileFacts::default())
 }
 
 /// the fact lines under a target that come from the verdict's inputs: files compressed by the

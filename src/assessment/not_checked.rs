@@ -81,11 +81,6 @@ pub(crate) enum NotChecked {
     /// is left.
     EarlierVersionsInFreeSpace,
     /// free-space erase: blocks that open files still hold are not free.
-    // `allow`, not `expect`: rust 1.88 does not count a variant that a match names as dead.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "for the free-space card, not there yet")
-    )]
     BlocksHeldByOpenFiles,
     BackupTools,
     Swap,
@@ -190,10 +185,6 @@ pub(crate) fn for_erase(
 }
 
 /// the not-checked items of a free-space erase.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the free-space card, not there yet")
-)]
 pub(crate) fn for_free_space(os: Os) -> Vec<NotChecked> {
     let mut items = vec![NotChecked::BlocksHeldByOpenFiles];
     items.extend(always(os));

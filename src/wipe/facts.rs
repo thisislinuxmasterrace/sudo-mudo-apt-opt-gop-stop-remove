@@ -1,86 +1,11 @@
-//! read-only observations of the volume a selected directory would fill.
-
-use super::Directory;
-use crate::storage::facts::{VolumeFacts, volume_of_open_directory};
-use crate::storage::{self, Encryption, Kind, Medium};
+//! the data journal modes of ext3 and ext4, and the ext name of a linux mount, which the verdict
+//! of a target reads.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum JournalMode {
     FullData,
     Ordered,
     Writeback,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum WriteLayout {
-    CopyOnWrite,
-    LogStructured,
-    Journaled(JournalMode),
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub(crate) struct WipeVolumeFacts {
-    pub(crate) filesystem: Option<String>,
-    pub(crate) class: Option<Kind>,
-    pub(crate) layout: Option<WriteLayout>,
-    pub(crate) medium: Medium,
-    pub(crate) encryption: Encryption,
-    pub(crate) volume: VolumeFacts,
-    pub(crate) free_bytes: Option<u64>,
-    pub(crate) reserved_bytes: Option<u64>,
-}
-
-/// read only for `free-space -n -v`: on macos and windows it may start diskutil, tmutil or
-/// powershell queries.
-pub(crate) fn inspect(directory: &Directory) -> WipeVolumeFacts {
-    let file = &directory.file;
-    let filesystem = storage::opened_filesystem_name(file);
-    #[cfg(target_os = "linux")]
-    let mount = storage::mountinfo::read_table()
-        .ok()
-        .and_then(|table| storage::mountinfo::entry_for_file(&table, file));
-    #[cfg(target_os = "linux")]
-    let filesystem = linux_filesystem_name(
-        filesystem,
-        mount.as_ref().map(|entry| entry.fs_type.as_str()),
-    );
-    let volume = volume_of_open_directory(file);
-    let class = filesystem.as_deref().map(storage::classify);
-    #[cfg(target_os = "linux")]
-    let (linux_medium, encryption, options) =
-        mount
-            .as_ref()
-            .map_or((Medium::Unknown, Encryption::NotChecked, None), |entry| {
-                (
-                    storage::medium_for_mount(entry, volume.btrfs_members.as_ref()),
-                    storage::encryption_for_mount(entry, volume.btrfs_members.as_ref()),
-                    (Some(entry.fs_type.as_str()) == filesystem.as_deref())
-                        .then_some(entry.options.as_str()),
-                )
-            });
-    #[cfg(not(target_os = "linux"))]
-    let (linux_medium, encryption, options) = (Medium::Unknown, Encryption::NotChecked, None);
-    let medium = match volume.medium() {
-        Medium::Flash => Medium::Flash,
-        Medium::Rotational | Medium::Unknown => linux_medium,
-    };
-    let layout = filesystem
-        .as_deref()
-        .and_then(|name| write_layout(name, options));
-    #[cfg(unix)]
-    let (free_bytes, reserved_bytes) = storage::free_and_reserved_bytes_of_open(file);
-    #[cfg(windows)]
-    let (free_bytes, reserved_bytes) = (directory.free_bytes(), None);
-    WipeVolumeFacts {
-        filesystem,
-        class,
-        layout,
-        medium,
-        encryption,
-        volume,
-        free_bytes,
-        reserved_bytes,
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -95,17 +20,12 @@ pub(crate) fn linux_filesystem_name(
     }
 }
 
-fn write_layout(filesystem: &str, options: Option<&str>) -> Option<WriteLayout> {
-    match filesystem {
-        "f2fs" | "nilfs2" | "ubifs" => Some(WriteLayout::LogStructured),
-        "ext3" | "ext4" => journal_mode(options?).map(WriteLayout::Journaled),
-        _ if storage::classify(filesystem) == Kind::CopyOnWrite => Some(WriteLayout::CopyOnWrite),
-        _ => None,
-    }
-}
-
 /// the `data=` mode in comma separated mount options, `None` when it is absent, unknown or given
 /// twice with different values.
+#[cfg_attr(
+    not(any(target_os = "linux", test)),
+    allow(dead_code, reason = "read from linux mounts only")
+)]
 pub(crate) fn journal_mode(options: &str) -> Option<JournalMode> {
     let mut mode = None;
     for value in options
@@ -133,58 +53,28 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn ext3_mount_identity_refines_the_shared_filesystem_magic() {
-        let name = linux_filesystem_name(Some("ext4".to_owned()), Some("ext3")).unwrap();
-        assert_eq!(name, "ext3");
         assert_eq!(
-            write_layout(&name, Some("rw,data=ordered")),
-            Some(WriteLayout::Journaled(JournalMode::Ordered))
+            linux_filesystem_name(Some("ext4".to_owned()), Some("ext3")).as_deref(),
+            Some("ext3")
+        );
+        assert_eq!(
+            linux_filesystem_name(Some("ext4".to_owned()), Some("ext4")).as_deref(),
+            Some("ext4")
         );
     }
 
     #[test]
-    fn layout_distinguishes_cow_log_structure_and_reported_journal_modes() {
-        assert_eq!(write_layout("btrfs", None), Some(WriteLayout::CopyOnWrite));
-        assert_eq!(write_layout("f2fs", None), Some(WriteLayout::LogStructured));
+    fn journal_modes_are_read_only_when_they_agree() {
         for (options, mode) in [
             ("rw,data=journal", JournalMode::FullData),
             ("data=ordered,discard", JournalMode::Ordered),
             ("data=writeback", JournalMode::Writeback),
+            ("data=journal,data=journal", JournalMode::FullData),
         ] {
-            assert_eq!(
-                write_layout("ext4", Some(options)),
-                Some(WriteLayout::Journaled(mode))
-            );
+            assert_eq!(journal_mode(options), Some(mode), "{options}");
         }
-        for options in [
-            None,
-            Some("rw"),
-            Some("data=other"),
-            Some("data=journal,data=ordered"),
-        ] {
-            assert_eq!(write_layout("ext4", options), None);
+        for options in ["", "rw", "data=other", "data=journal,data=ordered"] {
+            assert_eq!(journal_mode(options), None, "{options}");
         }
-        assert_eq!(write_layout("xfs", Some("data=journal")), None);
-    }
-
-    #[test]
-    fn observations_follow_an_open_directory_after_rename() {
-        let scratch = tempfile::tempdir().unwrap();
-        let path = scratch.path().join("original");
-        let moved = scratch.path().join("moved");
-        std::fs::create_dir(&path).unwrap();
-        std::fs::write(path.join("sentinel"), b"preserved").unwrap();
-        let directory = Directory::open(&path, false).unwrap();
-        let before = inspect(&directory);
-        assert!(before.filesystem.is_some());
-        assert!(before.free_bytes.is_some());
-        assert!(before.volume.volume.is_some());
-        std::fs::rename(&path, &moved).unwrap();
-        assert!(!path.exists());
-        let after = inspect(&directory);
-        assert_eq!(after.filesystem, before.filesystem);
-        assert_eq!(after.volume.volume, before.volume.volume);
-        assert_eq!(after.class, before.class);
-        assert!(after.free_bytes.is_some());
-        assert_eq!(std::fs::read(moved.join("sentinel")).unwrap(), b"preserved");
     }
 }

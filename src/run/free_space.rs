@@ -3,14 +3,15 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use super::screen::print_lines;
 use super::{refuse, start_interrupt_guard, stopped};
+use crate::card::{FreeSpace, layout::Line};
 use crate::cli::Cli;
-use crate::confirm::{NotConfirmed, confirm_wipe};
+use crate::confirm::{NotConfirmed, confirm_free_space};
 use crate::document::{self, Code};
 use crate::ui::error::{Error, Message};
-use crate::{
-    EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, erase, explain, log, preview, storage, wipe,
-};
+use crate::ui::stream::Stream;
+use crate::{EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, erase, log, storage, wipe};
 
 pub fn run_free_space(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
     // `--i-know-what-i-am-doing` is an option of erasing paths: no protected directory is filled.
@@ -23,37 +24,22 @@ pub fn run_free_space(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode 
         }
     };
 
-    // warnings describe the filesystem that gets filled, so a link is resolved first.
+    // the card describes the filesystem that gets filled, so a link is resolved first. its facts
+    // and the volume probes are read before the question, so nothing reads them between writes.
     let filled = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    for warning in storage::warnings(std::slice::from_ref(&filled)) {
-        crate::ui::message!(warning, "warning: {warning}");
-    }
-
-    // only a dry run with -v reads the volume facts, so nothing below writes after them.
-    let advice = (cli.dry_run && cli.verbose).then(|| wipe_advice(&selected, &filled));
-    let free = match &advice {
-        Some((free, _)) => *free,
-        None => selected.free_bytes(),
-    };
-    let space = space_lines(free);
+    let checking = crate::progress::checking(opts.quiet);
+    crate::probes::start(std::slice::from_ref(&filled)).join();
+    let card = FreeSpace::build(dir, &filled, &selected, cli.dry_run && cli.log.is_some());
+    drop(checking);
+    let free = card.free();
     document::set_targets(vec![document::Target::free_space(dir, free)], None);
 
     if cli.dry_run {
-        if cli.json {
-            return ExitCode::from(EXIT_DONE);
-        }
-        crate::ui::section("dry run: would fill the free space of", false);
-        crate::ui::stdout_line(format_args!("  {}", crate::ui::shown(dir)));
-        crate::ui::section("summary", false);
-        for line in &space {
-            crate::ui::stdout_line(format_args!("  {line}"));
-        }
-        crate::ui::stdout_line(format_args!("  1 pass"));
-        if let Some((_, lines)) = &advice {
-            crate::ui::section("advice", false);
-            for line in lines {
-                crate::ui::stdout_line(format_args!("{line}"));
-            }
+        if !cli.json {
+            let mut lines = with_depth(card.lines(), &card, cli.verbose);
+            lines.push(Line::Blank);
+            lines.push(Line::text(0, "dry run: nothing was erased"));
+            print_lines(Stream::Stdout, &lines);
         }
         return ExitCode::from(EXIT_DONE);
     }
@@ -63,10 +49,16 @@ pub fn run_free_space(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode 
         Ok(guard) => guard,
         Err(code) => return code,
     };
-    if !cli.yes
-        && let Err(reason) = confirm_wipe(dir, &space)
-    {
-        return reason.stop();
+    if !cli.yes {
+        if let Err(reason) = confirm_free_space(&card, cli.verbose) {
+            return reason.stop();
+        }
+    } else if !cli.quiet {
+        // -y skips the question, never the card, as for an erase.
+        print_lines(
+            Stream::Stderr,
+            &with_depth(card.lines(), &card, cli.verbose),
+        );
     }
     if erase::interrupted() {
         return NotConfirmed::Interrupted.stop();
@@ -177,32 +169,11 @@ fn refusal(dir: &Path, code: Code, err: &std::io::Error) -> Error {
     }
 }
 
-/// the free space and the advice for `free-space -n -v`, from one observation of the retained
-/// directory. `filled` is the resolved path, because the fill follows a link.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn wipe_advice(selected: &wipe::Directory, filled: &Path) -> (Option<u64>, Vec<String>) {
-    let facts = wipe::facts::inspect(selected);
-    (facts.free_bytes, explain::wipe_lines(filled, &facts))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn wipe_advice(selected: &wipe::Directory, _filled: &Path) -> (Option<u64>, Vec<String>) {
-    (selected.free_bytes(), Vec::new())
-}
-
-/// the space a wipe can use on this volume, for the dry run and the prompt. the run is root, so
-/// the figure includes the blocks reserved for root.
-fn space_lines(free_bytes: Option<u64>) -> Vec<String> {
-    match free_bytes {
-        Some(0) => vec!["free space: none, a wipe would write nothing".to_owned()],
-        Some(bytes) => {
-            let label = if cfg!(unix) {
-                "free space (including blocks reserved for root)"
-            } else {
-                "free space"
-            };
-            vec![format!("{label}: {}", preview::human_bytes(bytes))]
-        }
-        None => vec!["free space: unknown".to_owned()],
+/// the card, with the depth view under `-v`.
+fn with_depth(mut lines: Vec<Line>, card: &FreeSpace, verbose: bool) -> Vec<Line> {
+    if verbose {
+        lines.push(Line::Blank);
+        lines.extend(card.depth());
     }
+    lines
 }

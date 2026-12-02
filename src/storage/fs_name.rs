@@ -165,11 +165,6 @@ pub(crate) fn remote_drive(path: &Path) -> bool {
     unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
 }
 
-#[cfg(not(windows))]
-pub(crate) fn remote_drive(_path: &Path) -> bool {
-    false
-}
-
 /// the device the filesystem holding `path` is mounted from, read from `/proc/self/mountinfo`.
 #[cfg(target_os = "linux")]
 pub(super) fn mount_source(path: &Path) -> Option<PathBuf> {

@@ -183,28 +183,27 @@ fn wipe_free_with_n_and_v_describes_the_volume_and_writes_nothing() {
     let out = run(&["free-space", "-n", "-v", path_str(dir.path())], "y\n");
     assert_exit(&out, 0);
     let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("\n  details\n"), "{text}");
+    // the facts of the volume, the verdict about the fill and everything not checked.
     assert!(
-        text.contains("dry run: would fill the free space of"),
-        "{text}"
-    );
-    assert!(text.contains("\nadvice\n"), "{text}");
-    assert!(
-        text.lines().any(|line| line.starts_with("  - volume: ")),
+        text.lines()
+            .any(|line| line.starts_with("    ") && line.contains(" the fill ")),
         "{text}"
     );
     assert!(
-        text.trim_end()
-            .lines()
-            .last()
-            .is_some_and(|line| line.starts_with("  - a fill is best effort")),
+        text.contains("; names and metadata of deleted files; the filesystem journal; "),
         "{text}"
     );
+    for banned in ["unrecoverable", "hard disk", "advice"] {
+        assert!(!text.contains(banned), "{banned}: {text}");
+    }
+    assert!(text.ends_with("\ndry run: nothing was erased\n"), "{text}");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 
-    // without -v the volume is not described.
+    // without -v the card has no details.
     let plain = run(&["free-space", "-n", path_str(dir.path())], "");
     assert_exit(&plain, 0);
-    assert!(!String::from_utf8_lossy(&plain.stdout).contains("advice"));
+    assert!(!String::from_utf8_lossy(&plain.stdout).contains("details"));
 }
 
 #[test]
@@ -213,7 +212,7 @@ fn wipe_free_with_n_v_and_y_still_writes_nothing() {
     let out = run(&["free-space", "-n", "-v", "-y", path_str(dir.path())], "");
     assert_exit(&out, 0);
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("  1 pass\n"), "{text}");
-    assert!(text.contains("\nadvice\n"), "{text}");
+    assert!(text.contains("\n  details\n"), "{text}");
+    assert!(text.ends_with("\ndry run: nothing was erased\n"), "{text}");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }

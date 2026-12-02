@@ -327,6 +327,7 @@ fn sync_roots_above_and_syncthing_folders_inside_a_tree_are_found_once() {
     assert!(known.ran.sync);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_snapshot_probe_that_times_out_or_overflows_could_not_check() {
     use crate::advisory::Failure;

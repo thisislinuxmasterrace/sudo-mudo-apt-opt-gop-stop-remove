@@ -20,7 +20,7 @@ use crate::copies::sync::Provider;
 use crate::explain::shell_word;
 use crate::ui::paint::Paint;
 use crate::ui::{count, count_grouped, shown};
-pub(super) use details::depth_lines;
+pub(super) use details::{depth_lines, snapshot_listing};
 use entry::{Action, Entry};
 
 /// the copies block of the card: up to three kinds with one action each, or the line that none

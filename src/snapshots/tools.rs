@@ -56,25 +56,6 @@ impl Count {
             Self::Zfs { .. } => "zfs",
         }
     }
-
-    /// the advice text after `snapshots: <path>: `.
-    pub(crate) fn describe(&self) -> String {
-        match self {
-            Self::Btrfs(0) => {
-                "no direct snapshots of its btrfs subvolume found; older snapshot ancestry is unknown"
-                    .to_owned()
-            }
-            Self::Btrfs(count) => format!(
-                "{} of its btrfs subvolume may keep older versions; remove them first",
-                crate::ui::count(*count as u64, "direct snapshot", "direct snapshots")
-            ),
-            Self::Zfs { dataset, count: 0 } => format!("no snapshots of zfs dataset {dataset} found"),
-            Self::Zfs { dataset, count } => format!(
-                "{} of zfs dataset {dataset} may keep older versions; remove them first",
-                crate::ui::count(*count as u64, "snapshot", "snapshots")
-            ),
-        }
-    }
 }
 
 /// a count, or why there is none.
@@ -85,17 +66,6 @@ pub(crate) fn probe(tool: Tool, path: &Path) -> Probe {
     match tool {
         Tool::Btrfs => btrfs_using(path, std::ffi::OsStr::new("btrfs")),
         Tool::Zfs => zfs(path),
-    }
-}
-
-/// the advice text for a probe without a count.
-pub(crate) fn describe_failure(failure: Failure) -> &'static str {
-    match failure {
-        Failure::TooLarge => "could not check: output too large",
-        Failure::Timeout => "could not check: the tool timed out",
-        Failure::Unavailable => {
-            "could not check: the tool is unavailable or did not identify the storage"
-        }
     }
 }
 
@@ -236,12 +206,6 @@ mod tests {
                 output.push_str(&source_row);
             }
             prop_assert_eq!(btrfs_count(id, &output), Some(direct));
-            let expected = match direct {
-                0 => "no direct snapshots of its btrfs subvolume found; older snapshot ancestry is unknown".to_owned(),
-                1 => "1 direct snapshot of its btrfs subvolume may keep older versions; remove them first".to_owned(),
-                _ => format!("{direct} direct snapshots of its btrfs subvolume may keep older versions; remove them first"),
-            };
-            prop_assert_eq!(Count::Btrfs(direct).describe(), expected);
         }
 
         #[test]
@@ -281,13 +245,6 @@ mod tests {
                 writeln!(snapshots, "{dataset}@backup-{index}").unwrap();
             }
             prop_assert_eq!(zfs_count(&dataset, &snapshots), count);
-            let expected = match count {
-                0 => format!("no snapshots of zfs dataset {dataset} found"),
-                1 => format!("1 snapshot of zfs dataset {dataset} may keep older versions; remove them first"),
-                _ => format!("{count} snapshots of zfs dataset {dataset} may keep older versions; remove them first"),
-            };
-            let found = Count::Zfs { dataset: dataset.clone(), count };
-            prop_assert_eq!(found.describe(), expected);
         }
 
         #[test]
@@ -368,10 +325,6 @@ mod tests {
         assert_eq!(
             btrfs_using(dir.path(), std::ffi::OsStr::new("mudo-missing-tool")),
             Err(Failure::Unavailable)
-        );
-        assert_eq!(
-            describe_failure(Failure::Timeout),
-            "could not check: the tool timed out"
         );
     }
 

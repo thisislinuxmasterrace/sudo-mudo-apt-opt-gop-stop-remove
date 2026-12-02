@@ -58,7 +58,6 @@ pub(crate) use failure;
 #[derive(Clone, Copy)]
 pub(crate) enum Tone {
     Plain,
-    Heading,
     Info,
     Warning,
     Error,
@@ -104,7 +103,6 @@ fn styled(text: &str, tone: Tone, color: bool) -> String {
     }
     let code = match tone {
         Tone::Plain => return text.to_owned(),
-        Tone::Heading => "1;36",
         Tone::Info => "2",
         Tone::Warning => "33",
         Tone::Error => "1;31",
@@ -233,24 +231,6 @@ pub(crate) fn report(code: crate::document::Code, error: &error::Error) -> std::
     std::process::ExitCode::from(error.code)
 }
 
-pub(crate) fn section(title: &str, stderr: bool) {
-    if stderr && errors_only() {
-        return;
-    }
-    let gap = if mark_used(stderr) { "\n" } else { "" };
-    let title = styled(title, Tone::Heading, colors(stderr));
-    if stderr {
-        to_stderr(&format!("{gap}{title}\n"));
-    } else {
-        let _ = writeln!(io::stdout().lock(), "{gap}{title}");
-    }
-}
-
-pub(crate) fn stdout_line(args: fmt::Arguments<'_>) {
-    mark_used(false);
-    let _ = writeln!(io::stdout().lock(), "{args}");
-}
-
 /// a question on stderr, in bold like every question; the cursor stays after it for the answer.
 pub(crate) fn prompt(text: &str) {
     to_stderr(&paint::paint(text, paint::Paint::Bold, colors(true)));
@@ -298,20 +278,6 @@ pub(crate) fn count_grouped(n: u64, one: &str, many: &str) -> String {
 /// `1 pass`, `3 passes`: a count with its noun in the right number.
 pub(crate) fn count(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
-}
-
-/// the notes before an erase. under a heading they are indented like the other sections.
-pub(crate) fn risks(notes: &[String], heading: bool) {
-    if notes.is_empty() || errors_only() {
-        return;
-    }
-    if heading {
-        section("risks", true);
-    }
-    let indent = if heading { "  " } else { "" };
-    for note in notes {
-        write_stderr(&format!("{indent}{note}"), Tone::Warning);
-    }
 }
 
 #[cfg(test)]
@@ -418,11 +384,11 @@ mod tests {
 
     #[test]
     fn all_terminal_tones_match_golden_sequences() {
-        let tones = [Tone::Heading, Tone::Info, Tone::Warning, Tone::Error];
+        let tones = [Tone::Info, Tone::Warning, Tone::Error];
         let actual = tones.map(|tone| styled("text", tone, true)).join("\n");
         assert_eq!(
             actual,
-            "\x1b[1;36mtext\x1b[0m\n\x1b[2mtext\x1b[0m\n\x1b[33mtext\x1b[0m\n\x1b[1;31mtext\x1b[0m"
+            "\x1b[2mtext\x1b[0m\n\x1b[33mtext\x1b[0m\n\x1b[1;31mtext\x1b[0m"
         );
         assert!(
             tones

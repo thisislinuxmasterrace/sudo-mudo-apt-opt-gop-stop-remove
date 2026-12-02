@@ -253,7 +253,11 @@ fn a_free_space_dry_run_with_y_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let out = run(&["free-space", path_str(dir.path()), "-n", "-y"], "");
     assert_exit(&out, 0);
-    assert!(stdout(&out).contains("  1 pass\n"), "{}", stdout(&out));
+    assert!(
+        stdout(&out).ends_with("\ndry run: nothing was erased\n"),
+        "{}",
+        stdout(&out)
+    );
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 

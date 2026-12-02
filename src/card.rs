@@ -7,6 +7,7 @@
 
 mod copies;
 mod depth;
+mod free_space;
 pub(crate) mod layout;
 mod question;
 #[cfg(test)]
@@ -25,10 +26,11 @@ use crate::ui::{count, count_grouped, shown};
 use layout::{Line, glyph, label, verdict_glyph, words};
 
 pub(crate) use depth::{free_space_command, free_space_with};
+pub(crate) use free_space::FreeSpace;
 pub(crate) use layout::render;
-pub(crate) use question::Typed;
 #[cfg(test)]
 use question::typeable;
+pub(crate) use question::{Question, Typed};
 
 /// targets named before `and N more`.
 const SHOWN_TARGETS: usize = 3;

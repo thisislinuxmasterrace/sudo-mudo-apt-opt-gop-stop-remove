@@ -107,29 +107,6 @@ pub(crate) fn detect(path: &Path, filesystem: Option<&str>) -> Encryption {
     }
 }
 
-/// dm-crypt under a mount. a btrfs volume over several devices is reported only when every member
-/// gives the same answer.
-#[cfg(target_os = "linux")]
-pub(crate) fn detect_for_mount(
-    mount: &super::mountinfo::Entry,
-    members: Option<&super::facts::BtrfsMembers>,
-) -> Encryption {
-    if mount.fs_type == "ecryptfs" {
-        return Encryption::Ecryptfs;
-    }
-    match members {
-        Some(members) => detect_members(members.block_dirs()),
-        None => detect_block(super::flash::block_dir_for_mount(mount)),
-    }
-}
-
-/// not checked when the member list is incomplete or the members do not agree.
-#[cfg(target_os = "linux")]
-fn detect_members(dirs: Option<Vec<std::path::PathBuf>>) -> Encryption {
-    dirs.and_then(|dirs| super::flash::agreed(dirs.into_iter().map(|dir| detect_block(Some(dir)))))
-        .unwrap_or(Encryption::NotChecked)
-}
-
 #[cfg(target_os = "linux")]
 fn detect_block(block: Option<std::path::PathBuf>) -> Encryption {
     let Some(block) = block else {
@@ -258,28 +235,6 @@ mod tests {
         fs::create_dir_all(dir.join("dm")).unwrap();
         fs::write(dir.join("dm").join("uuid"), format!("{uuid}\n")).unwrap();
         dir
-    }
-
-    #[test]
-    fn btrfs_members_report_dm_crypt_only_when_they_agree() {
-        let root = tempfile::tempdir().unwrap();
-        let crypt = dm(root.path(), "dm-0", "CRYPT-LUKS2-abc-name");
-        let other = dm(root.path(), "dm-1", "CRYPT-LUKS2-def-name");
-        let plain = root.path().join("sda");
-        fs::create_dir_all(&plain).unwrap();
-        assert_eq!(
-            detect_members(Some(vec![crypt.clone(), other])),
-            Encryption::DmCrypt
-        );
-        assert_eq!(
-            detect_members(Some(vec![plain.clone(), plain.clone()])),
-            Encryption::NoneDetected
-        );
-        assert_eq!(
-            detect_members(Some(vec![crypt, plain])),
-            Encryption::NotChecked
-        );
-        assert_eq!(detect_members(None), Encryption::NotChecked);
     }
 
     #[test]

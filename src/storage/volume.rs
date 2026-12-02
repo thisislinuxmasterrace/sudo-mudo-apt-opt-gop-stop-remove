@@ -30,6 +30,10 @@ pub(crate) enum VolumeEncryption {
 pub(crate) enum SnapshotKind {
     #[default]
     Local,
+    #[cfg_attr(
+        not(any(windows, test)),
+        allow(dead_code, reason = "only windows counts shadow copies")
+    )]
     Shadow,
 }
 

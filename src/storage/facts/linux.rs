@@ -1,10 +1,10 @@
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use nix::fcntl::{OFlag, open};
 use nix::sys::stat::Mode;
 
-use crate::device::linux::topology::{DeviceNumber, Gap, NodeId, NodeKind, Topology};
+use crate::device::linux::topology::{DeviceNumber, NodeId, Topology};
 use crate::storage::mountinfo;
 
 use super::cache::Cache;
@@ -37,86 +37,28 @@ pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
     volume_of_open_directory(&file)
 }
 
-/// the members of a btrfs volume that sysfs lists with more than one device.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct BtrfsMembers {
-    pub(crate) devices: Vec<DeviceNumber>,
-    /// false when sysfs did not list every device of the volume.
-    pub(crate) complete: bool,
-}
-
-impl BtrfsMembers {
-    /// the sysfs directory of every member, `None` when the list is incomplete.
-    pub(crate) fn block_dirs(&self) -> Option<Vec<PathBuf>> {
-        self.complete.then(|| {
-            self.devices
-                .iter()
-                .map(|id| PathBuf::from(format!("/sys/dev/block/{}:{}", id.major, id.minor)))
-                .collect()
-        })
-    }
-}
-
-#[derive(Clone)]
-struct MountProbe {
-    stack: Option<DiscardStack>,
-    members: Option<BtrfsMembers>,
-}
-
-/// the topology facts of each mount, read once per run. the card reads the volume of every
+/// the discard stack of each mount, read once per run. the card reads the volume of every
 /// command-line target, and the topology rereads sysfs and may start `zpool status`.
-static PROBES: Cache<mountinfo::Entry, MountProbe, ()> = Cache::new();
+static PROBES: Cache<mountinfo::Entry, Option<DiscardStack>, ()> = Cache::new();
 
 pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
     let table = mountinfo::read_table().ok()?;
     let mount = mountinfo::entry_for_file(&table, file)?;
-    let (probe, _) = PROBES.get_or_probe(mount.clone(), false, || probe(&mount, &table), || ());
+    let (stack, _) = PROBES.get_or_probe(mount.clone(), false, || probe(&mount, &table), || ());
     Some(VolumeFacts {
         volume: Some(VolumeId::LinuxMount(mount.point)),
         discard: DiscardFacts {
             mount_option: discard_option(&mount.options),
-            stack: probe.stack,
+            stack,
         },
-        btrfs_members: probe.members,
         ..VolumeFacts::default()
     })
 }
 
-fn probe(mount: &mountinfo::Entry, table: &[u8]) -> MountProbe {
-    match Topology::from_mount(mount, table) {
-        Ok((topology, source)) => MountProbe {
-            members: btrfs_members(&topology, &source),
-            stack: Some(discard_stack(&topology, &source)),
-        },
-        Err(_) => MountProbe {
-            stack: None,
-            members: None,
-        },
-    }
-}
-
-/// `None` for a volume that is not btrfs or that sysfs lists with one device only: its medium and
-/// encryption come from the mount source.
-fn btrfs_members(topology: &Topology, source: &NodeId) -> Option<BtrfsMembers> {
-    let NodeId::Btrfs(uuid) = source else {
-        return None;
-    };
-    let NodeKind::Btrfs { members } = &topology.nodes.get(source)?.kind else {
-        return None;
-    };
-    if members.len() < 2 {
-        return None;
-    }
-    let listed_gap = topology.gaps.iter().any(|gap| match gap {
-        Gap::BtrfsMember(path) => {
-            path.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(uuid))
-        }
-        _ => false,
-    });
-    Some(BtrfsMembers {
-        devices: members.iter().copied().collect(),
-        complete: !listed_gap,
-    })
+fn probe(mount: &mountinfo::Entry, table: &[u8]) -> Option<DiscardStack> {
+    Topology::from_mount(mount, table)
+        .ok()
+        .map(|(topology, source)| discard_stack(&topology, &source))
 }
 
 fn discard_stack(topology: &Topology, source: &NodeId) -> DiscardStack {
@@ -241,61 +183,6 @@ mod tests {
             }
         }
         println!("{facts:?}");
-    }
-
-    #[test]
-    fn only_a_btrfs_volume_over_several_devices_lists_its_members() {
-        use crate::device::linux::topology::Node;
-
-        const UUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
-        let device = |minor| DeviceNumber { major: 8, minor };
-        let topology = |members: &[DeviceNumber], gaps: Vec<Gap>| Topology {
-            target: None,
-            nodes: [(
-                NodeId::Btrfs(UUID.to_owned()),
-                Node {
-                    name: UUID.to_owned(),
-                    kind: NodeKind::Btrfs {
-                        members: members.iter().copied().collect(),
-                    },
-                    mounts: Default::default(),
-                },
-            )]
-            .into(),
-            links: Default::default(),
-            gaps: gaps.into_iter().collect(),
-        };
-        let source = NodeId::Btrfs(UUID.to_owned());
-        let both = [device(1), device(17)];
-        assert_eq!(
-            btrfs_members(&topology(&both, vec![]), &source),
-            Some(BtrfsMembers {
-                devices: both.to_vec(),
-                complete: true,
-            })
-        );
-        let own_gap = Gap::BtrfsMember(format!("/sys/fs/btrfs/{UUID}/devinfo").into());
-        let members = btrfs_members(&topology(&both, vec![own_gap]), &source).unwrap();
-        assert!(!members.complete);
-        assert_eq!(members.block_dirs(), None);
-        // a gap of another btrfs volume does not make this list incomplete.
-        let other = Gap::BtrfsMember("/sys/fs/btrfs/other/devinfo".into());
-        let members = btrfs_members(&topology(&both, vec![other]), &source).unwrap();
-        assert_eq!(
-            members.block_dirs(),
-            Some(vec![
-                PathBuf::from("/sys/dev/block/8:1"),
-                PathBuf::from("/sys/dev/block/8:17")
-            ])
-        );
-        assert_eq!(
-            btrfs_members(&topology(&[device(1)], vec![]), &source),
-            None
-        );
-        assert_eq!(
-            btrfs_members(&topology(&both, vec![]), &NodeId::Block(device(1))),
-            None
-        );
     }
 
     #[test]

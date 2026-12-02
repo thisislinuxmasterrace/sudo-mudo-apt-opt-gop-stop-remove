@@ -6,7 +6,7 @@ mod cache;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 mod tool_snapshots;
 #[cfg(any(windows, test))]
 mod volume_query;
@@ -16,13 +16,14 @@ mod windows;
 #[cfg(all(target_os = "linux", test))]
 pub(crate) use linux::DiscardStack;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{BtrfsMembers, DiscardFacts, MountDiscard};
+pub(crate) use linux::{DiscardFacts, MountDiscard};
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{Unguarded, is_dataless, without_materializing};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(any(target_os = "macos", windows))]
 use super::Medium;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,9 +68,9 @@ impl<T> Evidence<T> {
     }
 }
 
-pub(crate) use super::volume::{Protection, VolumeView};
+pub(crate) use super::volume::Protection;
 #[cfg(any(target_os = "macos", windows))]
-use super::volume::{SnapshotKind, VolumeEncryption};
+use super::volume::{SnapshotKind, VolumeEncryption, VolumeView};
 
 #[cfg(any(target_os = "macos", windows))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -121,26 +122,17 @@ pub(crate) struct VolumeFacts {
     pub(crate) protection: Evidence<Protection>,
     #[cfg(target_os = "linux")]
     pub(crate) discard: linux::DiscardFacts,
-    /// a btrfs volume over more than one device: the medium and dm-crypt are taken from every
-    /// member, not from the mount source alone.
-    #[cfg(target_os = "linux")]
-    pub(crate) btrfs_members: Option<linux::BtrfsMembers>,
 }
 
 impl VolumeFacts {
     /// flash only on a sourced positive solid-state report. a seek penalty never decides it.
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn medium(&self) -> Medium {
         if matches!(self.solid_state, Evidence::Reported { .. }) {
             Medium::Flash
         } else {
             Medium::Unknown
         }
-    }
-
-    /// the snapshot count and protection state without their sources. linux reports neither.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn view(&self) -> VolumeView {
-        VolumeView::UNKNOWN
     }
 
     /// the snapshot count and protection state without their sources.
@@ -175,15 +167,11 @@ impl VolumeFacts {
         None
     }
 
-    /// the mount point of the volume on unix, for printed commands.
+    /// the mount point of the volume on macos, for printed commands.
+    #[cfg(target_os = "macos")]
     pub(crate) fn mount(&self) -> Option<&Path> {
         match self.volume.as_ref()? {
-            #[cfg(target_os = "macos")]
             VolumeId::Darwin { mount, .. } => Some(mount),
-            #[cfg(target_os = "linux")]
-            VolumeId::LinuxMount(mount) => Some(mount),
-            #[cfg(windows)]
-            VolumeId::WindowsGuid(_) => None,
         }
     }
 }
@@ -228,15 +216,12 @@ pub(crate) fn detail_jobs(paths: &[PathBuf]) -> Vec<Job> {
 
 /// the btrfs or zfs snapshot count of the subvolume or dataset that holds `path`, probed once per
 /// filesystem device in a run.
+#[cfg(target_os = "linux")]
 pub(crate) fn tool_snapshots(
     path: &Path,
     tool: crate::snapshots::tools::Tool,
 ) -> crate::snapshots::tools::Probe {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let probe = tool_snapshots::at(path, tool);
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let probe = crate::snapshots::tools::probe(tool, path);
-    probe
+    tool_snapshots::at(path, tool)
 }
 
 /// the cheap medium answer for the volume under `path`: diskutil info on macos, a disk ioctl on
@@ -273,9 +258,8 @@ pub(crate) fn volume_at(path: &Path) -> VolumeFacts {
     windows::volume_at(path).unwrap_or_default()
 }
 
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn volume_of_open_directory(file: &std::fs::File) -> VolumeFacts {
-    #[cfg(target_os = "linux")]
-    let facts = linux::volume_of_open_directory(file);
     #[cfg(target_os = "macos")]
     let facts = macos::volume_of_open_directory(file);
     #[cfg(windows)]
@@ -303,13 +287,17 @@ mod tests {
     use super::*;
 
     // any source of this platform stands in for the solid-state report.
-    #[cfg(target_os = "linux")]
-    const SOURCE: Source = Source::LinuxDiscardQueue;
     #[cfg(target_os = "macos")]
     const SOURCE: Source = Source::DiskutilSolidState;
     #[cfg(windows)]
     const SOURCE: Source = Source::NvmeBus;
 
+    #[test]
+    fn only_windows_reports_a_seek_penalty() {
+        assert_eq!(VolumeFacts::default().seek_penalty(), None);
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn only_a_positive_solid_state_report_makes_the_medium_flash() {
         let reported = VolumeFacts {
@@ -327,7 +315,6 @@ mod tests {
             assert_eq!(hint.medium(), Medium::Unknown);
             assert_eq!(hint.seek_penalty(), Some(seek_penalty));
         }
-        assert_eq!(VolumeFacts::default().seek_penalty(), None);
         // the snapshot kind names the platform's mechanism; the facts themselves stay unknown.
         let view = VolumeFacts::default().view();
         assert_eq!(view.snapshots, None);

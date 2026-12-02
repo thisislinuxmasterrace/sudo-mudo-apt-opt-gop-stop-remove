@@ -124,7 +124,7 @@ fn key_lines(target: &Target<'_>) -> Vec<Line> {
 
 /// `btrfs at /home · ssd (nvme0n1) · encryption: none detected`, dim. a link or a special file
 /// has no volume read.
-fn facts_line(volume: &TargetVolume, kind: TargetKind) -> Option<Vec<Span>> {
+pub(super) fn facts_line(volume: &TargetVolume, kind: TargetKind) -> Option<Vec<Span>> {
     if !matches!(kind, TargetKind::File | TargetKind::Dir) {
         return None;
     }
@@ -263,24 +263,7 @@ fn reach(target: &Target<'_>) -> Vec<Line> {
             None,
         )),
         Cause::Flash => lines.extend(trim(target, &mount)),
-        Cause::MediumUnknown => {
-            lines.push(action(
-                "what the disk reports:".to_owned(),
-                Some(match volume.os {
-                    Os::Linux => "lsblk -d -o NAME,ROTA,TRAN,MODEL".to_owned(),
-                    Os::Macos => format!("diskutil info {}", shell_word(&mount)),
-                    Os::Windows => {
-                        "Get-PhysicalDisk | Format-Table FriendlyName,BusType,MediaType".to_owned()
-                    }
-                }),
-            ));
-            if let Some(hint) = seek_hint(target.path) {
-                lines.push(Line::item(
-                    6,
-                    vec![glyph(Glyph::Fact), words(format!(" {hint}"))],
-                ));
-            }
-        }
+        Cause::MediumUnknown => lines.extend(disk_report(volume, &mount, target.path)),
         Cause::Lvm => lines.push(action(
             "list the lvm snapshots:".to_owned(),
             Some("sudo lvs".to_owned()),
@@ -296,6 +279,28 @@ fn reach(target: &Target<'_>) -> Vec<Line> {
         lines.push(action(
             "earlier versions:".to_owned(),
             Some(free_space_command(&dir)),
+        ));
+    }
+    lines
+}
+
+/// the command that shows what the disk reports about itself, and the windows seek hint for
+/// `path`.
+pub(super) fn disk_report(volume: &TargetVolume, mount: &str, path: &std::path::Path) -> Vec<Line> {
+    let mut lines = vec![action(
+        "what the disk reports:".to_owned(),
+        Some(match volume.os {
+            Os::Linux => "lsblk -d -o NAME,ROTA,TRAN,MODEL".to_owned(),
+            Os::Macos => format!("diskutil info {}", shell_word(mount)),
+            Os::Windows => {
+                "Get-PhysicalDisk | Format-Table FriendlyName,BusType,MediaType".to_owned()
+            }
+        }),
+    )];
+    if let Some(hint) = seek_hint(path) {
+        lines.push(Line::item(
+            6,
+            vec![glyph(Glyph::Fact), words(format!(" {hint}"))],
         ));
     }
     lines
@@ -322,22 +327,37 @@ fn seek_hint(_path: &std::path::Path) -> Option<&'static str> {
 
 /// trim after the erase on flash. it asks the drive to discard freed blocks; it is not an erase.
 fn trim(target: &Target<'_>, mount: &str) -> Vec<Line> {
-    let volume = &target.report.facts.volume;
+    let facts = &target.report.facts;
+    trim_after(
+        "the erase",
+        &facts.volume,
+        crate::assessment::target::trim(target.path, facts),
+        mount,
+    )
+}
+
+/// trim after `work` on flash, from the linux discard facts `trim` of the volume.
+pub(super) fn trim_after(
+    work: &str,
+    volume: &TargetVolume,
+    trim: Option<Trim>,
+    mount: &str,
+) -> Vec<Line> {
     let tail = "asks the drive to discard freed blocks; not an erase".to_owned();
     match volume.os {
-        Os::Linux => match crate::assessment::target::trim(target.path, &target.report.facts) {
+        Os::Linux => match trim {
             Some(Trim::Plain) => vec![action(
-                format!("after the erase, {tail}:"),
+                format!("after {work}, {tail}:"),
                 Some(format!("sudo fstrim -v {}", shell_word(mount))),
             )],
             Some(Trim::MayFail) => vec![action(
-                format!("after the erase, {tail}; a layer below may not pass discard:"),
+                format!("after {work}, {tail}; a layer below may not pass discard:"),
                 Some(format!("sudo fstrim -v {}", shell_word(mount))),
             )],
             Some(Trim::Online | Trim::Refused) | None => Vec::new(),
         },
         Os::Windows => vec![action(
-            format!("after the erase, {tail}:"),
+            format!("after {work}, {tail}:"),
             Some(format!(
                 "Optimize-Volume -DriveLetter {} -ReTrim",
                 volume
@@ -350,7 +370,7 @@ fn trim(target: &Target<'_>, mount: &str) -> Vec<Line> {
 }
 
 /// `→ <text>`, with a command after it.
-fn action(text: String, run: Option<String>) -> Line {
+pub(super) fn action(text: String, run: Option<String>) -> Line {
     let mut spans = vec![glyph(Glyph::Action), words(format!(" {text}"))];
     if let Some(run) = run {
         spans.extend([words(" "), command(run)]);

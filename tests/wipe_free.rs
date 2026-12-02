@@ -92,7 +92,7 @@ fn the_details_of_wipe_free_keep_the_refusals() {
     let root = if cfg!(windows) { r"C:\" } else { "/" };
     let out = run(&["free-space", "-n", "-v", root], "");
     assert_exit(&out, 1);
-    assert!(!String::from_utf8_lossy(&out.stdout).contains("advice"));
+    assert!(out.stdout.is_empty());
 }
 
 #[test]
@@ -103,8 +103,19 @@ fn wipe_free_dry_run_writes_nothing() {
 
     assert_exit(&out, 0);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("would fill"));
-    assert!(stdout.contains("free space (including blocks reserved for root):"));
+    assert!(stdout.starts_with("  free space of "), "{stdout}");
+    assert!(
+        stdout.contains(" stays full while this runs: programs writing to it may fail\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("  not checked: blocks held by open files, backup tools, "),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with("\ndry run: nothing was erased\n"),
+        "{stdout}"
+    );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
@@ -120,7 +131,12 @@ fn wipe_free_dry_run_follows_a_link_to_a_directory() {
     let out = run(&["free-space", path_str(&link), "--dry-run"], "");
 
     assert_exit(&out, 0);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("would fill"));
+    // the card names the directory as given; the fill and its facts follow the link.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.starts_with(&format!("  free space of {}  ", path_str(&link))),
+        "{stdout}"
+    );
     assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
 }
 
@@ -133,7 +149,25 @@ fn wipe_free_declined_exits_with_three() {
 
     let declined = answer(&["free-space", path_str(dir.path())], &["n\n"]);
     assert_exit(&declined, 3);
-    assert!(String::from_utf8_lossy(&declined.stderr).ends_with("[y/N] n\nnothing was erased\n"));
+    let stderr = String::from_utf8_lossy(&declined.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "erase the free space of {} (",
+            path_str(dir.path())
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.ends_with(")? [y/N/?] n\nnothing was erased\n"),
+        "{stderr}"
+    );
+
+    // `?` prints the details and asks again.
+    let depth = answer(&["free-space", path_str(dir.path())], &["?\n", "n\n"]);
+    assert_exit(&depth, 3);
+    let stderr = String::from_utf8_lossy(&depth.stderr);
+    assert!(stderr.contains("\n  details\n"), "{stderr}");
+    assert_eq!(stderr.matches("[y/N/?] ").count(), 2, "{stderr}");
 
     // no answer: the question gets end of input.
     let eof = answer(&["free-space", path_str(dir.path())], &[]);
@@ -199,10 +233,10 @@ fn wipe_free_refuses_a_memory_filesystem() {
     assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
     assert_eq!(fs::read_dir(&mount).unwrap().count(), 0);
 
-    // the refusals come before the advice.
+    // the refusals come before the card.
     let out = run(&["free-space", "-n", "-v", path_str(&mount)], "");
     assert_exit(&out, 1);
     assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
-    assert!(!String::from_utf8_lossy(&out.stdout).contains("advice"));
+    assert!(out.stdout.is_empty());
     assert_eq!(fs::read_dir(&mount).unwrap().count(), 0);
 }

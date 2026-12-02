@@ -385,6 +385,14 @@ fn real_dir(dir: &Path) -> PathBuf {
     dir.to_path_buf()
 }
 
+/// the snapshots of the volume, subvolume or dataset that holds `dir`, for the free-space card:
+/// the blocks they hold are not free space. the volume probes must have been joined.
+pub(crate) fn volume_snapshots(dir: &Path) -> KnownCopies {
+    let mut known = KnownCopies::default();
+    add_volume_snapshots(dir, &mut known);
+    known
+}
+
 /// the volume's snapshot count, read with the volume details that every erase run turns on. an
 /// answer of none adds nothing; no answer, whether the probe failed, timed out or printed too much,
 /// is a check that could not run.
@@ -434,7 +442,7 @@ fn add_volume_snapshots(_path: &Path, _known: &mut KnownCopies) {}
 
 /// a count of none adds nothing. a probe without a count, because the tool is missing, failed,
 /// timed out or printed more than its cap, is a check that could not run.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn add_tool_snapshots(
     tool: crate::snapshots::tools::Tool,
     probe: &crate::snapshots::tools::Probe,

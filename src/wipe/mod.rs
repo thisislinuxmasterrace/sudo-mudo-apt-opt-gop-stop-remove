@@ -1,7 +1,6 @@
 //! erases the free space of a filesystem: one pass fills the free blocks with temporary files that
 //! disappear by themselves.
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) mod facts;
 mod fill;
 mod release;
@@ -52,6 +51,35 @@ impl Directory {
         {
             windows::volume_space(&self.file).map(|(_, free)| free)
         }
+    }
+
+    /// free bytes of the opened volume, as `free_bytes`, and how many of them are reserved for root,
+    /// from one observation. windows reserves none.
+    pub fn space(&self) -> (Option<u64>, Option<u64>) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            crate::storage::free_and_reserved_bytes_of_open(&self.file)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            (self.free_bytes(), None)
+        }
+    }
+
+    /// the device or dataset the opened directory's filesystem is mounted from, as linux names it:
+    /// `/dev/sda2`, `/dev/mapper/vg-home` or `tank/home`. other sources, such as `overlay` or
+    /// `none`, name nothing a reader could find.
+    #[cfg(target_os = "linux")]
+    pub fn source(&self) -> Option<String> {
+        let table = crate::storage::mountinfo::read_table().ok()?;
+        let entry = crate::storage::mountinfo::entry_for_file(&table, &self.file)?;
+        let source = entry.source.to_str()?;
+        (source.starts_with("/dev/") || entry.fs_type == "zfs").then(|| source.to_owned())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn source(&self) -> Option<String> {
+        None
     }
 
     /// refuses a directory that must not be filled. runs again before every fill file: the check is

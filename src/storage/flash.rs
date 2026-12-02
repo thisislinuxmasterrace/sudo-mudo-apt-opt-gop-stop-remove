@@ -1,8 +1,7 @@
 //! flash detection: sysfs on linux, the cached volume medium on macos and windows.
 
-use std::path::Path;
 #[cfg(target_os = "linux")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
 use super::fs_name::mount_source;
@@ -26,12 +25,6 @@ impl Medium {
             Self::Unknown => "unknown",
         }
     }
-}
-
-/// true when the device under `path` is known to be flash. when the answer is unclear, it is false.
-#[cfg(target_os = "linux")]
-pub(super) fn is_flash(path: &Path) -> bool {
-    medium(path) == Medium::Flash
 }
 
 #[cfg(target_os = "linux")]
@@ -69,53 +62,6 @@ impl<T: Copy> PerDisk<T> {
     }
 }
 
-/// the medium of a mount. a btrfs volume over several devices has one only when every member
-/// reports the same.
-#[cfg(target_os = "linux")]
-pub(crate) fn medium_for_mount(
-    mount: &super::mountinfo::Entry,
-    members: Option<&super::facts::BtrfsMembers>,
-) -> Medium {
-    match members {
-        Some(members) => medium_of_members(members.block_dirs()),
-        None => block_dir_for_mount(mount).map_or(Medium::Unknown, |dir| medium_of(&dir, 0)),
-    }
-}
-
-/// unknown when the member list is incomplete or the members do not agree.
-#[cfg(target_os = "linux")]
-fn medium_of_members(dirs: Option<Vec<PathBuf>>) -> Medium {
-    dirs.and_then(|dirs| agreed(dirs.iter().map(|dir| medium_of(dir, 0))))
-        .unwrap_or(Medium::Unknown)
-}
-
-/// the one answer that every item gives, `None` when they differ or there are none.
-#[cfg(target_os = "linux")]
-pub(super) fn agreed<T: PartialEq>(mut answers: impl Iterator<Item = T>) -> Option<T> {
-    let first = answers.next()?;
-    answers.all(|answer| answer == first).then_some(first)
-}
-
-#[cfg(target_os = "linux")]
-pub(super) fn block_dir_for_mount(mount: &super::mountinfo::Entry) -> Option<PathBuf> {
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
-
-    let (major, minor) = mount.dev.split_once(':')?;
-    let major: u32 = major.parse().ok()?;
-    let minor: u32 = minor.parse().ok()?;
-    if major == 0 {
-        let source = std::fs::metadata(&mount.source).ok()?;
-        if !source.file_type().is_block_device() {
-            return None;
-        }
-        return Some(sysfs_block_dir(source.rdev()));
-    }
-    Some(sysfs_block_dir(nix::sys::stat::makedev(
-        major.into(),
-        minor.into(),
-    )))
-}
-
 /// the sysfs directory of the block device that holds `path`, `None` when it cannot be told.
 #[cfg(target_os = "linux")]
 pub(crate) fn block_dir(path: &Path) -> Option<PathBuf> {
@@ -143,21 +89,6 @@ fn sysfs_block_dir(dev: u64) -> PathBuf {
         nix::sys::stat::major(dev),
         nix::sys::stat::minor(dev)
     ))
-}
-
-/// macos and windows: diskutil reports the volume as solid state, or every disk of the windows
-/// volume is on an nvme bus. only that cheap probe runs here, once per volume.
-#[cfg(any(target_os = "macos", windows))]
-pub(super) fn is_flash(path: &Path) -> bool {
-    matches!(
-        super::facts::medium_at(path),
-        super::facts::Evidence::Reported { .. }
-    )
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub(super) fn is_flash(_path: &Path) -> bool {
-    false
 }
 
 /// why the `queue/rotational` value of the disk at `disk_dir` cannot be trusted, `None` when nothing
@@ -274,27 +205,6 @@ mod tests {
         std::os::unix::fs::symlink(disk.join("sda1"), dm.join("slaves").join("sda1")).unwrap();
 
         assert_eq!(medium_of(&dm, 0), Medium::Flash);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn btrfs_members_give_a_medium_only_when_they_agree() {
-        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let flash = disk_with(first.path(), "0\n");
-        let spinning = disk_with(second.path(), "1\n");
-        assert_eq!(
-            medium_of_members(Some(vec![flash.clone(), flash.clone()])),
-            Medium::Flash
-        );
-        assert_eq!(
-            medium_of_members(Some(vec![spinning, flash])),
-            Medium::Unknown
-        );
-        assert_eq!(medium_of_members(Some(vec![])), Medium::Unknown);
-        // an incomplete member list is unknown, whatever the listed members say.
-        assert_eq!(medium_of_members(None), Medium::Unknown);
-        assert_eq!(agreed([1, 1, 1].into_iter()), Some(1));
-        assert_eq!(agreed([1, 2].into_iter()), None);
     }
 
     /// the medium of a path on this system is the walk of its device's sysfs entry, for every

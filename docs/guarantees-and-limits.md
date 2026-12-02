@@ -87,7 +87,7 @@ the drive's own erase works on the whole disk and destroys everything on it, the
 - luks volume: `cryptsetup luksErase /dev/<device>` removes every key slot. the volume stays readable to anyone with a header or key backup.
 - usb sticks and sd cards have no such commands.
 
-[linux device mode](devices.md) overwrites the named disk or partition, not space outside it. it is experimental, refuses ssds by default and does not use drive-level erase commands.
+[linux device mode](devices.md) overwrites the named disk or partition, not space outside it. it is experimental, refuses ssds by default and does not use drive-level erase commands; its card names the ones the drive's facts point to, with read-only commands to check support.
 
 ## what is not verified
 

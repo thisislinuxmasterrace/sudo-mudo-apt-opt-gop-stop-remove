@@ -56,7 +56,7 @@ a hard link shares one copy of the data with other names, so overwriting it eras
 
 ## special files
 
-fifos, sockets and character devices are refused when named, and listed as `other` in the summary and log when found in a tree. a block device given as a target switches the run to [device erase](devices.md) (linux only; elsewhere refused with code 1). a symlink to a device is refused, except the links under `/dev/disk/` described there.
+fifos, sockets and character devices are refused when named, and listed as `other` in the summary and log when found in a tree. a block device given as a target switches the run to [device erase](devices.md) (linux only; on macos and windows a device is refused by its name with code 1, with that system's own way to erase a drive). a symlink to a device is refused, except the links under `/dev/disk/` described there.
 
 ## what lifts a refusal
 

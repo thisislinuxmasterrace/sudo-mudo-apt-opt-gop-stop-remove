@@ -222,6 +222,9 @@ fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool)
         "log-with-wipe" => &["--log", log, "--wipe-free", dir],
         // the fixture is the tmpfs, so the refusal comes before any advice.
         "details-wipe-memory" => &["-n", "-v", "--wipe-free", dir],
+        // /dev/null stands in for a disk: refused before anything is opened, on every system.
+        "device" => &["--dry-run", "/dev/null"],
+        "device-mixed" => &["--dry-run", "/dev/null", file],
         "stdin-needs-force" => &["--files-from", "-"],
         // -f, so the pipe mode also reaches the list instead of stopping for want of a terminal.
         "missing-list" => &["-f", "--files-from", path_str(&list)],
@@ -368,7 +371,7 @@ fn blessing() -> bool {
 
 const FIELDS: [&str; 4] = ["exit", "stdout", "stderr", "log"];
 
-const CASES: [&str; 39] = [
+const CASES: [&str; 41] = [
     "dry",
     "decline",
     "erase-file",
@@ -402,6 +405,8 @@ const CASES: [&str; 39] = [
     "json-with-wipe",
     "log-with-wipe",
     "details-wipe-memory",
+    "device",
+    "device-mixed",
     "stdin-needs-force",
     "missing-list",
     "direct",

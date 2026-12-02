@@ -11,6 +11,8 @@ use std::ptr::NonNull;
 
 use crate::erase::{self, Options};
 use crate::progress::Progress;
+use crate::run::refusal::{BYPASS, plain};
+use crate::ui::error::{Error, Help, Message};
 
 use super::facts::{Facts, inspect};
 use super::target::Target;
@@ -22,14 +24,14 @@ nix::ioctl_read!(read_disk_sequence, 0x12, 128, u64);
 /// opens the device for writing with `O_DIRECT`, so the writes bypass the page cache. unless
 /// `allow_busy`, it is opened with `O_EXCL` too: the kernel then refuses a device that is mounted or
 /// claimed by another exclusive user, and keeps others from claiming it while it is open.
-pub(super) fn open_for_write(target: &Target, allow_busy: bool) -> Result<File, String> {
+pub(super) fn open_for_write(target: &Target, allow_busy: bool) -> Result<File, Error> {
     // verify the node without opening the device driver, then reopen that inode through procfs.
     let node = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
         .open(&target.path)
         .map_err(|err| open_error(&target.shown, &err))?;
-    check_node(&node, target)?;
+    check_node(&node, target).map_err(plain)?;
     let access = if allow_busy {
         libc::O_DIRECT
     } else {
@@ -40,7 +42,7 @@ pub(super) fn open_for_write(target: &Target, allow_busy: bool) -> Result<File, 
         .custom_flags(access | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(format!("/proc/self/fd/{}", node.as_raw_fd()))
         .map_err(|err| open_error(&target.shown, &err))?;
-    check_node(&file, target)?;
+    check_node(&file, target).map_err(plain)?;
     Ok(file)
 }
 
@@ -53,21 +55,26 @@ fn check_node(file: &File, target: &Target) -> Result<(), String> {
     Ok(())
 }
 
-/// the message for a device that could not be opened. EBUSY is the kernel's refusal of an exclusive
-/// open, so it reads like the other refusals.
-fn open_error(shown: &Path, err: &io::Error) -> String {
-    let shown = crate::ui::shown(shown);
+/// the error for a device that could not be opened. EBUSY is the kernel's refusal of an exclusive
+/// open, so it reads like the other refusals that `--i-know-what-i-am-doing` lifts.
+fn open_error(path: &Path, err: &io::Error) -> Error {
     if err.raw_os_error() == Some(libc::EBUSY) {
-        return format!(
-            "{shown}: the device is busy (mounted or claimed by the kernel or another program), refusing to erase it (--i-know-what-i-am-doing allows it)"
-        );
+        return Error::new(
+            crate::EXIT_STOPPED,
+            Message::path(path)
+                .and_text(" is busy (mounted or claimed by the kernel or another program)"),
+        )
+        .with_help(Help::fix(Message::text(BYPASS)));
     }
     let hint = if err.kind() == io::ErrorKind::PermissionDenied {
         " (erasing a device needs root)"
     } else {
         ""
     };
-    format!("{shown}: could not open for writing: {err}{hint}")
+    plain(format!(
+        "{}: could not open for writing: {err}{hint}",
+        crate::ui::shown(path)
+    ))
 }
 
 /// reads the device again and compares it with what was read before the confirmation. `Ok(false)`
@@ -276,7 +283,7 @@ mod tests {
             rdev: 0,
         };
 
-        let error = open_for_write(&target, false).unwrap_err();
+        let error = open_for_write(&target, false).unwrap_err().what.to_string();
         assert!(error.ends_with("the device changed while it was opened"));
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
     }
@@ -308,7 +315,7 @@ mod tests {
         std::os::unix::fs::symlink(&target.path, &alias).unwrap();
         target.path = alias;
         target.rdev ^= 1;
-        let error = open_for_write(&target, false).unwrap_err();
+        let error = open_for_write(&target, false).unwrap_err().what.to_string();
         assert!(error.ends_with("the device changed while it was opened"));
     }
 
@@ -375,14 +382,18 @@ mod tests {
         let busy = io::Error::from_raw_os_error(libc::EBUSY);
         let err = open_error(Path::new("/dev/sdb"), &busy);
 
-        assert!(err.starts_with("/dev/sdb: the device is busy"), "{err}");
-        assert!(err.ends_with("(--i-know-what-i-am-doing allows it)"));
+        assert_eq!(
+            err.what.to_string(),
+            "/dev/sdb is busy (mounted or claimed by the kernel or another program)"
+        );
+        assert_eq!(err.help.map(|help| help.plain()).as_deref(), Some(BYPASS));
+        assert_eq!(err.code, crate::EXIT_STOPPED);
     }
 
     #[test]
     fn permission_denied_hints_at_root() {
         let denied = io::Error::from_raw_os_error(libc::EACCES);
-        let err = open_error(Path::new("/dev/sdb"), &denied);
+        let err = open_error(Path::new("/dev/sdb"), &denied).what.to_string();
 
         assert!(err.starts_with("/dev/sdb: could not open for writing: "));
         assert!(err.ends_with("(erasing a device needs root)"), "{err}");

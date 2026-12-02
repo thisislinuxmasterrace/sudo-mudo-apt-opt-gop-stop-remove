@@ -1,23 +1,186 @@
-//! whole-device advice; commands are examples and are never executed.
+//! the other ways to erase a whole drive, printed next to a device's card and after a device
+//! refusal. nothing here is ever run. a command that destroys data is named only by its tool or as
+//! a template such as `/dev/<disk>`, without the command color; the real device name appears only
+//! in commands that just read, and those are colored for copying.
 
-pub(super) fn lines(partition: bool, non_rotational: bool) -> Vec<&'static str> {
-    let mut lines = vec![
-        "an overwrite reaches addressable blocks only; remapped blocks, snapshots and backups may retain data.",
-        "the commands below are alternatives to investigate, not a recommended sequence. check device identity, backups and manufacturer support first.",
-    ];
-    if partition {
-        lines.push("this target is a partition. firmware erase can affect the whole physical drive, including other partitions; do not substitute this partition path into a firmware command.");
+use super::refusal::PARTITION_NOTE;
+use crate::card::layout::{Line, Span, command, glyph, words};
+use crate::ui::glyph::Glyph;
+
+/// the system the advice is for: each has its own way to erase the drive it runs from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Platform {
+    Linux,
+    Mac,
+    Windows,
+    Other,
+}
+
+impl Platform {
+    pub(crate) const CURRENT: Self = if cfg!(target_os = "linux") {
+        Self::Linux
+    } else if cfg!(target_os = "macos") {
+        Self::Mac
+    } else if cfg!(windows) {
+        Self::Windows
+    } else {
+        Self::Other
+    };
+}
+
+/// what a drive's own read-only facts allow the advice to name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Hints {
+    /// the nvme controller of the drive, such as `/dev/nvme0`.
+    pub(crate) nvme: Option<String>,
+    /// a sata drive that reports itself non-rotational, such as `/dev/sdb`.
+    pub(crate) sata_ssd: Option<String>,
+    /// the target is a partition: what the advice erases is more than the target.
+    pub(crate) partition: bool,
+}
+
+/// the advice block: a heading at `indent`, one `→` line per way, then what none of them is. the
+/// ways come from every target's hints, each named once. with no way to name, there is no block.
+pub(crate) fn lines(platform: Platform, hints: &[Hints], indent: usize) -> Vec<Line> {
+    let item = indent + 2;
+    let mut lines = vec![Line::text(
+        indent,
+        "to erase a whole disk, check the device name first, then:",
+    )];
+    if let Some(way) = platform_way(platform) {
+        let mut spans = vec![glyph(Glyph::Action)];
+        spans.extend(way);
+        lines.push(Line::item(item, spans));
     }
-    if non_rotational {
-        lines.push(
-            "flash/non-rotational storage may keep blocks that ordinary overwrites cannot reach.",
-        );
+    let mut named: Vec<&str> = Vec::new();
+    for controller in hints.iter().filter_map(|hints| hints.nvme.as_deref()) {
+        if named.contains(&controller) {
+            continue;
+        }
+        named.push(controller);
+        lines.push(Line::item(
+            item,
+            vec![
+                glyph(Glyph::Action),
+                words(" nvme ssd: the drive's sanitize or format (nvme-cli); check support:"),
+            ],
+        ));
+        lines.push(Line::item(
+            item + 2,
+            vec![command(format!("sudo nvme id-ctrl {controller}"))],
+        ));
+    }
+    for disk in hints.iter().filter_map(|hints| hints.sata_ssd.as_deref()) {
+        if named.contains(&disk) {
+            continue;
+        }
+        named.push(disk);
+        lines.push(Line::item(
+            item,
+            vec![
+                glyph(Glyph::Action),
+                words(" sata ssd: ata security erase, following the drive maker's procedure;"),
+            ],
+        ));
+        lines.push(Line::item(
+            item + 2,
+            vec![
+                words("look first: "),
+                command(format!("sudo hdparm -I {disk}")),
+            ],
+        ));
+    }
+    if lines.len() == 1 {
+        return Vec::new();
+    }
+    // a partition is not what these erase: its whole drive goes, with every other partition.
+    lines.push(Line::text(
+        indent,
+        if hints.iter().any(|hints| hints.partition) {
+            "none of these is run from here; each erases the whole drive for good, other partitions included."
+        } else {
+            "none of these is run from here; each erases the whole drive for good."
+        },
+    ));
+    lines.push(Line::text(
+        indent,
+        if platform == Platform::Linux {
+            "blkdiscard and trim are not an erase."
+        } else {
+            "trim is not an erase."
+        },
+    ));
+    lines
+}
+
+/// the way that also erases the drive the system runs from, which no erase from inside it can.
+fn platform_way(platform: Platform) -> Option<Vec<Span>> {
+    let menu = |steps: &[&str]| {
+        let mut spans = Vec::new();
+        for (index, step) in steps.iter().enumerate() {
+            if index > 0 {
+                spans.push(glyph(Glyph::Menu));
+            }
+            let last = index + 1 == steps.len();
+            spans.push(words(if last {
+                format!(" {step}")
+            } else {
+                format!(" {step} ")
+            }));
+        }
+        spans
+    };
+    match platform {
+        Platform::Linux => Some(vec![words(
+            " nwipe, or boot shredos (it runs nwipe) to erase the system disk",
+        )]),
+        Platform::Mac => Some(vec![words(
+            " this mac: erase all content and settings; disk utility for external disks",
+        )]),
+        Platform::Windows => Some(menu(&[
+            "this pc: settings",
+            "system",
+            "recovery",
+            "reset this pc",
+            "remove everything, with clean data",
+        ])),
+        Platform::Other => None,
+    }
+}
+
+/// what `?` and `-v` add on linux: how the drive's own commands work and where they stop. these
+/// are templates, never a command to copy.
+#[cfg_attr(
+    not(any(target_os = "linux", test)),
+    allow(dead_code, reason = "only linux shows a device's details")
+)]
+pub(crate) fn depth_lines(indent: usize, partition: bool) -> Vec<Line> {
+    let item = |text: &str| {
+        Line::item(
+            indent,
+            vec![glyph(Glyph::Action), words(format!(" {text}"))],
+        )
+    };
+    let mut lines = Vec::new();
+    if partition {
+        lines.push(item(&format!(
+            "a partition: {PARTITION_NOTE}; never put a partition path into one"
+        )));
     }
     lines.extend([
-        "nvme: inspect supported sanitize actions with `nvme id-ctrl /dev/<controller>`. `nvme sanitize /dev/<controller> --sanact=2` requests block erase; `nvme format /dev/<namespace> --ses=1` requests user-data erase. support and affected namespaces depend on the controller; both can destroy data beyond this target.",
-        "ata: inspect security support and frozen state with `hdparm -I /dev/<whole-disk>`. security erase requires setting a password first; interruption can leave the disk locked. follow the manufacturer's procedure rather than copying a generic password sequence.",
-        "luks only: `cryptsetup luksErase /dev/<luks-volume>` removes keyslots without overwriting the data area. it destroys access only if no usable key, header backup or other unlocked mapping remains. it is not a file-level erase and does not apply to every dm-crypt mapping.",
-        "no command shown here proves physical erasure. usb bridges, virtual storage and unsupported firmware may prevent the intended operation.",
+        item(
+            "nvme: nvme sanitize /dev/<controller> --sanact=2 asks for a block erase, nvme format /dev/<namespace> --ses=1 for a user-data erase; which ones work and which namespaces they reach depend on the controller, and both can destroy data beyond the target",
+        ),
+        item(
+            "ata: a security erase needs a password set first, and an interruption can leave the drive locked; a frozen drive refuses it until it is power cycled",
+        ),
+        item(
+            "luks: cryptsetup luksErase /dev/<luks-volume> removes the keyslots and leaves the data area; access is gone only when no key, header backup or open mapping remains",
+        ),
+        Line::text(
+            indent,
+            "no command shown here proves physical erasure: usb bridges, virtual disks and firmware without support may keep it from happening.",
+        ),
     ]);
     lines
 }
@@ -25,18 +188,122 @@ pub(super) fn lines(partition: bool, non_rotational: bool) -> Vec<&'static str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::stream::{ColorChoice, Env, Output};
+
+    fn text(lines: &[Line], unicode: bool, color: bool) -> String {
+        let env = Env {
+            utf8_locale: unicode,
+            windows_terminal: unicode,
+            ..Env::default()
+        };
+        let choice = if color {
+            ColorChoice::Always
+        } else {
+            ColorChoice::Never
+        };
+        crate::card::render(lines, &Output::decide(choice, &env, unicode, None))
+    }
 
     #[test]
-    fn device_advice_preserves_scope_and_key_backup_limits() {
-        let text = lines(true, true).join("\n");
-        assert!(text.contains("including other partitions"));
-        assert!(text.contains("header backup"));
-        assert!(text.contains("unlocked mapping"));
-        assert!(text.contains("not a recommended sequence"));
-        assert!(
-            !lines(false, false)
-                .join("\n")
-                .contains("this target is a partition")
+    fn a_linux_hard_disk_gets_nwipe_and_what_is_not_an_erase() {
+        let lines = lines(Platform::Linux, &[Hints::default()], 0);
+        assert_eq!(
+            text(&lines, true, false),
+            "to erase a whole disk, check the device name first, then:\n\
+             \x20 → nwipe, or boot shredos (it runs nwipe) to erase the system disk\n\
+             none of these is run from here; each erases the whole drive for good.\n\
+             blkdiscard and trim are not an erase.\n"
         );
+    }
+
+    #[test]
+    fn nvme_and_sata_ssds_get_their_read_only_look_with_the_real_name() {
+        let nvme = Hints {
+            nvme: Some("/dev/nvme0".to_owned()),
+            ..Hints::default()
+        };
+        let hints = [
+            nvme.clone(),
+            Hints {
+                sata_ssd: Some("/dev/sdb".to_owned()),
+                ..Hints::default()
+            },
+            // a second namespace of the same controller is named once.
+            nvme,
+        ];
+        let lines = lines(Platform::Linux, &hints, 2);
+        assert_eq!(
+            text(&lines, false, false),
+            "  to erase a whole disk, check the device name first, then:\n\
+             \x20   -> nwipe, or boot shredos (it runs nwipe) to erase the system disk\n\
+             \x20   -> nvme ssd: the drive's sanitize or format (nvme-cli); check support:\n\
+             \x20     sudo nvme id-ctrl /dev/nvme0\n\
+             \x20   -> sata ssd: ata security erase, following the drive maker's procedure;\n\
+             \x20     look first: sudo hdparm -I /dev/sdb\n\
+             \x20 none of these is run from here; each erases the whole drive for good.\n\
+             \x20 blkdiscard and trim are not an erase.\n"
+        );
+    }
+
+    #[test]
+    fn only_the_read_only_commands_are_colored() {
+        let hints = [Hints {
+            nvme: Some("/dev/nvme0".to_owned()),
+            sata_ssd: Some("/dev/sda".to_owned()),
+            partition: false,
+        }];
+        let colored = text(&lines(Platform::Linux, &hints, 0), true, true);
+        assert!(colored.contains("\x1b[36msudo nvme id-ctrl /dev/nvme0\x1b[0m"));
+        assert!(colored.contains("look first: \x1b[36msudo hdparm -I /dev/sda\x1b[0m"));
+        assert_eq!(colored.matches("\x1b[36m").count(), 2, "{colored}");
+        // the destructive commands are templates in the details, never colored.
+        let depth = text(&depth_lines(4, false), true, true);
+        assert!(!depth.contains("\x1b[36m"), "{depth}");
+        assert!(depth.contains("/dev/<controller>") && depth.contains("/dev/<namespace>"));
+        assert!(depth.contains("both can destroy data beyond the target"));
+        assert!(depth.contains("header backup"));
+        assert!(!depth.contains("partition"), "{depth}");
+    }
+
+    #[test]
+    fn a_partition_is_told_that_the_drive_goes_with_its_other_partitions() {
+        let hints = [Hints {
+            nvme: Some("/dev/nvme0".to_owned()),
+            partition: true,
+            ..Hints::default()
+        }];
+        let card = text(&lines(Platform::Linux, &hints, 0), true, false);
+        assert!(
+            card.contains(
+                "\nnone of these is run from here; each erases the whole drive for good, other partitions included.\n"
+            ),
+            "{card}"
+        );
+        let depth = text(&depth_lines(4, true), true, false);
+        assert!(
+            depth.starts_with(&format!(
+                "    → a partition: {PARTITION_NOTE}; never put a partition path into one\n"
+            )),
+            "{depth}"
+        );
+    }
+
+    #[test]
+    fn mac_and_windows_name_their_own_reset() {
+        let mac = text(&lines(Platform::Mac, &[], 0), true, false);
+        assert!(mac.contains(
+            "  → this mac: erase all content and settings; disk utility for external disks\n"
+        ));
+        assert!(mac.ends_with("trim is not an erase.\n"), "{mac}");
+        assert!(!mac.contains("blkdiscard"));
+        let windows = lines(Platform::Windows, &[], 0);
+        assert!(text(&windows, true, false).contains(
+            "  → this pc: settings › system › recovery › reset this pc › remove everything, with clean data\n"
+        ));
+        assert!(text(&windows, false, false).contains(
+            "  -> this pc: settings > system > recovery > reset this pc > remove everything, with clean data\n"
+        ));
+        // no way of its own and nothing the facts point to: no heading over an empty list.
+        assert!(lines(Platform::Other, &[Hints::default()], 0).is_empty());
     }
 }

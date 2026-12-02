@@ -196,10 +196,12 @@ fn a_missing_number_after_n_beside_a_disk_says_what_n_means_now() {
     assert_exit(&out, 1);
     let text = stderr(&out);
     assert!(
-        text.contains("devices cannot be mixed with files\n"),
+        text.starts_with(&format!(
+            "error: devices cannot be mixed with files\n{N_NOTE}  help: erase the devices and the files in separate runs\n"
+        )),
         "{text}"
     );
-    assert!(text.ends_with(N_NOTE), "{text}");
+    assert!(text.ends_with("nothing was erased\n"), "{text}");
 
     write_file(dir.path(), "3");
     let out = run_in(Some(dir.path()), &["-n", "3", "/dev/null"], "");

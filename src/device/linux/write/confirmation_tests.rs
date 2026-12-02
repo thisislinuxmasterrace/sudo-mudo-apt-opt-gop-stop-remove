@@ -111,7 +111,10 @@ fn device_confirmation_requires_a_terminal_and_the_exact_path() {
 
     let (passed, terminal) = run_on_terminal(child("declined"), "wrong path\n");
     assert!(passed, "{terminal}");
-    assert!(terminal.contains("type the device path"), "{terminal}");
+    assert!(
+        terminal.contains(&format!("type {FIRST} to confirm [?]:")),
+        "{terminal}"
+    );
     assert!(
         terminal.contains("the device path did not match; nothing was erased"),
         "{terminal}"
@@ -175,8 +178,8 @@ fn device_recheck_uses_the_exit_code_for_its_position() {
                 field.clear();
                 assert_ne!(stderr.read_until(b':', &mut field).unwrap(), 0);
                 if field
-                    .windows(b"type the device path".len())
-                    .any(|part| part == b"type the device path")
+                    .windows(b"to confirm [?]".len())
+                    .any(|part| part == b"to confirm [?]")
                 {
                     break;
                 }
@@ -268,7 +271,7 @@ fn device_distinguishes_first_and_later_buffer_failures() {
     }
 
     for (call, detail) in [
-        ("1", "no device was written"),
+        ("1", "nothing was erased"),
         ("2", "this device and any later targets were not erased"),
     ] {
         let mut command = test_child(concat!(
@@ -338,7 +341,7 @@ fn device_explain_keeps_the_caveat_for_unknown_media() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stdout}{stderr}");
-    let caveat = "flash/non-rotational storage may keep blocks";
+    let caveat = "flash or unknown media may keep blocks that an overwrite cannot reach";
     assert!(
         stdout.contains(caveat) || stderr.contains(caveat),
         "{stdout}{stderr}"

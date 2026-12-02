@@ -1,7 +1,7 @@
 //! the two runs: erase of paths and `--wipe-free` (`free_space`), from validation to the exit code.
 
 mod free_space;
-mod refusal;
+pub(crate) mod refusal;
 mod screen;
 
 pub use free_space::run_wipe_free;
@@ -21,9 +21,9 @@ use crate::ui::stream::Stream;
 use crate::{EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, NAME, device, erase, log, preview, safety};
 use screen::{leftovers, print_dry_run, print_lines};
 
-/// prints a refusal or a failure as `<name>: <text>` and records it for the json document. the
-/// free-space and device runs still use this form; the erase of paths prints `error:`.
-pub(crate) fn fail(code: Code, path: Option<&Path>, text: impl fmt::Display) {
+/// prints a refusal or a failure as `<name>: <text>` and records it for the json document. only
+/// the free-space run still uses this form; the erase of paths and devices prints `error:`.
+fn fail(code: Code, path: Option<&Path>, text: impl fmt::Display) {
     let text = crate::ui::error_reason(&text);
     crate::ui::failure!("{NAME}: {text}");
     document::error(code, path, text);
@@ -35,7 +35,7 @@ fn refuse(code: Code, path: Option<&Path>, error: &Error) {
 }
 
 /// ends a run that changed nothing: after its errors, one line says so.
-fn stopped() -> ExitCode {
+pub(crate) fn stopped() -> ExitCode {
     crate::ui::message!(plain, "nothing was erased");
     ExitCode::from(EXIT_STOPPED)
 }
@@ -118,19 +118,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
             return device::run(paths, cli, opts);
         }
         Ok(false) => {}
-        Err(err) => {
-            fail(err.code, None, &err);
-            // `-n 3 /dev/sdb` meant three passes over the device before 0.4; now `3` is a path.
-            if err.code == Code::DevicesMixed
-                && let Some(number) = cli.number_after_n.as_deref()
-                && paths.iter().any(|path| path == number)
-                && std::fs::symlink_metadata(number)
-                    .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
-            {
-                crate::ui::error_note(crate::cli::N_NOTE);
-            }
-            return ExitCode::from(EXIT_STOPPED);
-        }
+        Err(err) => return device::refuse_paths(&err, cli, paths),
     }
 
     if !validate(paths, cli) {
@@ -416,12 +404,9 @@ fn interrupted_before(index: usize, path: &Path) -> ExitCode {
 /// routes ctrl+c, sigterm and sighup to the interrupt flag from the question to the end of the erase.
 pub fn start_interrupt_guard() -> Result<erase::InterruptGuard, ExitCode> {
     erase::InterruptGuard::install().map_err(|err| {
-        fail(
-            Code::Io,
-            None,
-            format!("could not install the interrupt handler: {err}"),
-        );
-        ExitCode::from(EXIT_STOPPED)
+        let text = format!("could not install the interrupt handler: {err}");
+        refuse(Code::Io, None, &refusal::plain(text));
+        stopped()
     })
 }
 
@@ -440,24 +425,23 @@ pub fn open_log(
             "note: the log contains file names; it is created with mode 0600"
         );
     }
+    let refuse_log = |code, text: String| refuse(code, Some(path), &refusal::plain(text));
     let created = log::Log::create(path).map_err(|err| {
-        fail(
+        refuse_log(
             Code::LogCreateFailed,
-            Some(path),
             format!("{}: could not create the log: {err}", shown(path)),
         );
-        ExitCode::from(EXIT_STOPPED)
+        stopped()
     })?;
     if let Err(err) = check_location(&created) {
         if created.discard().is_err() {
-            fail(
+            refuse_log(
                 Code::Io,
-                Some(path),
                 format!("{}: could not remove the log", shown(path)),
             );
         }
-        fail(err.code, Some(path), &err);
-        return Err(ExitCode::from(EXIT_STOPPED));
+        refuse_log(err.code, err.text);
+        return Err(stopped());
     }
     if let Err(err) = created.start(start) {
         let removed = if created.discard().is_ok() {
@@ -465,16 +449,15 @@ pub fn open_log(
         } else {
             "; the file is left in place"
         };
-        fail(
+        refuse_log(
             Code::LogCreateFailed,
-            Some(path),
             format!(
                 "{}: could not write the log: {err}{removed}",
-                crate::ui::shown(path),
+                shown(path),
                 err = crate::ui::error_reason(&err)
             ),
         );
-        return Err(ExitCode::from(EXIT_STOPPED));
+        return Err(stopped());
     }
     let created = Rc::new(created);
     log::keep_open(Rc::clone(&created));

@@ -5,7 +5,7 @@
     not(test),
     expect(
         dead_code,
-        reason = "a command inside the error line comes with the free-space and device errors"
+        reason = "a command inside the error line comes with the free-space errors"
     )
 )]
 

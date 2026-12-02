@@ -146,6 +146,9 @@ def cases(file, tree, log, root):
         "json-without-dry": ["--json", file],
         "json-with-wipe": ["--dry-run", "--json", "--wipe-free", root],
         "log-with-wipe": ["--log", log, "--wipe-free", root],
+        # refused by name before anything is opened: every mac has disk0.
+        "device": ["--dry-run", "/dev/disk0"],
+        "device-mixed": ["--dry-run", "/dev/null", file],
         "stdin-needs-force": ["--files-from", "-"],
         "no-paths": [],
         "unknown-option": ["--no-such-flag", file],

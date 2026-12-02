@@ -1,6 +1,7 @@
-//! the errors of a file or tree erase in the `error:`/`note:`/`help:` shape. the refusals of a
-//! target name it by its absolute path and give the one fix there is; a full command to copy has
-//! all five words. the bypass hint is always the same line.
+//! the errors of a file or tree erase in the `error:`/`note:`/`help:` shape; the device run builds
+//! on `plain`, `during` and the bypass hint. the refusals of a target name it by its absolute path
+//! and give the one fix there is; a full command to copy has all five words. the bypass hint is
+//! always the same line.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +13,7 @@ use crate::ui::shown;
 use crate::{EXIT_INCOMPLETE, EXIT_STOPPED};
 
 /// the one hint for a refusal that `--i-know-what-i-am-doing` lifts.
-const BYPASS: &str = "add --i-know-what-i-am-doing to erase it anyway";
+pub(crate) const BYPASS: &str = "add --i-know-what-i-am-doing to erase it anyway";
 
 fn absolute(path: &Path) -> PathBuf {
     crate::paths::absolute_as_given(path)
@@ -89,7 +90,7 @@ pub(super) fn mount_point(path: &Path) -> Error {
 }
 
 /// an error with its text, exit code 1. the text of the system loses its ` (os error N)`.
-pub(super) fn plain(text: impl Into<String>) -> Error {
+pub(crate) fn plain(text: impl Into<String>) -> Error {
     Error::new(
         EXIT_STOPPED,
         Message::text(crate::ui::error_reason(&text.into())),
@@ -97,7 +98,7 @@ pub(super) fn plain(text: impl Into<String>) -> Error {
 }
 
 /// an error once the erase has started, exit code 4.
-pub(super) fn during(text: impl Into<String>) -> Error {
+pub(crate) fn during(text: impl Into<String>) -> Error {
     Error::new(
         EXIT_INCOMPLETE,
         Message::text(crate::ui::error_reason(&text.into())),

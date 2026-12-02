@@ -82,43 +82,49 @@ impl Facts {
         self.rotational == Rotational::Reported && self.untrusted.is_none()
     }
 
-    /// reasons to refuse the device unless `--i-know-what-i-am-doing` is given. each one completes
-    /// the sentence "<path>: <reason>, refusing to erase it".
-    pub(super) fn problems(&self) -> Vec<String> {
+    /// reasons to refuse the device unless `--i-know-what-i-am-doing` is given, worded by
+    /// `refusal::problem`.
+    pub(super) fn problems(&self) -> Vec<Problem> {
         let mut problems = Vec::new();
         problems.extend(
-            self.mounts.iter().map(|(name, point)| {
-                format!("/dev/{name} is mounted at {}", crate::ui::shown(point))
-            }),
-        );
-        problems.extend(
-            self.swap
+            self.mounts
                 .iter()
-                .map(|name| format!("/dev/{name} is in use as swap")),
+                .map(|(name, point)| Problem::Mounted(name.clone(), point.clone())),
         );
+        problems.extend(self.swap.iter().cloned().map(Problem::Swap));
         problems.extend(
             self.holders
                 .iter()
-                .map(|(name, holder)| format!("/dev/{name} is in use by {holder}")),
+                .map(|(name, holder)| Problem::Holder(name.clone(), holder.clone())),
         );
         if self.multi_device_fs {
-            problems.push(
-                "btrfs, bcachefs or zfs is mounted on this system; a multi-device filesystem may use this device and its members are not visible in the mount table"
-                    .to_owned(),
-            );
+            problems.push(Problem::MultiDeviceFs);
         }
         if let (Rotational::Reported, Some(reason)) = (&self.rotational, self.untrusted) {
-            problems.push(format!(
-                "media is not known to be a hard disk ({reason}, the reported type cannot be trusted), overwriting flash is not reliable"
-            ));
+            problems.push(Problem::Untrusted(reason));
         } else if !self.reported_rotating() {
-            problems.push(format!(
-                "media is not known to be a hard disk (queue/rotational is {}), overwriting flash is not reliable",
-                crate::ui::shown_str(self.rotational.as_text())
-            ));
+            problems.push(Problem::NotRotational(self.rotational.as_text().to_owned()));
         }
         problems
     }
+}
+
+/// why a device is refused unless `--i-know-what-i-am-doing` is given. a name is the kernel name
+/// of the device itself, of one of its partitions or of a partition's disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Problem {
+    /// a name and where it is mounted.
+    Mounted(String, PathBuf),
+    /// a name in use as swap.
+    Swap(String),
+    /// a name and the device that holds it, such as `dm-0`.
+    Holder(String, String),
+    /// btrfs, bcachefs or zfs is mounted somewhere: its members are not all in the mount table.
+    MultiDeviceFs,
+    /// a report of rotational that a usb bridge, removable media or a hypervisor may have made up.
+    Untrusted(&'static str),
+    /// `queue/rotational` as read, when it is not 1.
+    NotRotational(String),
 }
 
 /// reads what the device looks like now. errors here are not refusals: the state cannot be trusted.
@@ -252,12 +258,12 @@ pub(super) fn layout_error(facts: &Facts) -> Option<String> {
 #[path = "facts/inspection_tests.rs"]
 mod inspection_tests;
 
+/// facts as a test describes them, without reading a device: a clean 1 gib disk that reports
+/// rotational, with 512-byte blocks.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn facts() -> Facts {
-        Facts {
+impl Facts {
+    pub(super) fn fixture() -> Self {
+        Self {
             disk_sequence: None,
             start_sector: None,
             size: 1 << 30,
@@ -270,6 +276,26 @@ mod tests {
             holders: Vec::new(),
             multi_device_fs: false,
         }
+    }
+}
+
+#[cfg(test)]
+impl Partition {
+    pub(super) fn fixture(name: &str, size: u64) -> Self {
+        Self {
+            name: name.to_owned(),
+            start_sector: 0,
+            size,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts() -> Facts {
+        Facts::fixture()
     }
 
     #[test]
@@ -311,7 +337,14 @@ mod tests {
         busy.swap.push("sdb2".to_owned());
         busy.holders.push(("sdb".to_owned(), "dm-0".to_owned()));
 
-        assert_eq!(busy.problems().len(), 3);
+        assert_eq!(
+            busy.problems(),
+            [
+                Problem::Mounted("sdb1".to_owned(), PathBuf::from("/mnt/x")),
+                Problem::Swap("sdb2".to_owned()),
+                Problem::Holder("sdb".to_owned(), "dm-0".to_owned()),
+            ]
+        );
     }
 
     #[test]
@@ -321,8 +354,7 @@ mod tests {
             ..facts()
         };
 
-        assert_eq!(shared.problems().len(), 1);
-        assert!(shared.problems()[0].contains("bcachefs"));
+        assert_eq!(shared.problems(), [Problem::MultiDeviceFs]);
     }
 
     #[test]
@@ -336,9 +368,11 @@ mod tests {
             ..facts()
         };
 
-        assert_eq!(flash.problems().len(), 1);
-        assert_eq!(unknown.problems().len(), 1);
-        assert!(unknown.problems()[0].contains("queue/rotational is unknown"));
+        assert_eq!(flash.problems(), [Problem::NotRotational("0".to_owned())]);
+        assert_eq!(
+            unknown.problems(),
+            [Problem::NotRotational("unknown".to_owned())]
+        );
     }
 
     #[test]
@@ -349,8 +383,7 @@ mod tests {
         };
 
         assert!(!usb.reported_rotating());
-        assert_eq!(usb.problems().len(), 1);
-        assert!(usb.problems()[0].contains("usb transport, the reported type cannot be trusted"));
+        assert_eq!(usb.problems(), [Problem::Untrusted("usb transport")]);
     }
 
     #[test]
@@ -396,65 +429,5 @@ mod tests {
             let error = layout_error(&unsupported).unwrap();
             assert!(error.starts_with(&format!("logical block size {logical_block} ")));
         }
-    }
-
-    #[test]
-    fn disk_summary_attributes_mounts_to_their_own_partitions() {
-        let dir = tempfile::tempdir().unwrap();
-        let sys = dir.path().join("sdb");
-        let identity = sys.join("device");
-        std::fs::create_dir_all(&identity).unwrap();
-        std::fs::write(identity.join("model"), "fixture-model\n").unwrap();
-        std::fs::write(identity.join("serial"), "fixture-serial\n").unwrap();
-        let mut target = Target {
-            shown: "/dev/disk/by-id/fixture".into(),
-            path: "/dev/sdb".into(),
-            typed: "/dev/disk/by-id/fixture".to_owned(),
-            name: "sdb".to_owned(),
-            sys,
-            partition: false,
-            rdev: 0,
-        };
-        let mut evidence = facts();
-        evidence.partitions = ["sdb1", "sdb2"]
-            .into_iter()
-            .map(|name| Partition {
-                name: name.to_owned(),
-                start_sector: 0,
-                size: 1024,
-            })
-            .collect();
-        evidence.mounts = vec![("sdb1".to_owned(), "/mnt/fixture".into())];
-
-        let disk = super::super::summary(&target, &evidence);
-        let size = crate::preview::human_bytes(1024);
-        let mounted = format!("  /dev/sdb1: {size}, mounted at /mnt/fixture");
-        let unmounted = format!("  /dev/sdb2: {size}, not mounted");
-        assert_eq!(
-            disk[0],
-            "path: /dev/disk/by-id/fixture (resolved to /dev/sdb)"
-        );
-        assert!(disk.iter().any(|line| line == "whole disk"));
-        assert!(
-            disk.iter()
-                .any(|line| line == "model: fixture-model, serial: fixture-serial")
-        );
-        assert!(disk.contains(&mounted));
-        assert!(disk.contains(&unmounted));
-
-        target.sys = target.sys.join("sdb1");
-        target.path = "/dev/sdb1".into();
-        target.shown = target.path.clone();
-        target.partition = true;
-        evidence.untrusted = Some("usb transport");
-        let partition = super::super::summary(&target, &evidence);
-        assert_eq!(partition[0], "path: /dev/sdb1");
-        assert!(partition.iter().any(|line| line == "partition of /dev/sdb"));
-        assert!(
-            partition
-                .iter()
-                .any(|line| line.starts_with("media: unknown (usb transport,"))
-        );
-        assert!(partition.iter().all(|line| line != "partitions:"));
     }
 }

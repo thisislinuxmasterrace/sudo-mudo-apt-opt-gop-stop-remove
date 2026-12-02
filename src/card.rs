@@ -24,7 +24,7 @@ use crate::ui::paint::Paint;
 use crate::ui::{count, count_grouped, shown};
 use layout::{Line, glyph, label, verdict_glyph, words};
 
-pub(crate) use depth::free_space_command;
+pub(crate) use depth::{free_space_command, free_space_with};
 pub(crate) use layout::render;
 pub(crate) use question::Typed;
 #[cfg(test)]

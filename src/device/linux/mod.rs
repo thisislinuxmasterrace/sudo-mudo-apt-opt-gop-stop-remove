@@ -1,10 +1,12 @@
-//! the linux erase of a whole disk or partition. `erase` resolves the targets, inspects them, asks for the
-//! confirmation and writes. the steps live in the modules below.
+//! the linux erase of a whole disk or partition. `erase` resolves the targets, inspects them, shows
+//! the card with the other ways to erase a drive, asks for each path to be typed and writes. the
+//! steps live in the modules below.
 
+mod card;
 mod facts;
 mod log_check;
 mod mounts;
-mod summary;
+mod refusal;
 mod sysfs;
 mod target;
 pub(crate) mod topology;
@@ -15,19 +17,23 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use crate::card::layout::Line;
 use crate::cli::Cli;
 use crate::confirm::{self, NotConfirmed};
+use crate::device::advice::{Hints, Platform};
 use crate::document::{self, Code};
 use crate::erase::{self, Options};
 use crate::log::{self, Done, Kind};
 use crate::prompt;
-use crate::run::fail;
+use crate::run::refusal::{during, plain};
+use crate::run::stopped;
 use crate::ui::error::{Help, Message};
-use crate::{EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, NAME};
+use crate::ui::stream::{Output, Stream};
+use crate::{EXIT_DONE, EXIT_INCOMPLETE};
 
-use facts::{inspect, layout_error};
+use card::{Device, Notes};
+use facts::{Facts, inspect, layout_error};
 use log_check::{check_log, check_open_log};
-use summary::summary;
 use target::{Target, overlap_error};
 use write::{buffer_for, open_for_write, overwrite, unchanged};
 
@@ -37,77 +43,91 @@ const CHUNK: usize = 1024 * 1024;
 /// the write buffer is aligned to at least a page, as `O_DIRECT` asks, and to the logical block size.
 const ALIGN: usize = 4096;
 
-pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
+/// lays out `lines` for `stream` and prints them.
+fn print(stream: Stream, lines: &[Line]) {
+    crate::ui::block(stream, &crate::card::render(lines, &Output::probe(stream)));
+}
+
+/// resolves every named device; a bad name stops the run after every name was tried.
+fn resolve(paths: &[PathBuf]) -> Result<Vec<Target>, ExitCode> {
     let mut targets = Vec::new();
     let mut invalid = false;
     for shown in paths {
         match Target::resolve(shown) {
             Ok(target) => targets.push(target),
-            Err(err) => {
-                fail(Code::Device, Some(shown), err);
+            Err(error) => {
+                crate::ui::refusal(Code::Device, Some(shown), &error);
                 invalid = true;
             }
         }
     }
     if invalid {
-        return ExitCode::from(EXIT_STOPPED);
+        return Err(stopped());
     }
-    if let Some(err) = overlap_error(&targets) {
-        fail(Code::Device, None, err);
-        return ExitCode::from(EXIT_STOPPED);
+    if let Some(text) = overlap_error(&targets) {
+        crate::ui::refusal(Code::Device, None, &plain(text));
+        return Err(stopped());
     }
+    Ok(targets)
+}
 
+/// reads every device and checks it. a fact that cannot be read stops the run at once; every
+/// refusal of every device is printed, then the other ways to erase the refused whole disks. a
+/// refused partition gets none: the advice erases its whole drive.
+fn inspect_all(targets: &[Target], allow: bool) -> Result<Vec<Facts>, ExitCode> {
     let mut states = Vec::new();
     let mut refused = false;
-    for target in &targets {
-        let shown = crate::ui::shown(&target.shown);
-        let facts = match inspect(target) {
-            Ok(facts) => facts,
-            Err(err) => {
-                fail(Code::Device, Some(&target.shown), format!("{shown}: {err}"));
-                return ExitCode::from(EXIT_STOPPED);
-            }
+    let mut advised: Vec<Hints> = Vec::new();
+    for target in targets {
+        let unreadable = |text: String| {
+            let text = format!("{}: {text}", crate::ui::shown(&target.shown));
+            crate::ui::refusal(Code::Device, Some(&target.shown), &plain(text));
+            stopped()
         };
-        if let Some(err) = layout_error(&facts) {
-            fail(Code::Device, Some(&target.shown), format!("{shown}: {err}"));
-            return ExitCode::from(EXIT_STOPPED);
+        let facts = inspect(target).map_err(unreadable)?;
+        if let Some(text) = layout_error(&facts) {
+            return Err(unreadable(text));
         }
-        if cli.verbose {
-            crate::ui::section("device advice", true);
-            crate::ui::message!(plain, "  {}:", crate::ui::shown(&target.shown));
-            for line in super::advice::lines(target.partition, !facts.reported_rotating()) {
-                crate::ui::message!(plain, "  - {line}");
-            }
-        }
-        for problem in facts.problems() {
-            if cli.allow_protected {
-                crate::ui::message!(
-                    flag_warning,
-                    "{NAME}: warning: {shown}: {problem}, erasing it because --i-know-what-i-am-doing was given"
-                );
+        let problems = facts.problems();
+        for problem in &problems {
+            if allow {
+                crate::ui::warning(&refusal::lifted(target, problem), true);
             } else {
-                fail(
-                    Code::Device,
-                    Some(&target.shown),
-                    format!(
-                        "{shown}: {problem}, refusing to erase it (--i-know-what-i-am-doing allows it)"
-                    ),
-                );
-                refused = true;
+                let error = refusal::problem(target, problem);
+                crate::ui::refusal(Code::Device, Some(&target.shown), &error);
             }
+        }
+        if !allow && !problems.is_empty() {
+            refused = true;
+            advised.extend(card::refusal_hints(target, &facts));
         }
         states.push(facts);
     }
     if refused {
-        return ExitCode::from(EXIT_STOPPED);
+        if !advised.is_empty() {
+            crate::device::refusal::print_advice(Platform::Linux, &advised);
+        }
+        return Err(stopped());
     }
+    Ok(states)
+}
+
+pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
+    let targets = match resolve(paths) {
+        Ok(targets) => targets,
+        Err(code) => return code,
+    };
+    let states = match inspect_all(&targets, cli.allow_protected) {
+        Ok(states) => states,
+        Err(code) => return code,
+    };
 
     if let Some(log_path) = &cli.log
         && !cli.dry_run
         && let Err(err) = check_log(log_path, paths, &targets)
     {
-        fail(err.code, Some(log_path), &err);
-        return ExitCode::from(EXIT_STOPPED);
+        crate::ui::refusal(err.code, Some(log_path), &plain(err.text));
+        return stopped();
     }
     // like an erase of files, the document lists the targets only once every check passed.
     document::set_targets(
@@ -120,21 +140,27 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
             .collect(),
         None,
     );
+    let devices: Vec<Device<'_>> = targets
+        .iter()
+        .zip(&states)
+        .map(|(target, facts)| Device::new(target, facts))
+        .collect();
+    let depth = card::depth(&devices);
 
     if cli.dry_run {
-        if cli.log.is_some() {
-            crate::ui::message!(warning, "note: --log is not written by --dry-run");
-        }
-        if cli.json {
-            return ExitCode::from(EXIT_DONE);
-        }
-        for (target, facts) in targets.iter().zip(&states) {
-            crate::ui::section("dry run: would erase device", false);
-            crate::ui::stdout_line(format_args!("  {}", crate::ui::shown(&target.shown)));
-            crate::ui::section("summary", false);
-            for line in summary(target, facts) {
-                crate::ui::stdout_line(format_args!("  {line}"));
+        if !cli.json {
+            let notes = Notes {
+                log_not_written: cli.log.is_some(),
+                yes: false,
+            };
+            let mut lines = card::lines(&devices, notes);
+            if cli.verbose {
+                lines.push(Line::Blank);
+                lines.extend(depth);
             }
+            lines.push(Line::Blank);
+            lines.push(Line::text(0, "dry run: nothing was erased"));
+            print(Stream::Stdout, &lines);
         }
         return ExitCode::from(EXIT_DONE);
     }
@@ -145,27 +171,19 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
     if !prompt::can_ask() {
         return crate::ui::report(
             Code::NeedsTerminal,
-            &crate::no_terminal(Help::fix(Message::text(
-                "run it from a terminal: a device is erased only after its path is typed, and -y does not skip that",
-            ))),
+            &crate::no_terminal(Help::fix(Message::text(crate::device::NO_TERMINAL))),
         );
     }
-    // every device is asked for by its path, so its screen is shown even with -y and --json.
+    // every device is asked for by its path, so its card is shown even with -y and --json.
     crate::ui::set_errors_only(false);
-    if cli.yes {
-        crate::ui::message!(
-            warning,
-            "note: -y does not skip the confirmation for devices: each one is asked for by its path"
-        );
-    }
     // opened before the questions, so a missing permission is reported before anything is asked.
     let mut files = Vec::new();
     for target in &targets {
         match open_for_write(target, cli.allow_protected) {
             Ok(file) => files.push(file),
-            Err(err) => {
-                fail(Code::Device, Some(&target.shown), err);
-                return ExitCode::from(EXIT_STOPPED);
+            Err(error) => {
+                crate::ui::refusal(Code::Device, Some(&target.shown), &error);
+                return stopped();
             }
         }
     }
@@ -175,22 +193,21 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         Ok(guard) => guard,
         Err(code) => return code,
     };
-    for (target, facts) in targets.iter().zip(&states) {
-        crate::ui::section("device", true);
-        crate::ui::message!(plain, "the following device will be irreversibly erased:");
-        for line in summary(target, facts) {
-            crate::ui::message!(plain, "  {line}");
-        }
-        let question = format!(
-            "type the device path ({}) to erase it:",
-            crate::ui::shown_str(&target.typed)
-        );
-        crate::ui::message!();
-        if let Err(reason) = confirm::typed(
-            &format!("{question} "),
-            OsStr::new(&target.typed),
-            "device path",
-        ) {
+    let notes = Notes {
+        log_not_written: false,
+        yes: cli.yes,
+    };
+    let mut lines = card::lines(&devices, notes);
+    if cli.verbose {
+        lines.push(Line::Blank);
+        lines.extend(depth.iter().cloned());
+    }
+    lines.push(Line::Blank);
+    print(Stream::Stderr, &lines);
+    for device in &devices {
+        let typed = OsStr::new(&device.target.typed);
+        let question = format!("{} ", device.question());
+        if let Err(reason) = confirm::typed(&question, typed, "device path", &depth) {
             return reason.stop();
         }
     }
@@ -221,14 +238,34 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         .enumerate()
     {
         let shown = crate::ui::shown(&target.shown);
-        let rest = if index == 0 {
-            "no device was written"
-        } else {
-            "this device and any later targets were not erased"
+        let rest = "this device and any later targets were not erased";
+        // before the first device nothing has been written: the run stops like a refusal (exit
+        // code 1); after it, the run is unfinished (exit code 4).
+        let stop = |code: Code, text: String| {
+            if index == 0 {
+                crate::ui::refusal(code, Some(&target.shown), &plain(text));
+                stopped()
+            } else {
+                crate::ui::refusal(
+                    code,
+                    Some(&target.shown),
+                    &during(format!("{text}; {rest}")),
+                );
+                ExitCode::from(EXIT_INCOMPLETE)
+            }
+        };
+        let log_failed = || {
+            if index == 0 {
+                crate::ui::print_error(&plain("the log could not be written"));
+                stopped()
+            } else {
+                let text = format!("the log could not be written: {rest}");
+                crate::ui::print_error(&during(text));
+                ExitCode::from(EXIT_INCOMPLETE)
+            }
         };
         if log_file.as_ref().is_some_and(|log| log.failed()) {
-            crate::ui::failure!("{NAME}: the log could not be written: {rest}");
-            return ExitCode::from(EXIT_INCOMPLETE);
+            return log_failed();
         }
         if erase::interrupted() {
             if index == 0 {
@@ -244,37 +281,13 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         match unchanged(target, facts, file) {
             Ok(true) => {}
             Ok(false) if index == 0 => {
-                fail(
+                return stop(
                     Code::Device,
-                    Some(&target.shown),
-                    format!(
-                        "{shown}: device state changed while waiting for confirmation, nothing was written"
-                    ),
+                    format!("{shown}: the device changed while waiting for the confirmation"),
                 );
-                return ExitCode::from(EXIT_STOPPED);
             }
-            Ok(false) => {
-                fail(
-                    Code::Device,
-                    Some(&target.shown),
-                    format!(
-                        "{shown}: device state changed; this device and any later targets were not erased"
-                    ),
-                );
-                return ExitCode::from(EXIT_INCOMPLETE);
-            }
-            Err(err) if index == 0 => {
-                fail(Code::Device, Some(&target.shown), err);
-                return ExitCode::from(EXIT_STOPPED);
-            }
-            Err(err) => {
-                fail(
-                    Code::Device,
-                    Some(&target.shown),
-                    format!("{err}; this device and any later targets were not erased"),
-                );
-                return ExitCode::from(EXIT_INCOMPLETE);
-            }
+            Ok(false) => return stop(Code::Device, format!("{shown}: the device changed")),
+            Err(text) => return stop(Code::Device, text),
         }
 
         let kind = if target.partition {
@@ -290,13 +303,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                 facts.size,
             ));
             if log.failed() {
-                crate::ui::failure!("{NAME}: the log could not be written: {rest}");
-                // before the first device nothing has been written yet.
-                return ExitCode::from(if index == 0 {
-                    EXIT_STOPPED
-                } else {
-                    EXIT_INCOMPLETE
-                });
+                return log_failed();
             }
         }
         let entry = |done, overwritten, detail| log::Entry {
@@ -312,20 +319,11 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         let mut buf = match fault_io!("device_buffer", buffer_for(facts.logical_block)) {
             Ok(buf) => buf,
             Err(err) => {
+                let code = Code::of_io(&err, Code::Io);
                 if let Some(log) = &log_file {
-                    let code = Code::of_io(&err, Code::Io).as_str();
-                    log.entry(&entry(Done::Failed, Some(false), Some(code)));
+                    log.entry(&entry(Done::Failed, Some(false), Some(code.as_str())));
                 }
-                fail(
-                    Code::of_io(&err, Code::Io),
-                    Some(&target.shown),
-                    format!("{shown}: {err}; {rest}"),
-                );
-                return ExitCode::from(if index == 0 {
-                    EXIT_STOPPED
-                } else {
-                    EXIT_INCOMPLETE
-                });
+                return stop(code, format!("{shown}: {err}"));
             }
         };
         if cli.verbose {
@@ -343,8 +341,7 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                         ..document::RunResult::default()
                     }),
                 );
-                crate::ui::section("result", true);
-                crate::ui::message!(success, "erased {shown} (1 pass)");
+                crate::ui::message!(success, "{}", devices[index].erased());
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {
                 if let Some(log) = &log_file {
@@ -361,16 +358,13 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                 return ExitCode::from(EXIT_INCOMPLETE);
             }
             Err(err) => {
+                let code = Code::of_io(&err, Code::Io);
                 if let Some(log) = &log_file {
-                    let code = Code::of_io(&err, Code::Io).as_str();
-                    log.entry(&entry(Done::Failed, None, Some(code)));
+                    log.entry(&entry(Done::Failed, None, Some(code.as_str())));
                 }
                 failed_device(index);
-                fail(
-                    Code::of_io(&err, Code::Io),
-                    Some(&target.shown),
-                    format!("{shown}: {err}"),
-                );
+                let text = format!("{shown}: {}", crate::ui::error_reason(&err));
+                crate::ui::refusal(code, Some(&target.shown), &during(text));
                 return ExitCode::from(EXIT_INCOMPLETE);
             }
         }

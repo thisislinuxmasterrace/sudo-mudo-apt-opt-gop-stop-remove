@@ -108,6 +108,9 @@ function Get-CaseArguments([string]$Case, [string]$Root, [string]$File, [string]
         'json-without-dry' { @('--json', $File) }
         'json-with-wipe' { @('--dry-run', '--json', '--wipe-free', $Root) }
         'log-with-wipe' { @('--log', $Log, '--wipe-free', $Root) }
+        # refused by name before anything is opened.
+        device { @('--dry-run', '\\.\PhysicalDrive0') }
+        'device-mixed' { @('--dry-run', '\\.\PhysicalDrive0', $File) }
         'stdin-needs-force' { @('--files-from', '-') }
         'no-paths' { @() }
         'unknown-option' { @('--no-such-flag', $File) }
@@ -167,7 +170,7 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
 $cases = @(
     'dry', 'json', 'exclude-json', 'erase-file', 'erase-tree', 'exclude', 'existing-log', 'nested-log',
     'missing', 'directory', 'wipe-file', 'details-wipe-file', 'json-without-dry', 'json-with-wipe', 'log-with-wipe',
-    'stdin-needs-force', 'no-paths', 'unknown-option', 'zero-passes', 'short-help', 'help', 'version'
+    'device', 'device-mixed', 'stdin-needs-force', 'no-paths', 'unknown-option', 'zero-passes', 'short-help', 'help', 'version'
 )
 $oldColor = $env:NO_COLOR
 $oldTerm = $env:TERM

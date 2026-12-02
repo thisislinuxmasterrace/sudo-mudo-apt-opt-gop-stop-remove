@@ -5,7 +5,10 @@ use std::fs;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
+use super::refusal::{not_block, virtual_device};
 use super::sysfs::read_required;
+use crate::run::refusal::plain;
+use crate::ui::error::Error;
 
 /// a device named on the command line. `shown` is the path as typed, `path` is the resolved node.
 pub(super) struct Target {
@@ -20,45 +23,34 @@ pub(super) struct Target {
 }
 
 impl Target {
-    pub(super) fn resolve(shown: &Path) -> Result<Self, String> {
+    pub(super) fn resolve(shown: &Path) -> Result<Self, Error> {
+        let text = |text: String| plain(format!("{}: {text}", crate::ui::shown(shown)));
         let typed = shown
             .to_str()
             .ok_or_else(|| {
-                format!(
-                    "{}: the path is not valid utf-8, it cannot be typed to confirm",
-                    crate::ui::shown(shown)
-                )
+                text("the path is not valid utf-8, it cannot be typed to confirm".to_owned())
             })?
             .to_owned();
-        let path =
-            fs::canonicalize(shown).map_err(|err| format!("{}: {err}", crate::ui::shown(shown)))?;
-        let meta =
-            fs::metadata(&path).map_err(|err| format!("{}: {err}", crate::ui::shown(shown)))?;
+        let path = fs::canonicalize(shown).map_err(|err| text(err.to_string()))?;
+        let meta = fs::metadata(&path).map_err(|err| text(err.to_string()))?;
         if !meta.file_type().is_block_device() {
-            return Err(format!("{}: not a block device", crate::ui::shown(shown)));
+            return Err(not_block(shown));
         }
         // the sysfs entry comes from the device number of the node, not from its file name: a node
         // can carry any name.
-        let sys = sys_entry(Path::new("/sys"), meta.rdev())
-            .map_err(|err| format!("{}: {err}", crate::ui::shown(shown)))?;
+        let sys = sys_entry(Path::new("/sys"), meta.rdev()).map_err(text)?;
         let name = sys
             .file_name()
             .and_then(|name| name.to_str())
-            .ok_or_else(|| format!("{}: unexpected sysfs entry", crate::ui::shown(shown)))?
+            .ok_or_else(|| text("unexpected sysfs entry".to_owned()))?
             .to_owned();
         if sys.components().any(|part| part.as_os_str() == "virtual") {
-            return Err(format!(
-                "{}: virtual device (device-mapper, md, loop) is not supported yet, erase the disk or partition under it",
-                crate::ui::shown(shown)
-            ));
+            return Err(virtual_device(shown));
         }
-        let partition = sys.join("partition").try_exists().map_err(|err| {
-            format!(
-                "{}: could not read {}: {err}",
-                crate::ui::shown(shown),
-                crate::ui::shown(&sys)
-            )
-        })?;
+        let partition = sys
+            .join("partition")
+            .try_exists()
+            .map_err(|err| text(format!("could not read {}: {err}", crate::ui::shown(&sys))))?;
         Ok(Self {
             shown: shown.to_path_buf(),
             typed,
@@ -188,9 +180,9 @@ mod tests {
     fn resolve_refuses_a_regular_file() {
         let file = tempfile::NamedTempFile::new().unwrap();
 
-        let err = Target::resolve(file.path()).err().unwrap();
+        let err = Target::resolve(file.path()).err().unwrap().what.to_string();
 
-        assert!(err.ends_with(": not a block device"), "{err}");
+        assert!(err.ends_with(" is not a block device"), "{err}");
     }
 
     #[test]
@@ -198,7 +190,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(std::ffi::OsStr::from_bytes(b"device-\xff"));
 
-        let err = Target::resolve(&path).err().unwrap();
+        let err = Target::resolve(&path).err().unwrap().what.to_string();
 
         assert!(
             err.ends_with(": the path is not valid utf-8, it cannot be typed to confirm"),

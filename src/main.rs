@@ -269,12 +269,29 @@ fn check_usage(cli: &cli::Cli) -> Result<(), ExitCode> {
     if !cli.yes && !cli.dry_run && !prompt::can_ask() {
         return Err(crate::ui::report(
             document::Code::NeedsTerminal,
-            &no_terminal(Help::fix(Message::text(
-                "add -y to erase without a question, or -n to only look",
-            ))),
+            &no_terminal(no_terminal_help(names_erasable_device(cli))),
         ));
     }
     Ok(())
+}
+
+/// true when linux would erase the named paths as devices, whose typed path `-y` does not skip.
+/// elsewhere a device is refused by its name, and that refusal is the answer `-y` leads to.
+fn names_erasable_device(cli: &cli::Cli) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let paths: Vec<PathBuf> = cli.paths.iter().map(|path| normalize(path)).collect();
+    device::is_device_run(&paths).unwrap_or(false)
+}
+
+/// what to do without a terminal: `-y` answers the question of a file run, never a device's.
+fn no_terminal_help(device: bool) -> Help {
+    Help::fix(Message::text(if device {
+        device::NO_TERMINAL
+    } else {
+        "add -y to erase without a question, or -n to only look"
+    }))
 }
 
 /// the question needs stdin and stderr on a terminal; `help` says what to do without one.
@@ -332,5 +349,16 @@ mod tests {
             error.what.to_string(),
             "cannot ask the question: stdin or stderr is not a terminal"
         );
+    }
+
+    #[test]
+    fn without_a_terminal_a_device_is_not_sent_to_y() {
+        assert_eq!(
+            no_terminal_help(false).plain(),
+            "add -y to erase without a question, or -n to only look"
+        );
+        let device = no_terminal_help(true).plain();
+        assert_eq!(device, device::NO_TERMINAL);
+        assert!(device.contains("-y does not skip that"), "{device}");
     }
 }

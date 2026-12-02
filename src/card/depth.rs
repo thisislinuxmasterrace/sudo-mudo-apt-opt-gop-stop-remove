@@ -29,7 +29,12 @@ const NEVER_CHECKED: [&str; 8] = [
 /// the free-space erase of the volume that holds `dir`, the command for the earlier versions of a
 /// file that the overwrite cannot reach.
 pub(crate) fn free_space_command(dir: &str) -> String {
-    format!("{NAME} --wipe-free {}", shell_word(dir))
+    free_space_with(&shell_word(dir))
+}
+
+/// the same command with its argument already written for the shell, such as `<mount>`.
+pub(crate) fn free_space_with(arg: &str) -> String {
+    format!("{NAME} --wipe-free {arg}")
 }
 
 pub(super) fn lines(card: &Card<'_>) -> Vec<Line> {

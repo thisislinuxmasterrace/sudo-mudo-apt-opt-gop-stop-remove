@@ -2,6 +2,7 @@
 
 mod compression;
 mod crypt;
+mod device_path;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) mod facts;
 mod flash;
@@ -33,6 +34,7 @@ pub(crate) use crypt::detect as assessment_encryption;
 pub(crate) use crypt::detect_for_mount as encryption_for_mount;
 #[cfg(target_os = "linux")]
 pub(crate) use crypt::encrypted_file;
+pub(crate) use device_path::{BadLink, names_device};
 pub(crate) use flash::Medium;
 #[cfg(target_os = "linux")]
 pub(crate) use flash::block_dir;

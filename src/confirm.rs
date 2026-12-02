@@ -1,5 +1,5 @@
 //! the questions asked before an erase: the card's question, the free-space one and the typed
-//! device path.
+//! device path, which also takes `?`.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -51,7 +51,8 @@ fn ask(question: &str) -> Result<(), NotConfirmed> {
     }
 }
 
-/// asks for `expected` to be typed exactly; `what` names it in the mismatch line.
+/// asks for `expected` to be typed exactly, as a device path is; `what` names it in the mismatch
+/// line. `?` prints `depth` on stderr and asks again; any other answer is the one answer.
 #[cfg_attr(
     not(target_os = "linux"),
     allow(dead_code, reason = "the device erase is linux only")
@@ -60,12 +61,21 @@ pub(crate) fn typed(
     prompt: &str,
     expected: &OsStr,
     what: &'static str,
+    depth: &[Line],
 ) -> Result<(), NotConfirmed> {
-    match prompt::read_line(prompt) {
-        Reply::Line(answer) if OsStr::new(&answer) == expected => Ok(()),
-        Reply::Line(_) => Err(NotConfirmed::Mismatch(what)),
-        Reply::NoAnswer => Err(NotConfirmed::NoAnswer),
-        Reply::Interrupted => Err(NotConfirmed::Interrupted),
+    loop {
+        match prompt::read_line(prompt) {
+            Reply::Line(answer) if answer == "?" && expected != OsStr::new("?") => {
+                let mut lines = depth.to_vec();
+                lines.push(Line::Blank);
+                let stderr = Output::probe(Stream::Stderr);
+                crate::ui::block(Stream::Stderr, &card::render(&lines, &stderr));
+            }
+            Reply::Line(answer) if OsStr::new(&answer) == expected => return Ok(()),
+            Reply::Line(_) => return Err(NotConfirmed::Mismatch(what)),
+            Reply::NoAnswer => return Err(NotConfirmed::NoAnswer),
+            Reply::Interrupted => return Err(NotConfirmed::Interrupted),
+        }
     }
 }
 

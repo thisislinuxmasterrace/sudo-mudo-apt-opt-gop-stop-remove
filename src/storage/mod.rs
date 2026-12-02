@@ -164,41 +164,56 @@ fn grouped_line(first: &Path, more: usize, message: &str) -> String {
     }
 }
 
-const REFUSE_NETWORK: &str =
-    "a network filesystem, its free space belongs to the server and other users";
-const REFUSE_MEMORY: &str = "a memory filesystem (tmpfs or ramfs), it has no disk blocks to wipe and filling it uses ram and swap";
-const REFUSE_UNKNOWN: &str = "a fuse, unknown or unreadable filesystem";
-
-/// why filling the free space of a filesystem of this kind is refused, `None` when it is allowed.
-/// no flag lifts these: the space belongs to a server or to other users, or is ram.
-fn wipe_refusal_for(kind: Kind) -> Option<&'static str> {
-    match kind {
-        Kind::Local | Kind::CopyOnWrite => None,
-        Kind::Network => Some(REFUSE_NETWORK),
-        Kind::Memory => Some(REFUSE_MEMORY),
-        Kind::FuseOrUnknown => Some(REFUSE_UNKNOWN),
+/// why the free space of a filesystem with this refusal code is not filled: the `note:` of the
+/// refusal. no flag lifts these: the space belongs to a server or to other users, or is ram.
+pub(crate) fn free_space_note(code: Code) -> Option<&'static str> {
+    match code {
+        Code::NetworkFilesystem | Code::RemoteDrive => {
+            Some("its free space belongs to the server and other users")
+        }
+        Code::MemoryFilesystem => {
+            Some("it has no disk blocks to erase, and filling it uses ram and swap")
+        }
+        Code::FuseFilesystem => Some(
+            "the program behind it decides where the data goes, so a fill reaches nothing known",
+        ),
+        Code::UnknownFilesystem => {
+            Some("without the filesystem type nothing tells what a fill would reach")
+        }
+        _ => None,
     }
 }
 
-/// why filling the filesystem behind this directory is refused, with the json code of the reason.
-pub(crate) fn opened_wipe_refusal(
-    file: &std::fs::File,
-    remote: bool,
-) -> Option<(Code, &'static str)> {
+/// the json code of a refused filesystem kind, `None` when its free space may be filled.
+fn free_space_code(kind: Kind, name: &str) -> Option<Code> {
+    match kind {
+        Kind::Local | Kind::CopyOnWrite => None,
+        Kind::Network => Some(Code::NetworkFilesystem),
+        Kind::Memory => Some(Code::MemoryFilesystem),
+        Kind::FuseOrUnknown if name.starts_with("fuse") => Some(Code::FuseFilesystem),
+        Kind::FuseOrUnknown => Some(Code::UnknownFilesystem),
+    }
+}
+
+/// why filling the filesystem behind this directory is refused: the json code, and what the
+/// directory is on, such as `tmpfs` or `a remote drive`.
+pub(crate) fn opened_wipe_refusal(file: &std::fs::File, remote: bool) -> Option<(Code, String)> {
     if remote {
-        return Some((Code::RemoteDrive, REFUSE_NETWORK));
+        return Some((Code::RemoteDrive, "a remote drive".to_owned()));
     }
     let Some(name) = fs_name::opened_filesystem_name(file) else {
-        return Some((Code::UnknownFilesystem, REFUSE_UNKNOWN));
+        return Some((
+            Code::UnknownFilesystem,
+            "a filesystem whose type could not be read".to_owned(),
+        ));
     };
-    let kind = classify(&name);
-    let code = match kind {
-        Kind::Network => Code::NetworkFilesystem,
-        Kind::Memory => Code::MemoryFilesystem,
-        Kind::FuseOrUnknown if name.starts_with("fuse") => Code::FuseFilesystem,
-        _ => Code::UnknownFilesystem,
+    let code = free_space_code(classify(&name), &name)?;
+    let on = if code == Code::UnknownFilesystem {
+        format!("{name}, a filesystem this tool does not know")
+    } else {
+        name
     };
-    wipe_refusal_for(kind).map(|reason| (code, reason))
+    Some((code, on))
 }
 
 /// the warnings for one path, without the path.
@@ -336,11 +351,33 @@ mod tests {
 
     #[test]
     fn wipe_refusals_name_their_reason() {
-        assert_eq!(wipe_refusal_for(Kind::Local), None);
-        assert_eq!(wipe_refusal_for(Kind::CopyOnWrite), None);
-        assert!(wipe_refusal_for(Kind::Network).is_some_and(|r| r.contains("server")));
-        assert!(wipe_refusal_for(Kind::Memory).is_some_and(|r| r.contains("tmpfs or ramfs")));
-        assert!(wipe_refusal_for(Kind::FuseOrUnknown).is_some_and(|r| r.contains("fuse")));
+        assert_eq!(free_space_code(Kind::Local, "ext4"), None);
+        assert_eq!(free_space_code(Kind::CopyOnWrite, "btrfs"), None);
+        assert_eq!(
+            free_space_code(Kind::Memory, "tmpfs"),
+            Some(Code::MemoryFilesystem)
+        );
+        assert_eq!(
+            free_space_code(Kind::FuseOrUnknown, "fuse.sshfs"),
+            Some(Code::FuseFilesystem)
+        );
+        assert_eq!(
+            free_space_code(Kind::FuseOrUnknown, "weirdfs"),
+            Some(Code::UnknownFilesystem)
+        );
+        for (code, word) in [
+            (Code::NetworkFilesystem, "server"),
+            (Code::RemoteDrive, "server"),
+            (Code::MemoryFilesystem, "ram and swap"),
+            (Code::FuseFilesystem, "program behind it"),
+            (Code::UnknownFilesystem, "filesystem type"),
+        ] {
+            assert!(
+                free_space_note(code).is_some_and(|note| note.contains(word)),
+                "{code:?}"
+            );
+        }
+        assert_eq!(free_space_note(Code::Io), None);
     }
 
     #[cfg(unix)]

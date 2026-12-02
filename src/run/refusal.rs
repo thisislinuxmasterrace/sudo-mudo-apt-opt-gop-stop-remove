@@ -169,7 +169,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "error: /mnt/usb is a mount point (another filesystem starts here)\n  help: erase what is inside it, or its free space:\n    {NAME} --wipe-free /mnt/usb\n"
+                "error: /mnt/usb is a mount point (another filesystem starts here)\n  help: erase what is inside it, or its free space:\n    {NAME} free-space /mnt/usb\n"
             )
         );
     }

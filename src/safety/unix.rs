@@ -43,7 +43,7 @@ pub(crate) fn check_walk_entry(entry: &FileStat, allow: bool) -> io::Result<()> 
 struct Protected {
     subtree: Vec<FileStat>,
     exact: Vec<FileStat>,
-    /// roots that only erasing protects: `--wipe-free` adds files there and removes none.
+    /// roots that only erasing protects: `free-space` adds files there and removes none.
     erase_subtree: Vec<FileStat>,
     erase_exact: Vec<FileStat>,
     homes: Vec<FileStat>,

@@ -81,10 +81,10 @@ fn read_back_dry_run_prints_no_note_and_keeps_the_file() {
 }
 
 #[test]
-fn read_back_with_wipe_free_is_an_argument_error() {
+fn read_back_with_free_space_is_an_argument_error() {
     let dir = tempfile::tempdir().unwrap();
 
-    let out = run(&["--wipe-free", path_str(dir.path()), "--read-back"], "");
+    let out = run(&["free-space", path_str(dir.path()), "--read-back"], "");
 
     assert_exit(&out, 2);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);

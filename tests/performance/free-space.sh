@@ -52,7 +52,7 @@ mkdir -- "$target"
 printf '%s\n' 'keep this file' >"$matrix_mount/sentinel"
 printf '%s\n' 'retained fixture' >"$matrix_mount/fixture"
 retained=$(sha256sum -- "$matrix_mount/sentinel" "$matrix_mount/fixture")
-mudo=(sudo -n -- "$binary" apt opt gop stop remove -fq --wipe-free "$target")
+mudo=(sudo -n -- "$binary" apt opt gop stop remove free-space -fq "$target")
 
 check_fixture() {
     local entries current

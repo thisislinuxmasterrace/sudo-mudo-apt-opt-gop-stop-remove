@@ -23,9 +23,8 @@ use crate::preview::human_bytes;
 pub struct Directory {
     path: PathBuf,
     file: File,
+    /// lets a protected system path through; `free-space` never sets it, the tests of the fill do.
     allow_protected: bool,
-    /// the directory is a protected system path that `--i-know-what-i-am-doing` let through.
-    protected: bool,
 }
 
 impl Directory {
@@ -34,18 +33,13 @@ impl Directory {
         let file = fault_io!("open", open_directory(path))?;
         #[cfg(windows)]
         let file = windows::open_directory(path)?;
-        let mut selected = Self {
+        let selected = Self {
             path: path.to_path_buf(),
             file,
             allow_protected,
-            protected: false,
         };
-        selected.protected = selected.check()?;
+        selected.check()?;
         Ok(selected)
-    }
-
-    pub fn is_protected(&self) -> bool {
-        self.protected
     }
 
     /// free bytes of the opened volume, including the blocks reserved for root.
@@ -60,9 +54,9 @@ impl Directory {
         }
     }
 
-    /// refuses a directory that must not be filled. returns true for a protected path that was let through.
-    /// runs again before every fill file: the check is on the opened directory, not on the path.
-    fn check(&self) -> io::Result<bool> {
+    /// refuses a directory that must not be filled. runs again before every fill file: the check is
+    /// on the opened directory, not on the path.
+    fn check(&self) -> io::Result<()> {
         #[cfg(unix)]
         {
             // the safety checks word their refusal for erasing; this is a fill.
@@ -74,20 +68,20 @@ impl Directory {
                 )
                 .into_io_kind(err.kind())
             })?;
-            if let Some((code, reason)) = crate::storage::opened_wipe_refusal(&self.file, false) {
-                return Err(Refusal::new(code, format!("refusing to fill {reason}")).into_io());
+            if let Some((code, on)) = crate::storage::opened_wipe_refusal(&self.file, false) {
+                return Err(Refusal::new(code, format!("is on {on}")).into_io());
             }
-            // with the flag the first check passes anything but a root; ask again without it.
-            Ok(self.allow_protected && crate::safety::unix::check_wipe(&self.file, false).is_err())
+            Ok(())
         }
         #[cfg(windows)]
         {
             let remote = windows::is_remote(&self.file)?;
-            if let Some((code, reason)) = crate::storage::opened_wipe_refusal(&self.file, remote) {
-                return Err(Refusal::new(code, format!("refusing to fill {reason}")).into_io());
+            if let Some((code, on)) = crate::storage::opened_wipe_refusal(&self.file, remote) {
+                return Err(Refusal::new(code, format!("is on {on}")).into_io());
             }
             let location = windows::checked_location(&self.file)?;
             crate::safety::validate_wipe_location(&self.path, &location, self.allow_protected)
+                .map(|_| ())
                 .map_err(Refusal::into_io)
         }
     }
@@ -283,12 +277,12 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn protected_override_distinguishes_a_protected_directory_from_a_fixture() {
+    fn a_protected_directory_is_filled_only_with_the_override() {
         let dir = tempfile::tempdir().unwrap();
-        let fixture = Directory::open(dir.path(), true).unwrap();
-        assert!(!fixture.is_protected());
-        let system = Directory::open(Path::new("/usr"), true).unwrap();
-        assert!(system.is_protected());
+        assert!(Directory::open(dir.path(), false).is_ok());
+        let refused = Directory::open(Path::new("/usr"), false).err().unwrap();
+        assert_eq!(Code::of_io(&refused, Code::Io), Code::ProtectedPath);
+        assert!(Directory::open(Path::new("/usr"), true).is_ok());
     }
 
     #[cfg(unix)]

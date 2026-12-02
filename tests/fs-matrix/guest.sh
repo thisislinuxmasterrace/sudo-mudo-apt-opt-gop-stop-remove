@@ -89,7 +89,8 @@ if [[ $# == 3 ]]; then
                 rm -- "$gone"
                 matrix_sync
                 before=$(python3 "$payload/marker.py" count "$label" "$matrix_image")
-                args+=(--wipe-free "$target")
+                # the mode word comes first after the five words.
+                args=(free-space "${args[@]}" "$target")
                 ;;
         esac
         code=0
@@ -156,8 +157,8 @@ mkdir "$memory"
 mount -t tmpfs -o size=16m tmpfs "$memory"
 mkdir "$memory/target"
 code=0
-output=$(timeout --kill-after=10s 30 "${mudo[@]}" -f --wipe-free "$memory/target" 2>&1) || code=$?
+output=$(timeout --kill-after=10s 30 "${mudo[@]}" free-space -f "$memory/target" 2>&1) || code=$?
 umount "$memory"
 printf 'fs-matrix: result tmpfs refusal %d - - -\n' "$code"
-[[ $code == 1 && $output == *'refusing to fill a memory filesystem'* ]]
+[[ $code == 1 && $output == *'is on tmpfs'* ]]
 [[ $failed == 0 ]]

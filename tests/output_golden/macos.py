@@ -151,13 +151,13 @@ def cases(file, tree, log, root):
         "directory": ["-f", tree],
         "root": ["-r", "--dry-run", "/"],
         "protected": ["-r", "--dry-run", "/System"],
-        "wipe-dry": ["--wipe-free", root, "--dry-run"],
-        "wipe-decline": ["--wipe-free", root],
-        "wipe-file": ["--wipe-free", file, "--dry-run"],
-        "details-wipe-file": ["-n", "-v", "--wipe-free", file],
+        "wipe-dry": ["free-space", root, "--dry-run"],
+        "wipe-decline": ["free-space", root],
+        "wipe-file": ["free-space", file, "--dry-run"],
+        "details-wipe-file": ["free-space", "-n", "-v", file],
         "json-without-dry": ["--json", file],
-        "json-with-wipe": ["--dry-run", "--json", "--wipe-free", root],
-        "log-with-wipe": ["--log", log, "--wipe-free", root],
+        "json-with-wipe": ["free-space", "--dry-run", "--json", root],
+        "log-with-wipe": ["free-space", "--log", log, root],
         # refused by name before anything is opened: every mac has disk0.
         "device": ["--dry-run", "/dev/disk0"],
         "device-mixed": ["--dry-run", "/dev/null", file],
@@ -235,6 +235,9 @@ def run_case(binary, sudo, case, quiet, env):
         base = TERMINAL_CASES.get(case, case)
         args = [file] if case == "direct" else cases(file, tree, log, root)[base]
         command = [binary, *PREFIX] if case == "direct" else [sudo, "-n", binary, *PREFIX]
+        # `-q` goes after a mode word, which counts only as the first word.
+        if args[:1] == ["free-space"]:
+            command.append(args.pop(0))
         if quiet:
             command.append("-q")
         if case in TERMINAL_CASES:

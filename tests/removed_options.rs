@@ -210,32 +210,28 @@ fn a_missing_number_after_n_beside_a_disk_says_what_n_means_now() {
 }
 
 #[test]
-fn a_number_after_n_beside_wipe_free_says_what_n_means_now() {
+fn a_number_after_n_in_free_space_says_what_n_means_now() {
     let dir = tempfile::tempdir().unwrap();
-    // clap names the argument it met first.
-    for (args, conflict) in [
-        (
-            vec!["--wipe-free", path_str(dir.path()), "-n", "3"],
-            "'--wipe-free <DIR>' cannot be used with '[PATHS]...'",
-        ),
-        (
-            vec!["-n", "3", "--wipe-free", path_str(dir.path())],
-            "'[PATHS]...' cannot be used with '--wipe-free <DIR>'",
-        ),
-    ] {
-        let out = run_in(Some(dir.path()), &args, "");
-        assert_exit(&out, 2);
-        let text = stderr(&out);
-        let expected = format!("error: the argument {conflict}\n{N_NOTE}\n");
-        assert!(text.starts_with(&expected), "{text}");
-        assert_eq!(text.matches("note:").count(), 1, "{text}");
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-    }
-
-    // the same conflict without the number gets no note.
+    // the number takes the place of the directory, which is then one argument too many.
     let out = run_in(
         Some(dir.path()),
-        &["--wipe-free", path_str(dir.path()), "x"],
+        &["free-space", "-n", "3", path_str(dir.path())],
+        "",
+    );
+    assert_exit(&out, 2);
+    let text = stderr(&out);
+    let expected = format!(
+        "error: unexpected argument '{}' found\n{N_NOTE}\n",
+        path_str(dir.path())
+    );
+    assert!(text.starts_with(&expected), "{text}");
+    assert_eq!(text.matches("note:").count(), 1, "{text}");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    // the same error without the number gets no note.
+    let out = run_in(
+        Some(dir.path()),
+        &["free-space", path_str(dir.path()), "x"],
         "",
     );
     assert_exit(&out, 2);
@@ -255,7 +251,7 @@ fn the_old_compact_pass_count_is_a_usage_error() {
 #[test]
 fn a_free_space_dry_run_with_y_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let out = run(&["--wipe-free", path_str(dir.path()), "-n", "-y"], "");
+    let out = run(&["free-space", path_str(dir.path()), "-n", "-y"], "");
     assert_exit(&out, 0);
     assert!(stdout(&out).contains("  1 pass\n"), "{}", stdout(&out));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);

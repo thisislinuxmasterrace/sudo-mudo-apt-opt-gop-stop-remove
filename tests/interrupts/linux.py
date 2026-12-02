@@ -96,7 +96,9 @@ def make_fixture(root, scenario, profile):
     active_size = {"control": 64 * 1024, "ready": 8 * MIB, "active": 16 * MIB,
                    "later": 24 * MIB, "retry": 32 * MIB}[profile]
     if scenario == "wipe":
-        options.extend(("--wipe-free", str(root)))
+        # the mode word comes first after the five words.
+        options.insert(0, "free-space")
+        options.append(str(root))
         targets = []
     elif scenario in {"tree", "logged-tree"}:
         options.append("-r")

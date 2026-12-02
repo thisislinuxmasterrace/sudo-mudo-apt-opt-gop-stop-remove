@@ -53,7 +53,7 @@ fn a_rotational_disk_points_at_the_free_space_and_a_flash_disk_at_trim() {
     let depth = render(&rotational.depth(), &output(None));
     assert!(
         depth.contains(&format!(
-            "    → earlier versions: {} --wipe-free /home\n",
+            "    → earlier versions: {} free-space /home\n",
             crate::cli::NAME
         )),
         "{depth}"

@@ -34,7 +34,7 @@ pub(crate) fn free_space_command(dir: &str) -> String {
 
 /// the same command with its argument already written for the shell, such as `<mount>`.
 pub(crate) fn free_space_with(arg: &str) -> String {
-    format!("{NAME} --wipe-free {arg}")
+    format!("{NAME} free-space {arg}")
 }
 
 pub(super) fn lines(card: &Card<'_>) -> Vec<Line> {

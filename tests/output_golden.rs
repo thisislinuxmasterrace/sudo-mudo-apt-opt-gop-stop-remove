@@ -229,7 +229,7 @@ fn elapsed_at(line: &str) -> Option<(usize, usize)> {
 }
 
 fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool) -> Value {
-    // wipe-free deliberately refuses tmpfs. its dry run uses the temporary directory's host filesystem.
+    // free-space deliberately refuses tmpfs. its dry run uses the temporary directory's host filesystem.
     let fixture = tempfile::tempdir_in(if matches!(scenario, "wipe-dry" | "wipe-decline") {
         root
     } else {
@@ -260,10 +260,10 @@ fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool)
         "details-file" => &["-n", "-v", file],
         "details-tree" => &["-r", "-n", "-v", tree],
         "explain-removed" => &["--explain", file],
-        "wipe-dry" => &["--wipe-free", dir, "--dry-run"],
-        "wipe-decline" => &["--wipe-free", dir],
-        "wipe-memory" => &["--wipe-free", dir, "--dry-run"],
-        "wipe-file" => &["--wipe-free", file, "--dry-run"],
+        "wipe-dry" => &["free-space", dir, "--dry-run"],
+        "wipe-decline" => &["free-space", dir],
+        "wipe-memory" => &["free-space", dir, "--dry-run"],
+        "wipe-file" => &["free-space", file, "--dry-run"],
         "json" => &["--dry-run", "--json", "--log", log, file],
         "json-tree" => &["-r", "--dry-run", "--json", tree],
         "missing" => &["-f", file, path_str(&missing)],
@@ -294,10 +294,10 @@ fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool)
         "unknown-option" => &["--no-such-flag", file],
         "zero-passes" => &["--passes", "0", file],
         "json-without-dry" => &["--json", file],
-        "json-with-wipe" => &["--dry-run", "--json", "--wipe-free", dir],
-        "log-with-wipe" => &["--log", log, "--wipe-free", dir],
+        "json-with-wipe" => &["free-space", "--dry-run", "--json", dir],
+        "log-with-wipe" => &["free-space", "--log", log, dir],
         // the fixture is the tmpfs, so the refusal comes before any advice.
-        "details-wipe-memory" => &["-n", "-v", "--wipe-free", dir],
+        "details-wipe-memory" => &["free-space", "-n", "-v", dir],
         // /dev/null stands in for a disk: refused before anything is opened, on every system.
         "device" => &["--dry-run", "/dev/null"],
         "device-mixed" => &["--dry-run", "/dev/null", file],
@@ -331,6 +331,12 @@ fn invocation(
     } else {
         command()
     };
+    // `-q` goes after a mode word, which counts only as the first word.
+    let (mode, args) = match args.split_first() {
+        Some((&"free-space", rest)) => (Some("free-space"), rest),
+        _ => (None, args),
+    };
+    cmd.args(mode);
     if quiet {
         cmd.arg("-q");
     }

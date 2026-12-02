@@ -1,4 +1,4 @@
-//! advice printed by `--wipe-free -n -v`: the volume a fill would use, and what a fill can and
+//! advice printed by `free-space -n -v`: the volume a fill would use, and what a fill can and
 //! cannot reach there. unknown facts make no claim; they show up only as "unknown" in the volume line.
 
 use std::path::{Path, PathBuf};

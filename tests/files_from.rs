@@ -206,11 +206,11 @@ fn null_without_files_from_is_an_argument_error() {
 }
 
 #[test]
-fn files_from_with_wipe_free_is_an_argument_error() {
+fn files_from_with_free_space_is_an_argument_error() {
     let dir = tempfile::tempdir().unwrap();
 
     let out = run(
-        &["--files-from", "-", "--wipe-free", path_str(dir.path())],
+        &["free-space", "--files-from", "-", path_str(dir.path())],
         "",
     );
 

@@ -23,7 +23,7 @@ fn without_a_terminal_the_run_stops_before_looking_at_the_paths() {
     }
     assert!(file.exists());
 
-    let wipe = run(&["--wipe-free", path_str(dir.path())], "y\n");
+    let wipe = run(&["free-space", path_str(dir.path())], "y\n");
     assert_exit(&wipe, 2);
     assert_eq!(String::from_utf8_lossy(&wipe.stderr), NO_TERMINAL);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);

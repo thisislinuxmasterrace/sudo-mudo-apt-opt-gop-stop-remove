@@ -57,7 +57,7 @@ fn mount_point_target_is_refused_before_anything_is_erased() {
         stderr.contains("error: /proc is a mount point (another filesystem starts here)\n"),
         "{stderr}"
     );
-    assert!(stderr.contains("--wipe-free /proc\n"), "{stderr}");
+    assert!(stderr.contains("free-space /proc\n"), "{stderr}");
     assert!(stderr.ends_with("nothing was erased\n"), "{stderr}");
     assert!(dry.stdout.is_empty());
 

@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(
             lines(&error),
             format!(
-                "error: /dev/disk4s1 is a partition of /dev/disk4\n  note: {PARTITION_NOTE}\n  help: mount it and erase its files, or erase its free space:\n    {NAME} --wipe-free <mount>\n"
+                "error: /dev/disk4s1 is a partition of /dev/disk4\n  note: {PARTITION_NOTE}\n  help: mount it and erase its files, or erase its free space:\n    {NAME} free-space <mount>\n"
             )
         );
         let (error, advice) = refusal(Platform::Windows, Path::new(r"\\.\D:"));
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(
             lines(&error),
             format!(
-                "error: \\\\.\\D: is a volume\n  note: {ONLY_FILES}\n  help: erase its files, or its free space:\n    {NAME} --wipe-free D:\\\n"
+                "error: \\\\.\\D: is a volume\n  note: {ONLY_FILES}\n  help: erase its files, or its free space:\n    {NAME} free-space D:\\\n"
             )
         );
         let (error, advice) = refusal(Platform::Mac, Path::new("/dev/null"));

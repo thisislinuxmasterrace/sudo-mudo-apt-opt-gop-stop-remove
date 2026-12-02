@@ -179,7 +179,8 @@ function Invoke-Case([string]$Scenario, [string]$EventName, [int]$Iteration, [in
                 }
                 if ($Scenario -eq 'log') { $options += '--log', $log }
             }
-            'wipe' { $options += '--wipe-free'; $targets += $data }
+            # the mode word comes first after the five words.
+            'wipe' { $options = @('free-space') + $options; $targets += $data }
             default {
                 $target = Join-Path $data 'payload.bin'
                 Write-Payload $target 96

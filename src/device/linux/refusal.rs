@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(
             lines(&problem(&part, &mounted)),
             format!(
-                "error: /dev/sdb1 is a partition of /dev/sdb, mounted at /mnt/usb\n  note: {PARTITION_NOTE}\n  help: erase its files, or its free space:\n    {NAME} --wipe-free /mnt/usb\n"
+                "error: /dev/sdb1 is a partition of /dev/sdb, mounted at /mnt/usb\n  note: {PARTITION_NOTE}\n  help: erase its files, or its free space:\n    {NAME} free-space /mnt/usb\n"
             )
         );
         let disk = target("/dev/sdb", "sdb", false);

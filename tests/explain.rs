@@ -180,7 +180,7 @@ fn a_file_in_memory_gets_the_swap_verdict() {
 fn wipe_free_with_n_and_v_describes_the_volume_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     // a question would read this answer and start the fill.
-    let out = run(&["-n", "-v", "--wipe-free", path_str(dir.path())], "y\n");
+    let out = run(&["free-space", "-n", "-v", path_str(dir.path())], "y\n");
     assert_exit(&out, 0);
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
@@ -202,7 +202,7 @@ fn wipe_free_with_n_and_v_describes_the_volume_and_writes_nothing() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 
     // without -v the volume is not described.
-    let plain = run(&["-n", "--wipe-free", path_str(dir.path())], "");
+    let plain = run(&["free-space", "-n", path_str(dir.path())], "");
     assert_exit(&plain, 0);
     assert!(!String::from_utf8_lossy(&plain.stdout).contains("advice"));
 }
@@ -210,7 +210,7 @@ fn wipe_free_with_n_and_v_describes_the_volume_and_writes_nothing() {
 #[test]
 fn wipe_free_with_n_v_and_y_still_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let out = run(&["-n", "-v", "-y", "--wipe-free", path_str(dir.path())], "");
+    let out = run(&["free-space", "-n", "-v", "-y", path_str(dir.path())], "");
     assert_exit(&out, 0);
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("  1 pass\n"), "{text}");

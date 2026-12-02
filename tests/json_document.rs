@@ -399,7 +399,7 @@ fn the_free_space_dry_run_names_its_directory() {
     let dir = tempfile::tempdir().unwrap();
 
     let out = run(
-        &["--wipe-free", path_str(dir.path()), "--dry-run", "--json"],
+        &["free-space", path_str(dir.path()), "--dry-run", "--json"],
         "",
     );
 
@@ -417,7 +417,7 @@ fn a_free_space_refusal_has_its_code() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
-    let out = run(&["--wipe-free", path_str(&file), "--dry-run", "--json"], "");
+    let out = run(&["free-space", path_str(&file), "--dry-run", "--json"], "");
 
     assert_exit(&out, 1);
     let document = parsed(&out);

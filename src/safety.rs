@@ -63,7 +63,7 @@ pub fn validate_target(
 }
 
 /// checks that `path` is a directory, and outside protected system locations unless
-/// `allow_protected` (then `Ok(true)` means the caller must warn). required by `--wipe-free`.
+/// `allow_protected` (then `Ok(true)` means the caller must warn). required by `free-space`.
 /// a filesystem root is refused even with `allow_protected`, as it is for erase.
 /// the home directory is not checked: filling its free space changes no existing file.
 /// a symlink to a directory is accepted: only the filesystem behind it is used, nothing is removed.
@@ -137,7 +137,7 @@ fn is_protected(location: &Path) -> bool {
     is_system_protected(location) || is_erase_protected(location) || is_home(location)
 }
 
-/// the system part of `is_protected`. `--wipe-free` checks only this, because it touches no files.
+/// the system part of `is_protected`. `free-space` checks only this, because it touches no files.
 /// on unix nothing here reads environment variables, so no environment setting can open a system path.
 /// on windows the system directories come from environment variables (`SystemRoot`, `ProgramFiles`, ...).
 fn is_system_protected(location: &Path) -> bool {
@@ -149,7 +149,7 @@ fn is_system_protected(location: &Path) -> bool {
     covered_by(&path, &protected_roots(), &exact_roots())
 }
 
-/// the roots that only erasing protects, which `--wipe-free` may still use: it adds files to them
+/// the roots that only erasing protects, which `free-space` may still use: it adds files to them
 /// and removes none.
 fn is_erase_protected(location: &Path) -> bool {
     covered_by(
@@ -169,7 +169,7 @@ fn covered_by(path: &Path, subtree: &[PathBuf], exact: &[PathBuf]) -> bool {
 
 /// the home directory itself, as the platform reports it (`HOME` or the passwd entry on unix,
 /// `USERPROFILE` on windows), plus the invoking sudo account's home on unix. only erasing checks it;
-/// `--wipe-free` does not.
+/// `free-space` does not.
 #[cfg(unix)]
 fn is_home(location: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -244,7 +244,7 @@ fn exact_roots() -> Vec<PathBuf> {
 }
 
 /// directories that hold other accounts' data, mounted volumes or runtime state. unlike
-/// `exact_roots`, `--wipe-free` may use them: it only adds files. only the directory itself is protected.
+/// `exact_roots`, `free-space` may use them: it only adds files. only the directory itself is protected.
 fn erase_only_exact_roots() -> Vec<PathBuf> {
     canonical_forms(platform_erase_only_exact())
 }

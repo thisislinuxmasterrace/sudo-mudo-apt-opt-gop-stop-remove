@@ -412,16 +412,30 @@ fn dry_run_does_not_write_the_log() {
 }
 
 #[test]
-fn log_with_wipe_free_is_an_argument_error() {
+fn free_space_takes_a_log_that_a_dry_run_or_a_refusal_does_not_create() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("erase.log");
 
     let out = run(
-        &["--wipe-free", path_str(dir.path()), "--log", path_str(&log)],
+        &[
+            "free-space",
+            "-n",
+            "--log",
+            path_str(&log),
+            path_str(dir.path()),
+        ],
         "",
     );
+    assert_exit(&out, 0);
+    assert!(!log.exists());
 
-    assert_exit(&out, 2);
+    // the log is created after the answer; a refused directory gets no answer.
+    let file = write_file(dir.path(), "a.txt");
+    let out = run(
+        &["free-space", "-y", "--log", path_str(&log), path_str(&file)],
+        "",
+    );
+    assert_exit(&out, 1);
     assert!(!log.exists());
 }
 

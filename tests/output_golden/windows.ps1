@@ -109,11 +109,11 @@ function Get-CaseArguments([string]$Case, [string]$Root, [string]$File, [string]
         'nested-log' { @('-rf', '--log', $Log, $Tree) }
         missing { @('-f', $File, (Join-Path $Root 'missing')) }
         directory { @('-f', $Tree) }
-        'wipe-file' { @('--wipe-free', $File, '--dry-run') }
-        'details-wipe-file' { @('-n', '-v', '--wipe-free', $File) }
+        'wipe-file' { @('free-space', $File, '--dry-run') }
+        'details-wipe-file' { @('free-space', '-n', '-v', $File) }
         'json-without-dry' { @('--json', $File) }
-        'json-with-wipe' { @('--dry-run', '--json', '--wipe-free', $Root) }
-        'log-with-wipe' { @('--log', $Log, '--wipe-free', $Root) }
+        'json-with-wipe' { @('free-space', '--dry-run', '--json', $Root) }
+        'log-with-wipe' { @('free-space', '--log', $Log, $Root) }
         # refused by name before anything is opened.
         device { @('--dry-run', '\\.\PhysicalDrive0') }
         'device-mixed' { @('--dry-run', '\\.\PhysicalDrive0', $File) }
@@ -139,8 +139,14 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
         [IO.File]::WriteAllText((Join-Path $tree 'child'), 'sensitive data')
         if ($Case -eq 'existing-log') { [IO.File]::WriteAllText($log, 'existing log') }
         $arguments = @($Binary, 'apt', 'opt', 'gop', 'stop', 'remove')
+        $caseArguments = @(Get-CaseArguments $Case $root $file $tree $log)
+        # -q goes after a mode word, which counts only as the first word.
+        if ($caseArguments.Count -gt 0 -and $caseArguments[0] -eq 'free-space') {
+            $arguments += 'free-space'
+            $caseArguments = @($caseArguments | Select-Object -Skip 1)
+        }
         if ($Quiet) { $arguments += '-q' }
-        $arguments += @(Get-CaseArguments $Case $root $file $tree $log)
+        $arguments += $caseArguments
         $result = Invoke-Pipe $arguments
         $result.stdout = Normalize-Text $result.stdout $root
         $result.stderr = Remove-Elapsed (Normalize-Text $result.stderr $root)

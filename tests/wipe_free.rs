@@ -1,4 +1,4 @@
-// --wipe-free argument handling and refusals; none of these tests fills a disk.
+// free-space argument handling and refusals; none of these tests fills a disk.
 // run in the vm only: cargo test --locked --test wipe_free
 mod common;
 
@@ -11,10 +11,71 @@ fn wipe_free_rejects_a_file() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
-    let out = run(&["--wipe-free", path_str(&file), "-f"], "");
+    let out = run(&["free-space", path_str(&file), "-f"], "");
 
     assert_exit(&out, 1);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.starts_with("error: "), "{stderr}");
+    assert!(stderr.ends_with("\nnothing was erased\n"), "{stderr}");
     assert!(file.exists());
+}
+
+#[test]
+fn free_space_takes_only_its_own_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(&["free-space", "--read-back", path_str(dir.path())], "");
+    assert_exit(&out, 2);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "error: --read-back works only when erasing files\n  help: sudo mudo apt opt gop stop remove free-space --help\n"
+    );
+    for flag in ["-r", "--i-know-what-i-am-doing", "--kill-holders"] {
+        let out = run(&["free-space", flag, path_str(dir.path())], "");
+        assert_exit(&out, 2);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.starts_with(&format!("error: {flag} works only")),
+            "{stderr}"
+        );
+    }
+    // the mode needs exactly one directory.
+    assert_exit(&run(&["free-space", "-n"], ""), 2);
+    assert_exit(
+        &run(&["free-space", "-n", path_str(dir.path()), "x"], ""),
+        2,
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_mode_word_after_other_arguments_is_a_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "free-space");
+    let out = run_in(Some(dir.path()), &["-n", "--", "free-space"], "");
+    assert_exit(&out, 0);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("free-space"));
+    // as the first word it is the mode, and the file with that name is pointed out.
+    let out = run_in(
+        Some(dir.path()),
+        &["free-space", "-n", path_str(dir.path())],
+        "",
+    );
+    assert_exit(&out, 0);
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("note: ./free-space exists; to erase that file, write ./free-space\n")
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
+}
+
+#[test]
+fn vault_is_reserved() {
+    let out = run(&["vault", "create"], "");
+    assert_exit(&out, 2);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "error: vault is planned and not part of 0.4\n"
+    );
 }
 
 #[test]
@@ -22,14 +83,14 @@ fn the_details_of_wipe_free_keep_the_refusals() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
-    let out = run(&["-n", "-v", "--wipe-free", path_str(&file)], "");
+    let out = run(&["free-space", "-n", "-v", path_str(&file)], "");
     assert_exit(&out, 1);
     assert!(String::from_utf8_lossy(&out.stderr).contains("not a directory"));
     assert!(out.stdout.is_empty());
     assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
 
     let root = if cfg!(windows) { r"C:\" } else { "/" };
-    let out = run(&["-n", "-v", "--wipe-free", root], "");
+    let out = run(&["free-space", "-n", "-v", root], "");
     assert_exit(&out, 1);
     assert!(!String::from_utf8_lossy(&out.stdout).contains("advice"));
 }
@@ -38,7 +99,7 @@ fn the_details_of_wipe_free_keep_the_refusals() {
 fn wipe_free_dry_run_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
 
-    let out = run(&["--wipe-free", path_str(dir.path()), "--dry-run"], "");
+    let out = run(&["free-space", path_str(dir.path()), "--dry-run"], "");
 
     assert_exit(&out, 0);
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -56,7 +117,7 @@ fn wipe_free_dry_run_follows_a_link_to_a_directory() {
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
-    let out = run(&["--wipe-free", path_str(&link), "--dry-run"], "");
+    let out = run(&["free-space", path_str(&link), "--dry-run"], "");
 
     assert_exit(&out, 0);
     assert!(String::from_utf8_lossy(&out.stdout).contains("would fill"));
@@ -70,12 +131,12 @@ fn wipe_free_declined_exits_with_three() {
 
     let dir = tempfile::tempdir().unwrap();
 
-    let declined = answer(&["--wipe-free", path_str(dir.path())], &["n\n"]);
+    let declined = answer(&["free-space", path_str(dir.path())], &["n\n"]);
     assert_exit(&declined, 3);
     assert!(String::from_utf8_lossy(&declined.stderr).ends_with("[y/N] n\nnothing was erased\n"));
 
     // no answer: the question gets end of input.
-    let eof = answer(&["--wipe-free", path_str(dir.path())], &[]);
+    let eof = answer(&["free-space", path_str(dir.path())], &[]);
     assert_exit(&eof, 3);
     assert!(String::from_utf8_lossy(&eof.stderr).ends_with("nothing was erased (no answer)\n"));
 
@@ -128,16 +189,20 @@ fn wipe_free_refuses_a_memory_filesystem() {
     }
     let _mounted = Mounted(mount.clone());
 
-    let out = run(&["--wipe-free", path_str(&mount), "-f"], "");
+    let out = run(&["free-space", path_str(&mount), "-f"], "");
 
     assert_exit(&out, 1);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("refusing to fill a memory filesystem"));
+    let refusal = format!(
+        "error: {} is on tmpfs\n  note: it has no disk blocks to erase, and filling it uses ram and swap\nnothing was erased\n",
+        mount.display()
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
     assert_eq!(fs::read_dir(&mount).unwrap().count(), 0);
 
     // the refusals come before the advice.
-    let out = run(&["-n", "-v", "--wipe-free", path_str(&mount)], "");
+    let out = run(&["free-space", "-n", "-v", path_str(&mount)], "");
     assert_exit(&out, 1);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("refusing to fill a memory filesystem"));
+    assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
     assert!(!String::from_utf8_lossy(&out.stdout).contains("advice"));
     assert_eq!(fs::read_dir(&mount).unwrap().count(), 0);
 }

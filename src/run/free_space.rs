@@ -1,40 +1,32 @@
-//! the `--wipe-free` run, from the retained directory to the exit code.
+//! the `free-space` run, from the retained directory to the exit code.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::{fail, start_interrupt_guard};
+use super::{refuse, start_interrupt_guard, stopped};
 use crate::cli::Cli;
 use crate::confirm::{NotConfirmed, confirm_wipe};
 use crate::document::{self, Code};
+use crate::ui::error::{Error, Message};
 use crate::{
-    EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, NAME, erase, explain, preview, storage, wipe,
+    EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, erase, explain, log, preview, storage, wipe,
 };
 
-pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
-    let selected = match wipe::Directory::open(dir, cli.allow_protected) {
+pub fn run_free_space(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
+    // `--i-know-what-i-am-doing` is an option of erasing paths: no protected directory is filled.
+    let selected = match wipe::Directory::open(dir, false) {
         Ok(selected) => selected,
         Err(err) => {
-            fail(
-                Code::of_io(&err, Code::Io),
-                Some(dir),
-                format!("{}: {err}", crate::ui::shown(dir)),
-            );
-            return ExitCode::from(EXIT_STOPPED);
+            let code = Code::of_io(&err, Code::Io);
+            refuse(code, Some(dir), &refusal(dir, code, &err));
+            return stopped();
         }
     };
-    if selected.is_protected() {
-        crate::ui::message!(
-            flag_warning,
-            "{NAME}: warning: {}: protected system path, filling it because --i-know-what-i-am-doing was given",
-            crate::ui::shown(dir)
-        );
-    }
 
     // warnings describe the filesystem that gets filled, so a link is resolved first.
     let filled = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     for warning in storage::warnings(std::slice::from_ref(&filled)) {
-        crate::ui::message!(warning, "{NAME}: warning: {warning}");
+        crate::ui::message!(warning, "warning: {warning}");
     }
 
     // only a dry run with -v reads the volume facts, so nothing below writes after them.
@@ -80,6 +72,24 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
         return NotConfirmed::Interrupted.stop();
     }
 
+    // the log is created after the answer, like for an erase: a `start` with the volume, and an
+    // `end` with the bytes written, which `log::finish` writes whichever way the run ends.
+    let paths = [dir.to_path_buf()];
+    let start = log::Start {
+        mode: document::Mode::FreeSpace.as_str(),
+        read_back: false,
+        paths: &paths,
+        volume: Some(dir),
+    };
+    let log_file = match &cli.log {
+        // the fill only adds files, so no place on the volume would erase the log.
+        Some(log_path) => match super::open_log(log_path, &start, |_| Ok(())) {
+            Ok(log) => Some(log),
+            Err(code) => return code,
+        },
+        None => None,
+    };
+
     let shown = crate::ui::shown(dir);
     // the bar counts against the free space measured before the question.
     let bar = crate::progress::start(
@@ -90,6 +100,9 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
     );
     let result = wipe::wipe_selected(&selected, opts);
     let elapsed = bar.finish();
+    if let (Some(log), Ok(outcome)) = (&log_file, &result) {
+        log.set_written(outcome.written);
+    }
     match result {
         Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
             let text = format!(
@@ -101,22 +114,25 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
             ExitCode::from(EXIT_INCOMPLETE)
         }
         Ok(outcome) if outcome.exceeded => {
-            fail(
+            refuse(
                 Code::Io,
                 Some(dir),
-                format!("{shown}: free space may not be wiped, the temporary files are removed"),
+                &super::refusal::during(format!(
+                    "{shown}: the free space may not all be erased; the temporary files are removed"
+                )),
             );
             ExitCode::from(EXIT_INCOMPLETE)
         }
+        // nothing was written and the temporary files are gone: nothing changed (design 3.8).
         Ok(outcome) if outcome.written == 0 => {
-            fail(
+            refuse(
                 Code::NothingWritten,
                 Some(dir),
-                format!(
-                    "{shown}: no free space was written, nothing was wiped (the volume has no free blocks left)"
-                ),
+                &super::refusal::plain(format!(
+                    "{shown}: no free space was written (the volume has no free blocks left)"
+                )),
             );
-            ExitCode::from(EXIT_INCOMPLETE)
+            stopped()
         }
         Ok(outcome) => {
             let written = outcome.written;
@@ -128,17 +144,40 @@ pub fn run_wipe_free(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode {
             ExitCode::from(EXIT_DONE)
         }
         Err(err) => {
-            fail(
+            refuse(
                 Code::of_io(&err, Code::Io),
                 Some(dir),
-                format!("{shown}: {err}"),
+                &super::refusal::during(format!("{shown}: {err}")),
             );
             ExitCode::from(EXIT_INCOMPLETE)
         }
     }
 }
 
-/// the free space and the advice for `--wipe-free -n -v`, from one observation of the retained
+/// why the free space of `dir` is not filled, in the `error:`/`note:` shape, exit code 1.
+fn refusal(dir: &Path, code: Code, err: &std::io::Error) -> Error {
+    let what = Message::path(&crate::paths::absolute_as_given(dir));
+    let error = |text: String| Error::new(EXIT_STOPPED, what.clone().and_text(text));
+    let elsewhere = "the fill puts temporary files in the directory; name another directory on the same filesystem";
+    if let Some(note) = storage::free_space_note(code) {
+        return error(format!(" {err}")).with_note(Message::text(note));
+    }
+    match code {
+        Code::ProtectedPath => {
+            error(" is a protected system path".to_owned()).with_note(Message::text(elsewhere))
+        }
+        Code::FilesystemRoot => {
+            error(" is a filesystem root".to_owned()).with_note(Message::text(elsewhere))
+        }
+        _ => super::refusal::plain(format!(
+            "{}: {}",
+            crate::ui::shown(dir),
+            crate::ui::error_reason(err)
+        )),
+    }
+}
+
+/// the free space and the advice for `free-space -n -v`, from one observation of the retained
 /// directory. `filled` is the resolved path, because the fill follows a link.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn wipe_advice(selected: &wipe::Directory, filled: &Path) -> (Option<u64>, Vec<String>) {

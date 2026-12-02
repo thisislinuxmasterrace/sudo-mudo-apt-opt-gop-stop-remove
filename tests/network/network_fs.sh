@@ -3,7 +3,7 @@
 # usage: network_fs.sh <binary> <mount directory> <filesystem name as reported, e.g. nfs or cifs>
 #   - a file on the mount gets the network warning
 #   - the file is still erased (warnings never block an erase)
-#   - --wipe-free on the mount is refused before anything is written
+#   - free-space on the mount is refused before anything is written
 
 set -euo pipefail
 
@@ -31,11 +31,11 @@ grep -Eq "$warn_kind is a network filesystem" <<<"$erase" || fail "erase did not
 [ ! -e "$probe" ] || fail "file still present after erase"
 
 set +e
-wipe=$(sudo -n "$bin" apt opt gop stop remove --wipe-free "$mnt" -f 2>&1)
+wipe=$(sudo -n "$bin" apt opt gop stop remove free-space "$mnt" -f 2>&1)
 rc=$?
 set -e
 echo "$wipe"
-[ "$rc" -ne 0 ] || fail "--wipe-free on $kind was not refused"
-grep -q "refusing to fill a network filesystem" <<<"$wipe" || fail "--wipe-free refusal text missing"
+[ "$rc" -ne 0 ] || fail "free-space on $kind was not refused"
+grep -q "its free space belongs to the server" <<<"$wipe" || fail "free-space refusal text missing"
 
 echo "ok: $kind mount checked"

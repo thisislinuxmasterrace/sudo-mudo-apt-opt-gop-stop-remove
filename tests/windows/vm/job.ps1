@@ -53,9 +53,9 @@ Invoke-Step 'golden output' {
     }
 }
 Invoke-Step 'remote wipe refusal' {
-    $output = & "$env:SystemRoot\System32\sudo.exe" $release apt opt gop stop remove --wipe-free $SharePath --dry-run 2>&1
+    $output = & "$env:SystemRoot\System32\sudo.exe" $release apt opt gop stop remove free-space $SharePath --dry-run 2>&1
     $output | Write-Output
-    if ($LASTEXITCODE -ne 1 -or ($output -join "`n") -notmatch 'refusing to fill a network filesystem') {
+    if ($LASTEXITCODE -ne 1 -or ($output -join "`n") -notmatch 'its free space belongs to the server') {
         throw 'remote wipe dry run was not refused'
     }
     $global:LASTEXITCODE = 0

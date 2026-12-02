@@ -202,7 +202,6 @@ impl Log {
     }
 
     /// the bytes a free-space fill wrote, for its `end` record.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn set_written(&self, written: u64) {
         self.written.set(Some(written));
     }

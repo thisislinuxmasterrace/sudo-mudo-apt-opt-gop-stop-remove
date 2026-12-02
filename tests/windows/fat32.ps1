@@ -48,8 +48,8 @@ function Invoke-VolumeCheck([int]$SizeMiB) {
             throw 'formatted volume identity mismatch'
         }
         $root = "$($partition.DriveLetter):\"
-        $refused = & $sudo $Binary apt opt gop stop remove --wipe-free $root --dry-run 2>&1
-        if ($LASTEXITCODE -ne 1 -or ($refused -join "`n") -notmatch 'refusing to fill a filesystem root') {
+        $refused = & $sudo $Binary apt opt gop stop remove free-space $root --dry-run 2>&1
+        if ($LASTEXITCODE -ne 1 -or ($refused -join "`n") -notmatch 'is a filesystem root') {
             throw 'volume root wipe dry run was not refused'
         }
         $sentinel = Join-Path $root 'sentinel.txt'
@@ -78,7 +78,7 @@ function Invoke-VolumeCheck([int]$SizeMiB) {
         if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $empty)) {
             throw 'directory erase on fat32 failed'
         }
-        $arguments = @(('"' + $Binary + '"'), 'apt', 'opt', 'gop', 'stop', 'remove', '--wipe-free', ('"' + $target + '"'), '-f', '-v')
+        $arguments = @(('"' + $Binary + '"'), 'apt', 'opt', 'gop', 'stop', 'remove', 'free-space', ('"' + $target + '"'), '-f', '-v')
         $process = Start-Process -FilePath $sudo -ArgumentList $arguments -PassThru -NoNewWindow `
             -RedirectStandardOutput $output -RedirectStandardError $errors
         [void]$process.Handle

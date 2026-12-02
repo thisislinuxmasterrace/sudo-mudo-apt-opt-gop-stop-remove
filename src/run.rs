@@ -1,4 +1,4 @@
-//! the two runs: erase of paths and `--wipe-free` (`free_space`), from validation to the exit code.
+//! the two runs: erase of paths and `free-space`, from validation to the exit code.
 
 mod free_space;
 pub(crate) mod refusal;
@@ -6,9 +6,8 @@ mod screen;
 mod summary;
 mod targets;
 
-pub use free_space::run_wipe_free;
+pub use free_space::run_free_space;
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -22,17 +21,9 @@ use crate::progress::Work;
 use crate::ui::error::Error;
 use crate::ui::shown;
 use crate::ui::stream::{Output, Stream};
-use crate::{EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, NAME, device, erase, log, preview, safety};
+use crate::{EXIT_DONE, EXIT_INCOMPLETE, EXIT_STOPPED, device, erase, log, preview, safety};
 use screen::{leftovers, print_dry_run, print_lines};
 use targets::{End, Outcome, Targets};
-
-/// prints a refusal or a failure as `<name>: <text>` and records it for the json document. only
-/// the free-space run still uses this form; the erase of paths and devices prints `error:`.
-fn fail(code: Code, path: Option<&Path>, text: impl fmt::Display) {
-    let text = crate::ui::error_reason(&text);
-    crate::ui::failure!("{NAME}: {text}");
-    document::error(code, path, text);
-}
 
 /// prints an error of the erase run in the `error:` shape and records it for the json document.
 fn refuse(code: Code, path: Option<&Path>, error: &Error) {

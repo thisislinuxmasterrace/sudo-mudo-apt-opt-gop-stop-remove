@@ -1,4 +1,4 @@
-//! entry point: parses arguments, normalizes the paths and dispatches to an erase, a device erase or `--wipe-free`.
+//! entry point: parses arguments, normalizes the paths and dispatches to an erase, a device erase or `free-space`.
 
 macro_rules! fault_call {
     ($name:literal, $error:path, $call:expr) => {{
@@ -61,7 +61,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use paths::{list_label, normalize, read_paths};
-use run::{run_erase, run_wipe_free};
+use run::{run_erase, run_free_space};
 use ui::error::{Help, Message};
 
 use cli::NAME;
@@ -117,7 +117,7 @@ fn run() -> ExitCode {
         Ok(cli) => cli,
         Err(stop) => return stopped(stop),
     };
-    let mode = if cli.wipe_free.is_some() {
+    let mode = if cli.free_space.is_some() {
         document::Mode::FreeSpace
     } else {
         document::Mode::Erase
@@ -125,6 +125,9 @@ fn run() -> ExitCode {
     document::set_mode(mode, cli.dry_run);
     // without a question, the document carries what the human lines would say.
     crate::ui::set_errors_only(cli.json && (cli.yes || cli.dry_run));
+    if let Some(word) = cli.shadowed_word {
+        crate::ui::message!(warning, "note: {}", cli::shadowed_note(word));
+    }
     if let Err(code) = check_usage(&cli) {
         return code;
     }
@@ -175,8 +178,8 @@ fn run() -> ExitCode {
         }
     }
 
-    match &cli.wipe_free {
-        Some(dir) => run_wipe_free(&normalize(dir), &cli, &opts),
+    match &cli.free_space {
+        Some(dir) => run_free_space(&normalize(dir), &cli, &opts),
         // only an empty list gets here: clap asks for a path when there is no --files-from. the list
         // is input like the paths themselves, so this is a stop (1), not a usage error.
         None if paths.is_empty() => {
@@ -205,6 +208,18 @@ fn stopped(stop: cli::Stop) -> ExitCode {
         cli::Stop::Removed(removed) => {
             crate::ui::report(document::Code::RemovedOption, &removed_option(removed))
         }
+        cli::Stop::EraseOnly(flag) => {
+            document::set_mode(document::Mode::FreeSpace, false);
+            crate::ui::report(
+                document::Code::Usage,
+                &ui::error::Error::new(EXIT_USAGE, Message::text(cli::erase_only_text(&flag)))
+                    .with_help(Help::command(cli::FREE_SPACE_HELP)),
+            )
+        }
+        cli::Stop::Vault => crate::ui::report(
+            document::Code::Usage,
+            &ui::error::Error::new(EXIT_USAGE, Message::text(cli::VAULT)),
+        ),
         cli::Stop::Clap { err, .. } if !err.use_stderr() => {
             if err.kind() == clap::error::ErrorKind::DisplayVersion && document::wanted() {
                 document::set_mode(document::Mode::Version, false);

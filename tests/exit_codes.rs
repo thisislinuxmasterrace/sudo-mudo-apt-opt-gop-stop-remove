@@ -45,7 +45,7 @@ fn empty_path_is_an_argument_error() {
     assert_exit(&out, 2);
     assert!(file.exists());
 
-    let wipe = run(&["--wipe-free", ""], "");
+    let wipe = run(&["free-space", ""], "");
     assert_exit(&wipe, 2);
 }
 
@@ -57,13 +57,17 @@ fn no_paths_is_an_argument_error() {
 }
 
 #[test]
-fn paths_with_wipe_free_is_an_argument_error() {
+fn wipe_free_is_replaced_by_the_free_space_mode() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
     let out = run(&[path_str(&file), "--wipe-free", path_str(dir.path())], "");
 
     assert_exit(&out, 2);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "error: --wipe-free was replaced in 0.4\n  help: sudo mudo apt opt gop stop remove free-space <dir>\n"
+    );
     assert!(file.exists());
 }
 
@@ -114,7 +118,9 @@ fn argument_errors_use_the_full_lowercase_usage() {
     assert_exit(&out, 2);
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(
-        text.contains("usage: sudo mudo apt opt gop stop remove [options] [paths]..."),
+        text.contains(
+            "usage: sudo mudo apt opt gop stop remove [options] <path>...\n       sudo mudo apt opt gop stop remove free-space [options] <dir>\n"
+        ),
         "{text}"
     );
     assert!(

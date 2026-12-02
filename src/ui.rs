@@ -47,8 +47,6 @@ macro_rules! message {
     (plain, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Plain, format_args!($($arg)*)) };
     (info, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Info, format_args!($($arg)*)) };
     (warning, $($arg:tt)*) => { $crate::ui::diagnostic($crate::ui::Tone::Warning, format_args!($($arg)*)) };
-    // what --i-know-what-i-am-doing let through: printed even when stderr carries only errors.
-    (flag_warning, $($arg:tt)*) => { $crate::ui::flag_warning(format_args!($($arg)*)) };
 }
 pub(crate) use message;
 
@@ -167,12 +165,6 @@ pub(crate) fn diagnostic(tone: Tone, args: fmt::Arguments<'_>) {
         return;
     }
     write_stderr(&args.to_string(), tone);
-}
-
-/// the warning of a refusal that `--i-know-what-i-am-doing` lifted. the flag promises that it
-/// always warns, so this line is kept when stderr carries only errors.
-pub(crate) fn flag_warning(args: fmt::Arguments<'_>) {
-    write_stderr(&args.to_string(), Tone::Warning);
 }
 
 /// `warning: <text>` on stderr, only the label painted. `always` keeps it when stderr carries

@@ -427,7 +427,7 @@ fn render(cases: &[(&str, [Value; 4])]) -> String {
 
 // the host volume used by the two wipe cases may report flash; the corpus never records that line.
 fn strip_wipe_flash(color: bool, stderr: &str) -> String {
-    let warning = "sudo mudo apt opt gop stop remove: warning: <tmp>: on a flash (non-rotational) device, the device may keep old data in blocks it remapped";
+    let warning = "warning: <tmp>: on a flash (non-rotational) device, the device may keep old data in blocks it remapped";
     let line = if color {
         format!("\x1b[33m{warning}\x1b[0m\n")
     } else {
@@ -547,8 +547,8 @@ fn live_lines_and_elapsed_times_are_left_out() {
 
 #[test]
 fn wipe_flash_warning_is_stripped_exactly() {
-    let warning = "sudo mudo apt opt gop stop remove: warning: <tmp>: on a flash (non-rotational) device, the device may keep old data in blocks it remapped";
-    let other = "sudo mudo apt opt gop stop remove: warning: <tmp>: something else\n";
+    let warning = "warning: <tmp>: on a flash (non-rotational) device, the device may keep old data in blocks it remapped";
+    let other = "warning: <tmp>: something else\n";
     let rest = "targets\n";
     for (color, line) in [
         (false, format!("{warning}\n")),

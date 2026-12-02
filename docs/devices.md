@@ -108,7 +108,7 @@ windows names `\\.\PhysicalDrive1` a whole disk with `→ this pc: settings › 
 
 ## confirmation
 
-the card is printed once, then each device is asked for by its path, as named: `erase 1 whole disk (2.0 tib)? type /dev/sdb to confirm [?]:`. `?` prints the details and asks again. `-y` cannot skip this question. stdin or stderr that is not a terminal stops the run with code 2, with or without `-y`, and `help: run it from a terminal: a device is erased only after its path is typed, and -y does not skip that`; a wrong path (`the device path did not match; nothing was erased`) stops it with code 3, both before writing. `-n` needs no terminal. each device written ends with one line such as `erased /dev/sdb (whole disk, 2.0 tib)`.
+the card is printed once, then each device is asked for by its path, as named: `erase 1 whole disk (2.0 tib)? type /dev/sdb to confirm [?]:`. `?` prints the details and asks again. `-y` cannot skip this question. stdin or stderr that is not a terminal stops the run with code 2, with or without `-y`, and `help: run it from a terminal: a device is erased only after its path is typed, and -y does not skip that`; a wrong path (`the device path did not match; nothing was erased`) stops it with code 3, both before writing. `-n` needs no terminal. one [progress bar](reference.md#progress) covers every device of the run, and each device written ends with one line such as `erased /dev/sdb (whole disk, 2.0 tib) in 41 min 12 s` (no time under a second; nothing with `-q`).
 
 ## how it writes
 

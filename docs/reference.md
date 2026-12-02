@@ -22,8 +22,8 @@ usage: `sudo mudo apt opt gop stop remove [options] [paths]...`
 | `-f`, `--force` | off | same as `-y` |
 | `--i-know-what-i-am-doing` | off | allow protected system paths, hard-linked files under root and some [device refusals](devices.md#refusals). a warning is printed every time. `-y` does not imply it |
 | `--kill-holders` | off | close the programs that hold a locked file. windows only; elsewhere exit code 2 |
-| `-v`, `--verbose` | off | add the details that `?` shows at the question to the card: every copy with its commands, the facts of each volume, what reaches the old blocks, everything not checked. also print each target and the pass line (`pass 1/1: random`). with `--wipe-free -n`, describe the volume that would be filled, see [wipe-free](wipe-free.md#advice); for a device, every fact read and how the drive's own erase commands work, see [devices](devices.md#the-card) |
-| `-q`, `--quiet` | off | no progress line or success line, and no card with `-y`; errors, the copies left (`warning: <path>: still there: ...`) and one `not checked:` line still print. the card and the question stay when there is a question, and a dry run prints its whole card |
+| `-v`, `--verbose` | off | add the details that `?` shows at the question to the card: every copy with its commands, the facts of each volume, what reaches the old blocks, everything not checked. also print the pass line (`pass 1/1: random`) before each file is written, and name each entry once it is done: `erased <path> (<size>)` for a file, `removed <path>` for a directory or a link; on a terminal these lines go above the progress bar. with `--wipe-free -n`, describe the volume that would be filled, see [wipe-free](wipe-free.md#advice); for a device, every fact read and how the drive's own erase commands work, see [devices](devices.md#the-card) |
+| `-q`, `--quiet` | off | no spinner, progress bar, progress lines or result line, and no card with `-y`; errors, the copies left (`warning: <path>: still there: ...`) and one `not checked:` line still print. the card and the question stay when there is a question, and a dry run prints its whole card |
 | `-h`, `--help` | | print help (`-h` short, `--help` long) |
 | `-V`, `--version` | | print the version |
 
@@ -53,7 +53,7 @@ each code has one meaning in every mode. the checks run in this order: sudo (1),
 | 2 | bad usage, found before any change: an unknown flag, a [removed option](#removed-options), a wrong command word, no paths, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows, a question that cannot be asked because stdin or stderr is not a terminal (for a device on linux also with `-f`, and the help says to run it from a terminal instead of adding `-y`) |
 | 3 | not confirmed, nothing changed: an answer other than `y`, `yes` or `?`, end of input (`nothing was erased (no answer)`), a wrong name or entry count for a large run or a wrong device path, the same for `--wipe-free`; a signal at the question or before anything is changed, `-y` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
 | 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-y` leaving a locked file), a declined windows question after something was changed, a log record could not be written once the log was started, a `--read-back` mismatch, a file that changed size during the overwrite (kept under its name), `--wipe-free` wrote nothing, failed or stopped because the fill wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
-| 130 | a second ctrl+c, sigterm or sighup: the tool exits at once without restoring the name of the file being erased |
+| 130 | a second ctrl+c, sigterm or sighup: the tool prints `quit at once: ...` and exits at once without restoring the name of the file being erased |
 
 other codes are not used now; treat an unknown code as a failure.
 
@@ -219,7 +219,21 @@ the refusals of a file or tree target follow the `error:` / `note:` / `help:` sh
 
 ## progress
 
-a progress line is drawn on stderr during long writes (the overwrite of a file, `--wipe-free`), only when stderr is a terminal, at most twice a second. `-q` turns it off. it never changes what is erased or the exit code.
+progress goes to stderr and never changes what is erased or the exit code.
+
+| stderr | what is shown |
+| --- | --- |
+| a terminal whose `TERM` is not `dumb`, no `-q` | a spinner while the targets and their copies are checked, then one bar for the whole erase, fill or device write |
+| not a terminal, or `TERM=dumb` | no animation; a run longer than ten seconds prints a line at each tenth: `progress: 40% 87 of 212 gib, 152 mib/s, 13:40 left` |
+| `-q`, or `--json` with `-y` or `-n` | nothing |
+
+- the spinner, `| checking 1,291 entries and nearby copies` (a braille frame where glyphs are unicode), appears after half a second. its count grows only when an entry is counted, so a check that hangs shows a count that stays. it is erased before the card or any other line.
+- the bar appears after half a second and is redrawn at most ten times a second: `erasing  [######----]  61%  1.4/2.3 gib  210 mib/s  0:04 left  blobs/7f3a.pack` (`━─` where glyphs are unicode). the time left appears after three seconds. the name is the entry being written, relative to its target, cut in the middle when it does not fit (measured in terminal columns: wide cjk characters and emoji take two, and an accent stays with its letter); it is the only path that is ever shortened. the width is read from the terminal at each drawing; the name goes first, then the speed, then the bar, and under 15 columns nothing is drawn. `NO_COLOR` takes only the color away. on windows a console that refuses escape sequences gets ascii and no color, and the bar is still redrawn with `\r`.
+- every other line is printed after the bar is blanked, so the two never share a line; `-v` lines appear above it. no animation is drawn while a question is open.
+- when the run ends, the bar is replaced by the result: `erased 1 directory (1,291 entries, 2.3 gib) in 11 s` (no time under a second), for a fill `erased the free space of /home: 212.0 gib written in 23 min 18 s; temporary files removed`. when `--exclude` kept directories because they hold excluded entries, the targets were not all removed, so the result counts entries instead: `erased 3 of 4 entries in 2 s; 1 directory kept because of --exclude`, or `nothing was erased: 1 directory kept because of --exclude` when every entry was excluded. `next:` and `still there:` follow as before.
+- a run with failed entries prints one `error:` per entry, and then, instead of the result, `not finished: erased 1,286 of 1,291 entries; kept 1 file and the 4 directories that hold it`; the total counts every entry the run met, refused fifos, sockets and devices included, so the erased and kept counts add up to it. it comes with `help: the disk reported an i/o error; check its health first` when the disk reported one.
+- the first signal during the work blanks the bar for good and prints `stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)` (a fill: `the temporary files are removed`, a device: `the device stays partly overwritten`), then `interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly overwritten and is kept; the rest is untouched` and `help: run the same command again to erase the rest`. between two targets it says `<path> and the paths after it are untouched`. a signal before the first change prints `nothing was erased` instead (exit code 3).
+- a second signal writes `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits with 130.
 
 ## depth limit
 

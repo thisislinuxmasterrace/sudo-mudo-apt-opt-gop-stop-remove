@@ -5,7 +5,7 @@
 ```sh
 sudo mudo apt opt gop stop remove check .env config/prod.key
 sudo mudo apt opt gop stop remove check -q --fail-on editor_backup,sync,cloud .env
-sudo mudo apt opt gop stop remove check --json --fail-on git private/ > mudo.json
+find . -name '*.pem' -print0 | sudo mudo apt opt gop stop remove check -q -0 --files-from -
 ```
 
 `check` is a mode only as the first word after `remove`. a file named `check` is written `./check` or put after `--`; when such a file exists in the current directory, the mode prints `note: ./check exists; to erase that file, write ./check`.
@@ -24,10 +24,10 @@ not checked: other clones and forks, backup tools, swap
 found: copies of known kinds for 1 of 2 paths
 ```
 
-the other result lines are `none found: no copies of known kinds for 2 paths` and `not fully checked: git history (shallow clone); nothing else found`.
+the other result lines are `none found: no copies of known kinds for 2 paths` and `not fully checked: git history (shallow clone); nothing else found`. when `--fail-on` leaves out one of `git`, `editor_backup`, `sync` or `cloud`, a copy of that kind is still listed under its path, so the result line speaks of `the kinds in --fail-on` instead: `none found: no copies of the kinds in --fail-on for 1 path`, `not fully checked: git history (shallow clone); no copies of the kinds in --fail-on found`.
 
 - directories are always walked; `-r` is accepted and changes nothing. `--exclude` leaves entries out of the walk as it does for an erase, and they are counted in `not checked:`.
-- `-v` adds each copy's actions and commands, and the verdict about overwriting on the path's volume. the json document always has the verdict.
+- `-v` adds each copy's actions and commands, and the verdict about overwriting on the path's volume. the json document always has the verdict. the command for editor backups names the backups alone: the path that was checked stays.
 - `-q` prints one line per copy that counts, `<path>: <copy>`, then `not fully checked: ...` when that is the result, and always `not checked:` last. it is handy for `grep`; scripts should read `--json`.
 - snapshots are printed as `snapshots: ...` lines. the trash is listed only in the json document.
 - the whole work tree, or a tree that holds a repository's `.git` directory, is reported as `git: the repository <root> is part of this path; ...`: an erase would take its history, so it does not count.
@@ -53,9 +53,9 @@ the other result lines are `none found: no copies of known kinds for 2 paths` an
 | 1 | a path does not exist, no sudo, or an unreadable `--files-from` list |
 | 2 | bad arguments, among them every option that erases or records an erase |
 
-`-y`, `-f`, `-n`, `--log`, `--read-back`, `--i-know-what-i-am-doing` and `--kill-holders` are argument errors in `check` (`error: -y does not work with check, which erases nothing`), found before clap parses the rest. so a sudoers line for `check` never leads to an erase. after `--` they are paths.
+`-y`, `-f`, `-n`, `--log`, `--read-back`, `--i-know-what-i-am-doing` and `--kill-holders` are argument errors in `check` (`error: -y does not work with check, which erases nothing`), found before clap parses the rest; `--verify`, renamed to `--read-back`, is refused the same way. after `--` they are paths. sudoers joins the arguments with spaces before it matches them, and `*` matches spaces too, so a single argument `'check x'` would pass a rule for `... remove check *`: a first argument that is a mode word followed by whitespace is an argument error as well (`error: 'check x' is one argument: a mode word must be an argument of its own`). so a sudoers line for `check` never leads to an erase.
 
-`--files-from -` reads the list from stdin, since there is no question to answer.
+`check` reads a list only from stdin, `--files-from -`, since there is no question to answer. a list file is an argument error (`error: check reads --files-from only from stdin (--files-from -)`): `check` runs as root, so it could read a file the user cannot, and it prints every line that is not an existing path. stdin is opened by the user's shell with the user's rights.
 
 ## pre-commit
 
@@ -79,10 +79,11 @@ repos:
 
 ## ci
 
-this catches files of a git-ignored directory that once got into the history:
+this catches files of a git-ignored directory that once got into the history. a fresh checkout has no such directory, and every path must exist, so the job creates it empty first:
 
 ```sh
 # actions/checkout needs fetch-depth: 0, or the history is not checked (exit code 6)
+mkdir -p private
 sudo "$(command -v mudo)" apt opt gop stop remove check --json --fail-on git private/ > mudo.json
 ```
 

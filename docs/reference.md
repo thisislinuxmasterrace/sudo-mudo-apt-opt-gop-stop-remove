@@ -29,7 +29,7 @@ usage: `sudo mudo apt opt gop stop remove [options] <path>...` to erase files an
 
 every erase writes one pass of random data. more passes reach nothing that one pass misses, so 0.4 has no pass count.
 
-combinations that are argument errors (exit code 2): `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-y` (unless `-n`), an option of erasing paths given to `free-space` (`error: --read-back works only when erasing files`), an option that erases or records an erase given to `check` (`error: -y does not work with check, which erases nothing`), and the reserved word `vault` (`error: vault is planned and not part of 0.4`). a run that would ask its question (no `-y`, no `-n`) when stdin or stderr is not a terminal is a usage error too.
+combinations that are argument errors (exit code 2): `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-y` (unless `-n`), an option of erasing paths given to `free-space` (`error: --read-back works only when erasing files`), an option that erases or records an erase given to `check` (`error: -y does not work with check, which erases nothing`), a `--files-from` file given to `check` (only `--files-from -`), a mode word run together with more words in one argument (`'check x'`), and the reserved word `vault` (`error: vault is planned and not part of 0.4`). a run that would ask its question (no `-y`, no `-n`) when stdin or stderr is not a terminal is a usage error too.
 
 ### removed options
 
@@ -55,7 +55,7 @@ each code has one meaning in every mode. the checks run in this order: sudo (1),
 | 3 | not confirmed, nothing changed: an answer other than `y`, `yes` or `?`, end of input (`nothing was erased (no answer)`), a wrong name or entry count for a large run or a wrong device path, the same for `free-space`; a signal at the question or before anything is changed, `-y` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
 | 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-y` leaving a locked file), a declined windows question after something was changed, a log record could not be written once the log was started, a `--read-back` mismatch, a file that changed size during the overwrite (kept under its name), `free-space` failed or stopped because the fill wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
 | 5 | `check` found a copy of a kind it fails on, see [check](check.md#exit-codes) |
-| 6 | `check` found no such copy, but a check gave no full answer: git timed out or could not read the repository, a shallow clone, unreadable entries |
+| 6 | `check` found no such copy, but a check gave no full answer: unreadable entries; git that timed out or could not read the repository, or a shallow clone, when it fails on `git`; a snapshot probe without an answer when it fails on `snapshots`. see [check](check.md#exit-codes) |
 | 130 | a second ctrl+c, sigterm or sighup: the tool prints `quit at once: ...` and exits at once without restoring the name of the file being erased |
 
 other codes are not used now; treat an unknown code as a failure.
@@ -161,12 +161,12 @@ the human errors on stderr are the same with and without `--json`. when the run 
 | --- | --- |
 | `tool_version` | the program version |
 | `mode` | `erase`, `free_space` (`free-space`), `check`, `device` (a disk or partition: erased on linux, refused by its name on macos and windows; also devices mixed with files and a link to a device, both refused), `version`, or `none` for an error before the mode is known (sudo, the command words, the arguments) |
-| `dry_run` | whether nothing was meant to change |
+| `dry_run` | whether nothing was meant to change; `false` in `check`, which has no dry run and changes nothing |
 | `outcome` | from the exit code: `previewed` (0, dry run), `done` (0), `refused` (1), `usage_error` (2), `declined` (3), `incomplete` (4) or `interrupted` (4 after a signal); for `check` `none_found` (0), `found` (5) or `not_fully_checked` (6) |
 | `exit_code` | the exit code of the process |
 | `fail_on` | `check` only: the kinds it fails on, in the order given |
 | `targets` | one object per command-line target once every path and the log passed their checks; empty when a check refused the run. a log that cannot be created after the answer still ends the run with exit code 1, with the targets listed |
-| `totals` | `targets`, `files`, `dirs`, `links`, `bytes` over every target of an erase; `null` otherwise |
+| `totals` | `targets`, `files`, `dirs`, `links`, `bytes` over every target of an erase or a check; `null` otherwise |
 | `errors` | every error the run printed, in order: `code`, `path` (or `null`), `message` (the human text without the program name) and `help` (or `null`) |
 
 a target of an erase:

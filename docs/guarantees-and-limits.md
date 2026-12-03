@@ -77,7 +77,7 @@ a mismatch (`read-back found different bytes`) keeps the file under its name and
 - **hard links:** names share data. unix refuses external or unproven links under root unless explicitly overridden; proven internal links are removed before overwriting the last name. see [safety](safety.md#hard-links).
 - **read-only parent:** contents may be erased even when their directory cannot be removed.
 - **logs:** record paths, not contents. unix logs use mode 0600 and remain after erasure.
-- **sudoers:** a NOPASSWD rule is safe only for `check`, written out in full (`/usr/local/bin/mudo apt opt gop stop remove check *`), and only for a binary that root owns. `check` refuses every option that erases, but even then it reads as root paths the user cannot see. a rule for all of `mudo` lets any process of that user erase anything with `-y`, and a rule for a binary the user can write gives root to every process of that user. see [check](check.md#pre-commit).
+- **sudoers:** a NOPASSWD rule is safe only for `check`, written out in full (`/usr/local/bin/mudo apt opt gop stop remove check *`), and only for a binary that root owns. `check` refuses every option that erases, a mode word run together with more words in one argument (which such a rule would let through) and a `--files-from` file, but even then it reads as root paths the user cannot see. a rule for all of `mudo` lets any process of that user erase anything with `-y`, and a rule for a binary the user can write gives root to every process of that user. see [check](check.md#pre-commit).
 
 ## before selling or giving away a device
 

@@ -395,27 +395,27 @@
     "terminal": [
       3,
       "",
-      "warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] n\nnothing was erased\n",
+      "  free space of <tmp>  <size>\n    <volume facts>\n\n  <fill verdict>\n  not checked: blocks held by open files, backup tools, the trash\n\nerase the free space of <tmp> (<size>)? [y/N/?] n\nnothing was erased\n",
       null
     ],
     "terminal-quiet": [
       3,
       "",
-      "warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n\nfree space\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n\nrisks\n  note: the volume stays full until the wipe ends, which can take a long time on large disks; other programs writing to it may fail meanwhile\n\ncontinue? [y/N] n\nnothing was erased\n",
+      "  free space of <tmp>  <size>\n    <volume facts>\n\n  <fill verdict>\n  not checked: blocks held by open files, backup tools, the trash\n\nerase the free space of <tmp> (<size>)? [y/N/?] n\nnothing was erased\n",
       null
     ]
   },
   "wipe-dry": {
     "pipe": [
       0,
-      "dry run: would fill the free space of\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n",
-      "warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n",
+      "  free space of <tmp>  <size>\n    <volume facts>\n\n  <fill verdict>\n  not checked: blocks held by open files, backup tools, the trash\n\ndry run: nothing was erased\n",
+      "",
       null
     ],
     "quiet": [
       0,
-      "dry run: would fill the free space of\n  <tmp>\n\nsummary\n  free space (including blocks reserved for root): <size>\n  1 pass\n",
-      "warning: <tmp>: apfs is copy-on-write or log-structured, old data may survive overwriting\n",
+      "  free space of <tmp>  <size>\n    <volume facts>\n\n  <fill verdict>\n  not checked: blocks held by open files, backup tools, the trash\n\ndry run: nothing was erased\n",
+      "",
       null
     ]
   },

@@ -118,6 +118,8 @@ case $? in
 esac
 ```
 
+`check` erases nothing and needs no `-y`; it adds exit codes 5 (a copy found) and 6 (not fully checked), see [check](check.md).
+
 codes and formats: [reference](reference.md).
 
 ## interrupts

@@ -57,6 +57,8 @@ the card before an erase names the copies it found next to each target, one acti
 
 the verdict, snapshots and checks that gave no answer never make the question say `anyway`: on macos and windows almost every run would.
 
+[`check`](check.md) reports the same copies and erases nothing. the kinds in its `--fail-on` decide exit code 5 by the same rule as `anyway`; snapshots count only when `snapshots` is named.
+
 `not checked:` names two to four places per run, in this order: checks that gave no answer, entries the walk left out (excluded, unreadable, on other filesystems), what a finding implies (other clones and forks of a repository, other devices of a sync account, earlier versions in free space when the overwrite may reach the current blocks), then backup tools and swap, the trash or the recycle bin. the details list every one, and the places no run ever looks at: renames, reflogs and stashes in git, editor history elsewhere, application caches and thumbnails, shell history, attachments in mail and chat, the filesystem journal, the page cache and hibernation.
 
 ## what `--read-back` proves
@@ -75,6 +77,7 @@ a mismatch (`read-back found different bytes`) keeps the file under its name and
 - **hard links:** names share data. unix refuses external or unproven links under root unless explicitly overridden; proven internal links are removed before overwriting the last name. see [safety](safety.md#hard-links).
 - **read-only parent:** contents may be erased even when their directory cannot be removed.
 - **logs:** record paths, not contents. unix logs use mode 0600 and remain after erasure.
+- **sudoers:** a NOPASSWD rule is safe only for `check`, written out in full (`/usr/local/bin/mudo apt opt gop stop remove check *`), and only for a binary that root owns. `check` refuses every option that erases, but even then it reads as root paths the user cannot see. a rule for all of `mudo` lets any process of that user erase anything with `-y`, and a rule for a binary the user can write gives root to every process of that user. see [check](check.md#pre-commit).
 
 ## before selling or giving away a device
 

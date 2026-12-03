@@ -65,11 +65,11 @@ pub struct Cli {
     )]
     pub paths: Vec<PathBuf>,
 
-    /// erase directories and their contents
+    /// erase directories and everything in them
     #[arg(short, long, help_heading = "what to erase")]
     pub recursive: bool,
 
-    /// skip matching entries inside trees given with -r; may be repeated
+    /// with -r: keep entries matching GLOB; repeatable
     ///
     /// `*` and `?` match within one name and are always wildcards. a pattern without `/` matches a name at
     /// any depth; a pattern with `/` matches the path from the command-line argument (`src/*.o` skips
@@ -90,7 +90,7 @@ pub struct Cli {
     #[arg(long, value_name = "FILE", help_heading = "what to erase")]
     pub files_from: Option<PathBuf>,
 
-    /// with --files-from: paths are separated by nul bytes, as `find -print0` writes them
+    /// with --files-from: paths end with a nul byte, as `find -print0` writes them
     #[arg(
         short = '0',
         long,

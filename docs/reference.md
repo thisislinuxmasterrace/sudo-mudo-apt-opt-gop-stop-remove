@@ -9,7 +9,7 @@ usage: `sudo mudo apt opt gop stop remove [options] <path>...` to erase files an
 | flag | default | meaning |
 | --- | --- | --- |
 | `[PATHS]...` | | files to erase; directories need `-r`. required unless `--files-from` is given. a block device switches the run to [device erase](devices.md) |
-| `-r`, `--recursive` | off | erase directories and their contents |
+| `-r`, `--recursive` | off | erase directories and everything in them |
 | `--exclude <GLOB>` | | skip matching entries inside `-r` trees. repeatable. needs `-r`. see [exclude globs](#exclude-globs) |
 | `--files-from <FILE>` | | read more paths from `FILE`, one per line. `-` is stdin |
 | `-0`, `--null` | off | with `--files-from`: entries are separated by nul bytes |

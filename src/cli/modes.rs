@@ -84,7 +84,7 @@ pub struct Check {
     #[arg(short, long, hide = true)]
     pub recursive: bool,
 
-    /// skip matching entries inside trees; may be repeated
+    /// leave entries matching GLOB out of the walk; repeatable
     ///
     /// the same patterns as when erasing: `*` and `?` match within one name, a pattern without `/`
     /// matches a name at any depth. command-line arguments are never excluded.
@@ -100,7 +100,7 @@ pub struct Check {
     #[arg(long, value_name = "FILE", help_heading = "what to check")]
     pub files_from: Option<PathBuf>,
 
-    /// with --files-from: paths are separated by nul bytes, as `find -print0` writes them
+    /// with --files-from: paths end with a nul byte, as `find -print0` writes them
     #[arg(
         short = '0',
         long,

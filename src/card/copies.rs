@@ -4,6 +4,7 @@
 
 mod details;
 mod entry;
+mod findings;
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ use crate::ui::paint::Paint;
 use crate::ui::{count, count_grouped, shown};
 pub(super) use details::{depth_lines, snapshot_listing};
 use entry::{Action, Entry};
+pub(super) use findings::findings;
 
 /// the copies block of the card: up to three kinds with one action each, or the line that none
 /// was found, naming the detectors that gave a full answer for every target. a repository git gave

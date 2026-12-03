@@ -5,6 +5,7 @@
 //! question and `-v` add the depth view (`depth`). every part has a line budget, so the question
 //! fits in an 80 by 24 terminal; what does not fit is counted and listed by the depth view.
 
+mod check;
 mod copies;
 mod depth;
 mod free_space;
@@ -25,6 +26,7 @@ use crate::ui::paint::Paint;
 use crate::ui::{count, count_grouped, shown};
 use layout::{Line, glyph, label, verdict_glyph, words};
 
+pub(crate) use check::Ending;
 pub(crate) use depth::{free_space_command, free_space_with};
 pub(crate) use free_space::FreeSpace;
 pub(crate) use layout::render;

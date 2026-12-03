@@ -61,7 +61,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use paths::{list_label, normalize, read_paths};
-use run::{run_erase, run_free_space};
+use run::{run_check, run_erase, run_free_space};
 use ui::error::{Help, Message};
 
 use cli::NAME;
@@ -79,17 +79,9 @@ use cli::EXIT_USAGE;
 const EXIT_NOT_CONFIRMED: u8 = 3;
 /// not finished, something changed: failed entries, an interrupt, a log that could not be written.
 const EXIT_INCOMPLETE: u8 = 4;
-/// copies found by the planned non-destructive check.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "reserved for the check mode, not there yet")
-)]
+/// `check` found a copy of a kind it fails on.
 const EXIT_FOUND: u8 = 5;
-/// nothing found by the planned check, but some part of it could not run.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "reserved for the check mode, not there yet")
-)]
+/// `check` found no such copy, but some part of it gave no full answer.
 const EXIT_NOT_CHECKED: u8 = 6;
 /// a second signal: the process exits at once.
 const EXIT_SECOND_SIGNAL: u8 = 130;
@@ -119,12 +111,14 @@ fn run() -> ExitCode {
     };
     let mode = if cli.free_space.is_some() {
         document::Mode::FreeSpace
+    } else if cli.check.is_some() {
+        document::Mode::Check
     } else {
         document::Mode::Erase
     };
     document::set_mode(mode, cli.dry_run);
-    // without a question, the document carries what the human lines would say.
-    crate::ui::set_errors_only(cli.json && (cli.yes || cli.dry_run));
+    // without a question, the document carries what the human lines would say. check never asks.
+    crate::ui::set_errors_only(cli.json && (cli.yes || cli.dry_run || cli.check.is_some()));
     if let Some(word) = cli.shadowed_word {
         crate::ui::message!(warning, "note: {}", cli::shadowed_note(word));
     }
@@ -178,6 +172,20 @@ fn run() -> ExitCode {
         }
     }
 
+    if let Some(kinds) = &cli.check {
+        if paths.is_empty() {
+            crate::ui::failure!("{NAME}: no paths were given");
+            document::error(document::Code::NoPaths, None, "no paths were given");
+            return ExitCode::from(EXIT_STOPPED);
+        }
+        let mut fail_on: Vec<&'static str> = Vec::new();
+        for kind in kinds {
+            if !fail_on.contains(&kind.code()) {
+                fail_on.push(kind.code());
+            }
+        }
+        return run_check(&paths, &cli, &fail_on);
+    }
     match &cli.free_space {
         Some(dir) => run_free_space(&normalize(dir), &cli, &opts),
         // only an empty list gets here: clap asks for a path when there is no --files-from. the list
@@ -216,6 +224,14 @@ fn stopped(stop: cli::Stop) -> ExitCode {
                     .with_help(Help::command(cli::FREE_SPACE_HELP)),
             )
         }
+        cli::Stop::Erasing(flag) => {
+            document::set_mode(document::Mode::Check, false);
+            crate::ui::report(
+                document::Code::Usage,
+                &ui::error::Error::new(EXIT_USAGE, Message::text(cli::erasing_text(&flag)))
+                    .with_help(Help::command(cli::CHECK_HELP)),
+            )
+        }
         cli::Stop::Vault => crate::ui::report(
             document::Code::Usage,
             &ui::error::Error::new(EXIT_USAGE, Message::text(cli::VAULT)),
@@ -227,18 +243,13 @@ fn stopped(stop: cli::Stop) -> ExitCode {
             }
             err.exit()
         }
-        cli::Stop::Clap { err, n_note } => {
-            let mut text = cli::usage_text(&err);
+        cli::Stop::Clap { err, n_note, help } => {
+            let mut text = cli::usage_text(&err, help);
             if n_note {
                 text = cli::with_note(&text, cli::N_NOTE);
             }
             eprint!("{text}");
-            document::error_with_help(
-                document::Code::Usage,
-                None,
-                cli::usage_message(&text),
-                cli::HELP,
-            );
+            document::error_with_help(document::Code::Usage, None, cli::usage_message(&text), help);
             ExitCode::from(u8::try_from(err.exit_code()).unwrap_or(EXIT_USAGE))
         }
     }
@@ -270,6 +281,11 @@ fn check_usage(cli: &cli::Cli) -> Result<(), ExitCode> {
             document::Code::Usage,
             "--kill-holders is only supported on windows",
         );
+    }
+
+    // check asks nothing, so it reads its list from stdin and runs without a terminal.
+    if cli.check.is_some() {
+        return Ok(());
     }
 
     // the question after the list would read stdin, which the list has already used up.

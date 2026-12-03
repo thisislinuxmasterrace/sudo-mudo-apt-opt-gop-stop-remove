@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use clap::FromArgMatches;
 
 use super::{
-    Cli, HELP, Mode, N_NOTE, NAME, Removed, USAGE, command, erase_only_in, extra_value,
-    number_after_n, parse_exclude, removed_in, with_note,
+    Cli, CopyKind, HELP, Mode, N_NOTE, NAME, Removed, USAGE, command, erase_only_in, erasing_in,
+    extra_value, number_after_n, parse_exclude, removed_in, with_note,
 };
 
 fn args(list: &[&str]) -> Vec<OsString> {
@@ -130,6 +130,91 @@ fn free_space_is_a_mode_only_as_the_first_word() {
         panic!("free-space is not the mode");
     };
     assert_eq!(free_space.log, Some(PathBuf::from("l.jsonl")));
+}
+
+#[test]
+fn check_is_a_mode_with_its_own_options_and_kinds() {
+    let cli = parse(&["check", "-q", "--exclude", "x/", ".env", "config"]).unwrap();
+    let Some(Mode::Check(check)) = cli.mode else {
+        panic!("check is not the mode");
+    };
+    assert_eq!(
+        check.paths,
+        [PathBuf::from(".env"), PathBuf::from("config")]
+    );
+    assert_eq!(check.exclude, ["x"]);
+    assert!(check.quiet && !check.verbose);
+    assert_eq!(
+        check.fail_on,
+        [
+            CopyKind::Git,
+            CopyKind::EditorBackup,
+            CopyKind::Sync,
+            CopyKind::Cloud
+        ]
+    );
+    let named = parse(&["check", "--fail-on", "snapshots,editor_backup", "-r", "a"]).unwrap();
+    let Some(Mode::Check(check)) = named.mode else {
+        panic!("check is not the mode");
+    };
+    let codes: Vec<&str> = check.fail_on.iter().map(|kind| kind.code()).collect();
+    assert_eq!(codes, ["snapshots", "editor_backup"]);
+    assert!(check.recursive);
+    // the list replaces the paths, and the kinds are the json names only.
+    assert!(parse(&["check", "--files-from", "-"]).is_ok());
+    assert!(parse(&["check"]).is_err());
+    assert!(parse(&["check", "--fail-on", "trash", "a"]).is_err());
+    assert!(parse(&["check", "--fail-on", "editor-backup", "a"]).is_err());
+    // written as a path or after `--`, it is a file to erase.
+    for list in [&["--", "check"][..], &["./check"], &["a", "check"]] {
+        let cli = parse(list).unwrap();
+        assert!(cli.mode.is_none(), "{list:?}");
+    }
+}
+
+#[test]
+fn erasing_options_given_to_check_are_named() {
+    let found = |list: &[&str]| erasing_in(&args(list));
+    for (list, flag) in [
+        (&["-y", "a"][..], "-y"),
+        (&["-qf", "a"], "-f"),
+        (&["--yes", "a"], "--yes"),
+        (&["-n", "a"], "-n"),
+        (&["--dry-run", "a"], "--dry-run"),
+        (&["--log=l.jsonl", "a"], "--log"),
+        (&["--read-back", "a"], "--read-back"),
+        (
+            &["--i-know-what-i-am-doing", "a"],
+            "--i-know-what-i-am-doing",
+        ),
+        (&["--kill-holders", "a"], "--kill-holders"),
+    ] {
+        assert_eq!(found(list).as_deref(), Some(flag), "{list:?}");
+    }
+    for list in [
+        &["-r", "-v", "-q", "-0", "--files-from", "-"][..],
+        &["--exclude", "x", "--fail-on", "git", "--json", "a"],
+        &["--", "-y"],
+    ] {
+        assert_eq!(found(list), None, "{list:?}");
+    }
+}
+
+#[test]
+fn check_help_names_its_usage_and_hides_r() {
+    let mut check = erase_command()
+        .find_subcommand("check")
+        .cloned()
+        .expect("check is a mode");
+    let help = check.render_help().to_string();
+    assert!(
+        help.contains("sudo mudo apt opt gop stop remove check [options] <path>..."),
+        "{help}"
+    );
+    assert!(help.contains("--fail-on <KINDS>"), "{help}");
+    assert!(help.contains("print help"), "{help}");
+    assert!(!help.contains("--recursive"), "{help}");
+    assert!(!help.contains("--yes"), "{help}");
 }
 
 #[test]

@@ -1,11 +1,13 @@
-//! the two runs: erase of paths and `free-space`, from validation to the exit code.
+//! the runs: erase of paths, `free-space` and `check`, from validation to the exit code.
 
+mod check;
 mod free_space;
 pub(crate) mod refusal;
 mod screen;
 mod summary;
 mod targets;
 
+pub use check::run_check;
 pub use free_space::run_free_space;
 
 use std::path::{Path, PathBuf};

@@ -30,6 +30,25 @@ impl Target {
     /// a file or tree target: what the walk counted, the verdict, the facts, the copies of known
     /// kinds and what was not checked.
     pub(crate) fn erase(report: &TargetReport, summary: &Summary, known: &KnownCopies) -> Self {
+        Self::looked_at(report, summary, known, &KnownCopy::fails)
+    }
+
+    /// a target of `check`: the same fields, with `fails` set by the kinds it fails on.
+    pub(crate) fn check(
+        report: &TargetReport,
+        summary: &Summary,
+        known: &KnownCopies,
+        fails: &dyn Fn(&KnownCopy) -> bool,
+    ) -> Self {
+        Self::looked_at(report, summary, known, fails)
+    }
+
+    fn looked_at(
+        report: &TargetReport,
+        summary: &Summary,
+        known: &KnownCopies,
+        fails: &dyn Fn(&KnownCopy) -> bool,
+    ) -> Self {
         let mut out = String::new();
         json::push_path_fields(&mut out, &report.path);
         out.push_str(",\"kind\":");
@@ -77,7 +96,7 @@ impl Target {
             if index > 0 {
                 out.push(',');
             }
-            push_copy(&mut out, copy);
+            push_copy_failing(&mut out, copy, fails(copy));
         }
         out.push_str("],\"not_checked\":");
         push_codes(&mut out, report.not_checked_codes().into_iter());
@@ -301,7 +320,14 @@ fn trim_code(path: &Path, facts: &TargetFacts) -> Option<&'static str> {
     })
 }
 
+/// a copy whose `fails` says whether it would make the question say `anyway`.
+#[cfg(test)]
 pub(super) fn push_copy(out: &mut String, copy: &KnownCopy) {
+    push_copy_failing(out, copy, copy.fails());
+}
+
+/// a copy; `fails` is what made the question say `anyway`, or `check` exit 5.
+fn push_copy_failing(out: &mut String, copy: &KnownCopy, fails: bool) {
     out.push_str("{\"kind\":");
     json::push_str(out, copy.kind());
     match copy {
@@ -336,7 +362,7 @@ pub(super) fn push_copy(out: &mut String, copy: &KnownCopy) {
         }
     }
     out.push_str(",\"fails\":");
-    out.push_str(json::bool_str(copy.fails()));
+    out.push_str(json::bool_str(fails));
     out.push('}');
 }
 

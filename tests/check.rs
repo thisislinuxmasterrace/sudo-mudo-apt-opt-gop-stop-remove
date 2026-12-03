@@ -1,0 +1,368 @@
+// the `check` mode: it reports the copies of known kinds and erases nothing. its exit codes, its
+// quiet lines and json document, and the options of erasing that it refuses, so a sudoers line for
+// `check` never leads to an erase.
+// run in the vm only: cargo test --locked --test check
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use common::*;
+use serde_json::Value;
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn check(cwd: &Path, args: &[&str]) -> Output {
+    let mut all = vec!["check"];
+    all.extend_from_slice(args);
+    run_in(Some(cwd), &all, "")
+}
+
+fn last_line(text: &str) -> &str {
+    text.lines().last().unwrap_or_default()
+}
+
+/// a temporary directory and its real path: the report names paths by their real absolute path,
+/// and the macos temporary directory is reached through a link.
+fn real_tempdir() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let real = fs::canonicalize(dir.path()).unwrap();
+    (dir, real)
+}
+
+#[test]
+fn a_file_with_no_copies_is_none_found_and_exit_0() {
+    let (_dir, root) = real_tempdir();
+    let key = write_file(&root, "prod.key");
+    let out = check(&root, &["prod.key"]);
+    assert_exit(&out, 0);
+    let text = stdout(&out);
+    assert!(
+        text.starts_with(&format!(
+            "{}\n  no copies of known kinds found",
+            key.display()
+        )),
+        "{text}"
+    );
+    assert!(text.contains("\nnot checked: "), "{text}");
+    assert_eq!(
+        last_line(&text),
+        "none found: no copies of known kinds for 1 path"
+    );
+    assert_eq!(stderr(&out), "");
+    assert_eq!(fs::read(&key).unwrap(), b"sensitive data");
+}
+
+#[test]
+fn an_editor_backup_is_found_and_exit_5_and_nothing_is_erased() {
+    let (_dir, root) = real_tempdir();
+    let env = write_file(&root, ".env");
+    let backup = write_file(&root, ".env~");
+    let key = write_file(&root, "prod.key");
+    let out = check(&root, &[".env", "prod.key"]);
+    assert_exit(&out, 5);
+    let text = stdout(&out);
+    assert!(
+        text.contains(&format!("\n  editor backup: {}\n", backup.display())),
+        "{text}"
+    );
+    assert_eq!(
+        last_line(&text),
+        "found: copies of known kinds for 1 of 2 paths"
+    );
+    for path in [&env, &backup, &key] {
+        assert_eq!(fs::read(path).unwrap(), b"sensitive data");
+    }
+
+    // -q: one line per copy that counts, and `not checked:` last.
+    let out = check(&root, &["-q", ".env", "prod.key"]);
+    assert_exit(&out, 5);
+    let text = stdout(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        format!("{}: editor backup: {}", env.display(), backup.display())
+    );
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines[1].starts_with("not checked: "), "{text}");
+
+    // a kind that is not named does not count.
+    let out = check(&root, &["--fail-on", "git,sync", ".env"]);
+    assert_exit(&out, 0);
+    assert!(stdout(&out).contains("  editor backup: "));
+    let out = check(&root, &["-q", "--fail-on", "git", ".env"]);
+    assert_exit(&out, 0);
+    let text = stdout(&out);
+    assert_eq!(text.lines().count(), 1, "{text}");
+}
+
+#[test]
+fn the_json_document_has_the_mode_the_outcome_and_what_counts() {
+    let (_dir, root) = real_tempdir();
+    write_file(&root, ".env");
+    write_file(&root, ".env~");
+    let out = check(
+        &root,
+        &["--json", "--fail-on", "sync,editor_backup", ".env"],
+    );
+    assert_exit(&out, 5);
+    assert_eq!(stderr(&out), "");
+    let document: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(document["mode"], "check");
+    assert_eq!(document["outcome"], "found");
+    assert_eq!(document["exit_code"], 5);
+    assert_eq!(
+        document["fail_on"],
+        serde_json::json!(["sync", "editor_backup"])
+    );
+    let target = &document["targets"][0];
+    assert!(target["verdict"]["level"].is_string(), "{target}");
+    let backup = target["copies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|copy| copy["kind"] == "editor_backup")
+        .unwrap();
+    assert_eq!(backup["fails"], true);
+
+    let out = check(&root, &["--json", "--fail-on", "git", ".env"]);
+    assert_exit(&out, 0);
+    let document: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(document["outcome"], "none_found");
+    let copies = document["targets"][0]["copies"].as_array().unwrap().clone();
+    assert!(
+        copies.iter().all(|copy| copy["fails"] == false),
+        "{copies:?}"
+    );
+}
+
+#[test]
+fn a_missing_path_stops_before_anything_is_checked() {
+    let (_dir, root) = real_tempdir();
+    write_file(&root, "here.txt");
+    let out = check(&root, &["here.txt", "missing.txt"]);
+    assert_exit(&out, 1);
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: missing.txt: no such file or directory\n"
+    );
+    let out = check(&root, &["--json", "missing.txt"]);
+    assert_exit(&out, 1);
+    let document: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(document["mode"], "check");
+    assert_eq!(document["outcome"], "refused");
+    assert_eq!(document["errors"][0]["code"], "not_found");
+}
+
+#[test]
+fn the_options_of_erasing_are_refused_so_a_sudoers_line_cannot_erase() {
+    let (_dir, root) = real_tempdir();
+    let file = write_file(&root, "secret.txt");
+    for (args, flag) in [
+        (vec!["-y", "secret.txt"], "-y"),
+        (vec!["secret.txt", "--yes"], "--yes"),
+        (vec!["-f", "secret.txt"], "-f"),
+        (vec!["--force", "secret.txt"], "--force"),
+        (vec!["-vy", "secret.txt"], "-y"),
+        (vec!["-n", "secret.txt"], "-n"),
+        (vec!["--log", "x.jsonl", "secret.txt"], "--log"),
+        (vec!["--log=x.jsonl", "secret.txt"], "--log"),
+        (vec!["--read-back", "secret.txt"], "--read-back"),
+        (
+            vec!["--i-know-what-i-am-doing", "secret.txt"],
+            "--i-know-what-i-am-doing",
+        ),
+        (vec!["--kill-holders", "secret.txt"], "--kill-holders"),
+    ] {
+        let out = check(&root, &args);
+        assert_exit(&out, 2);
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "error: {flag} does not work with check, which erases nothing\n  \
+                 help: sudo mudo apt opt gop stop remove check --help\n"
+            ),
+            "{args:?}"
+        );
+        assert_eq!(stdout(&out), "", "{args:?}");
+        assert_eq!(fs::read(&file).unwrap(), b"sensitive data", "{args:?}");
+        assert!(!root.join("x.jsonl").exists(), "{args:?}");
+    }
+    // after `--` they are paths.
+    let out = check(&root, &["--", "-y"]);
+    assert_exit(&out, 1);
+    assert_eq!(stderr(&out), "error: -y: no such file or directory\n");
+}
+
+#[test]
+fn an_unknown_kind_is_a_usage_error_with_the_help_of_check() {
+    let (_dir, root) = real_tempdir();
+    write_file(&root, "a.txt");
+    let out = check(&root, &["--fail-on", "git,trash", "a.txt"]);
+    assert_exit(&out, 2);
+    let text = stderr(&out);
+    assert!(
+        text.starts_with("error: invalid value 'trash' for '--fail-on <KINDS>'"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("help: `sudo mudo apt opt gop stop remove check --help`\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_list_comes_from_stdin_without_a_terminal_and_trees_are_walked() {
+    let (_dir, root) = real_tempdir();
+    let tree = root.join("private");
+    fs::create_dir(&tree).unwrap();
+    write_file(&tree, "a.key");
+    write_file(&root, "b.key");
+    let out = run_in(
+        Some(&root),
+        &["check", "--files-from", "-", "private"],
+        "b.key\n",
+    );
+    assert_exit(&out, 0);
+    assert_eq!(stderr(&out), "note: 1 path read from stdin\n");
+    let text = stdout(&out);
+    assert_eq!(
+        last_line(&text),
+        "none found: no copies of known kinds for 2 paths"
+    );
+    let document: Value = serde_json::from_str(&stdout(&run_in(
+        Some(&root),
+        &["check", "--json", "-r", "private"],
+        "",
+    )))
+    .unwrap();
+    assert_eq!(document["targets"][0]["counts"]["files"], 1);
+}
+
+#[test]
+fn a_file_named_check_gets_the_note() {
+    let (_dir, root) = real_tempdir();
+    write_file(&root, "check");
+    write_file(&root, "a.key");
+    let out = check(&root, &["a.key"]);
+    assert_exit(&out, 0);
+    assert_eq!(
+        stderr(&out),
+        "note: ./check exists; to erase that file, write ./check\n"
+    );
+    assert_eq!(fs::read(root.join("check")).unwrap(), b"sensitive data");
+}
+
+#[cfg(unix)]
+mod git {
+    use super::*;
+
+    fn repository(root: &Path) -> PathBuf {
+        let repo = root.join("proj");
+        fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        write_file(&repo, ".env");
+        git(&repo, &["add", ".env"]);
+        git(&repo, &["commit", "-q", "-m", "first"]);
+        repo
+    }
+
+    #[test]
+    fn a_file_in_the_history_counts_unless_git_is_left_out() {
+        let (_dir, root) = real_tempdir();
+        let repo = repository(&root);
+        write_file(&repo, "prod.key");
+        let out = check(&repo, &[".env", "prod.key"]);
+        assert_exit(&out, 5);
+        let text = stdout(&out);
+        assert!(
+            text.contains(&format!(
+                "\n  git: tracked and in the history of {}; not seen on fetched remotes\n",
+                repo.display()
+            )),
+            "{text}"
+        );
+        assert!(text.contains("other clones and forks"), "{text}");
+        assert_eq!(
+            last_line(&text),
+            "found: copies of known kinds for 1 of 2 paths"
+        );
+        let out = check(&repo, &["--fail-on", "editor_backup,sync,cloud", ".env"]);
+        assert_exit(&out, 0);
+    }
+
+    #[test]
+    fn a_shallow_clone_is_not_fully_checked_unless_git_is_left_out() {
+        let (_dir, root) = real_tempdir();
+        let repo = repository(&root);
+        let url = format!("file://{}", repo.display());
+        git(&root, &["clone", "-q", "--depth", "1", &url, "shallow"]);
+        let shallow = root.join("shallow");
+        write_file(&shallow, "new.key");
+        let out = check(&shallow, &["new.key"]);
+        assert_exit(&out, 6);
+        let text = stdout(&out);
+        assert_eq!(
+            last_line(&text),
+            "not fully checked: git history (shallow clone); nothing else found"
+        );
+        let out = check(&shallow, &["-q", "new.key"]);
+        assert_exit(&out, 6);
+        let text = stdout(&out);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "not fully checked: git history (shallow clone); nothing else found"
+        );
+        assert!(lines[1].starts_with("not checked: git history (shallow clone)"));
+        let out = check(&shallow, &["--json", "new.key"]);
+        assert_exit(&out, 6);
+        let document: Value = serde_json::from_str(&stdout(&out)).unwrap();
+        assert_eq!(document["outcome"], "not_fully_checked");
+        let out = check(&shallow, &["--fail-on", "editor_backup", "new.key"]);
+        assert_exit(&out, 0);
+        // a copy that counts wins over a check that gave no answer.
+        let out = check(&shallow, &[".env"]);
+        assert_exit(&out, 5);
+    }
+
+    #[test]
+    fn a_tree_reports_its_tracked_files_and_the_work_tree_does_not_count() {
+        let (_dir, root) = real_tempdir();
+        let repo = repository(&root);
+        let private = repo.join("private");
+        fs::create_dir(&private).unwrap();
+        write_file(&private, "a.key");
+        git(&repo, &["add", "private/a.key"]);
+        git(&repo, &["commit", "-q", "-m", "key"]);
+        let out = check(&repo, &["private"]);
+        assert_exit(&out, 5);
+        let text = stdout(&out);
+        assert!(
+            text.contains(&format!(
+                "\n  git: 1 file here is tracked or in the history of {}\n",
+                repo.display()
+            )),
+            "{text}"
+        );
+        // the whole work tree holds its repository: an erase would take the history with it.
+        let out = check(&root, &["proj"]);
+        assert_exit(&out, 0);
+        assert!(
+            stdout(&out).contains(&format!(
+                "  git: the repository {} is part of this path; erasing it takes the history, clones and remotes keep theirs\n",
+                repo.display()
+            )),
+            "{}",
+            stdout(&out)
+        );
+    }
+}

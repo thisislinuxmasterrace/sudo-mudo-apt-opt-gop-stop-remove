@@ -31,7 +31,8 @@ fn json_is_found_anywhere_before_the_end_of_options() {
 
 #[test]
 fn the_outcome_follows_the_exit_code() {
-    let outcome = |code, dry_run, interrupted| Outcome::of(code, dry_run, interrupted).as_str();
+    let outcome =
+        |code, dry_run, interrupted| Outcome::of(code, Mode::Erase, dry_run, interrupted).as_str();
     assert_eq!(outcome(0, true, false), "previewed");
     assert_eq!(outcome(0, false, false), "done");
     assert_eq!(outcome(1, true, false), "refused");
@@ -39,11 +40,17 @@ fn the_outcome_follows_the_exit_code() {
     assert_eq!(outcome(3, false, false), "declined");
     assert_eq!(outcome(4, false, false), "incomplete");
     assert_eq!(outcome(4, false, true), "interrupted");
+    let check = |code| Outcome::of(code, Mode::Check, false, false).as_str();
+    assert_eq!(check(0), "none_found");
+    assert_eq!(check(5), "found");
+    assert_eq!(check(6), "not_fully_checked");
+    assert_eq!(check(1), "refused");
+    assert_eq!(check(2), "usage_error");
 }
 
 #[test]
 fn the_exit_code_is_read_back_from_exit_code_values() {
-    for code in [0, 1, 2, 3, 4] {
+    for code in [0, 1, 2, 3, 4, 5, 6] {
         assert_eq!(number(ExitCode::from(code)), code);
     }
 }

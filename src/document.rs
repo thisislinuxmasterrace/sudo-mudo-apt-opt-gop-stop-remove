@@ -32,6 +32,7 @@ pub(crate) enum Mode {
     None,
     Erase,
     FreeSpace,
+    Check,
     Device,
     Version,
 }
@@ -43,6 +44,7 @@ impl Mode {
             Self::None => "none",
             Self::Erase => "erase",
             Self::FreeSpace => "free_space",
+            Self::Check => "check",
             Self::Device => "device",
             Self::Version => "version",
         }
@@ -59,11 +61,17 @@ enum Outcome {
     UsageError,
     Incomplete,
     Interrupted,
+    NoneFound,
+    Found,
+    NotFullyChecked,
 }
 
 impl Outcome {
-    fn of(code: u8, dry_run: bool, interrupted: bool) -> Self {
+    fn of(code: u8, mode: Mode, dry_run: bool, interrupted: bool) -> Self {
         match code {
+            crate::EXIT_DONE if mode == Mode::Check => Self::NoneFound,
+            crate::EXIT_FOUND => Self::Found,
+            crate::EXIT_NOT_CHECKED => Self::NotFullyChecked,
             crate::EXIT_DONE if dry_run => Self::Previewed,
             crate::EXIT_DONE => Self::Done,
             crate::EXIT_USAGE => Self::UsageError,
@@ -83,6 +91,9 @@ impl Outcome {
             Self::UsageError => "usage_error",
             Self::Incomplete => "incomplete",
             Self::Interrupted => "interrupted",
+            Self::NoneFound => "none_found",
+            Self::Found => "found",
+            Self::NotFullyChecked => "not_fully_checked",
         }
     }
 }
@@ -102,6 +113,8 @@ struct Document {
     dry_run: bool,
     /// an interrupt ended the run after something changed.
     interrupted: bool,
+    /// the kinds a `check` run fails on, in the order given.
+    fail_on: Option<Vec<&'static str>>,
     targets: Vec<Target>,
     totals: Option<Totals>,
     errors: Vec<ErrorRecord>,
@@ -112,6 +125,7 @@ impl Document {
         mode: Mode::None,
         dry_run: false,
         interrupted: false,
+        fail_on: None,
         targets: Vec::new(),
         totals: None,
         errors: Vec::new(),
@@ -129,10 +143,20 @@ impl Document {
         out.push_str(",\"outcome\":");
         json::push_str(
             &mut out,
-            Outcome::of(code, self.dry_run, self.interrupted).as_str(),
+            Outcome::of(code, self.mode, self.dry_run, self.interrupted).as_str(),
         );
         out.push(',');
         json::push_u64_field(&mut out, "exit_code", u64::from(code));
+        if let Some(kinds) = &self.fail_on {
+            out.push_str(",\"fail_on\":[");
+            for (index, kind) in kinds.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                json::push_str(&mut out, kind);
+            }
+            out.push(']');
+        }
         out.push_str(",\"targets\":[");
         for (index, target) in self.targets.iter().enumerate() {
             if index > 0 {
@@ -202,6 +226,11 @@ pub(crate) fn set_mode(mode: Mode, dry_run: bool) {
     let mut document = document();
     document.mode = mode;
     document.dry_run = dry_run;
+}
+
+/// the kinds a `check` run fails on, for its `fail_on` field.
+pub(crate) fn set_fail_on(kinds: Vec<&'static str>) {
+    document().fail_on = Some(kinds);
 }
 
 /// records an error; `message` is what the human line says after the program name.
@@ -284,7 +313,13 @@ pub(crate) fn outcome(code: ExitCode) -> (&'static str, u8) {
     let number = number(code);
     let document = document();
     (
-        Outcome::of(number, document.dry_run, document.interrupted).as_str(),
+        Outcome::of(
+            number,
+            document.mode,
+            document.dry_run,
+            document.interrupted,
+        )
+        .as_str(),
         number,
     )
 }
@@ -304,6 +339,8 @@ fn number(code: ExitCode) -> u8 {
         crate::EXIT_USAGE,
         crate::EXIT_NOT_CONFIRMED,
         crate::EXIT_INCOMPLETE,
+        crate::EXIT_FOUND,
+        crate::EXIT_NOT_CHECKED,
     ]
     .into_iter()
     .find(|&number| ExitCode::from(number) == code)

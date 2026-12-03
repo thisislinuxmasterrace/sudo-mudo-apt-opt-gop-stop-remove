@@ -5,6 +5,12 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, Command, CommandFactory, FromArgMatches, Parser};
 
+#[path = "cli/modes.rs"]
+mod modes;
+
+pub use modes::{Check, CopyKind, FreeSpace};
+use modes::{erase_only_in, erasing_in};
+
 /// the program's name in `--version`, the man page and the prefix of every diagnostic.
 pub const NAME: &str = "sudo mudo apt opt gop stop remove";
 /// exit code for bad usage found before any change. clap uses the same code for its errors; it is
@@ -12,12 +18,15 @@ pub const NAME: &str = "sudo mudo apt opt gop stop remove";
 pub const EXIT_USAGE: u8 = 2;
 const PREFIX: [&str; 5] = ["apt", "opt", "gop", "stop", "remove"];
 const USAGE: &str = "sudo mudo apt opt gop stop remove [options] <path>...
-       sudo mudo apt opt gop stop remove free-space [options] <dir>";
+       sudo mudo apt opt gop stop remove free-space [options] <dir>
+       sudo mudo apt opt gop stop remove check [options] <path>...";
 const FREE_SPACE_USAGE: &str = "sudo mudo apt opt gop stop remove free-space [options] <dir>";
+const CHECK_USAGE: &str = "sudo mudo apt opt gop stop remove check [options] <path>...";
 /// the words that select a mode when they come first after `remove`.
-const MODE_WORDS: [&str; 2] = ["free-space", "vault"];
+const MODE_WORDS: [&str; 3] = ["check", "free-space", "vault"];
 pub const HELP: &str = "sudo mudo apt opt gop stop remove --help";
 pub const FREE_SPACE_HELP: &str = "sudo mudo apt opt gop stop remove free-space --help";
+pub const CHECK_HELP: &str = "sudo mudo apt opt gop stop remove check --help";
 const TEMPLATE: &str = "{about}\n\nusage: {usage}\n\n{all-args}{after-help}";
 
 const EXAMPLES: &str = "\
@@ -29,10 +38,11 @@ examples:
   paths from find, in a script:          find . -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -y -0 --files-from -
   with a record of what was erased:      sudo mudo apt opt gop stop remove -r --log erase.jsonl build/
   the free space of a volume:            sudo mudo apt opt gop stop remove free-space /home
+  copies of secrets, erasing nothing:    sudo mudo apt opt gop stop remove check .env config/
 
-a path named like a mode needs ./ (./free-space) or --.
+a path named like a mode needs ./ (./check) or --.
 
-exit codes: 0 done, 1 refused before erasing, 2 bad arguments, 3 declined, 4 not finished, 130 second ctrl+c.";
+exit codes: 0 done, 1 refused before erasing, 2 bad arguments, 3 declined, 4 not finished, 5 check found copies, 6 check could not look everywhere, 130 second ctrl+c.";
 
 /// when you really want to nuke the shit out of some files
 #[derive(Debug, Parser)]
@@ -161,6 +171,10 @@ pub struct Cli {
     #[arg(skip)]
     pub free_space: Option<PathBuf>,
 
+    /// the kinds a `check` run fails on; its paths and flags are copied into the fields above.
+    #[arg(skip)]
+    pub check: Option<Vec<CopyKind>>,
+
     /// the mode word, when a file of that name exists in the current directory.
     #[arg(skip)]
     pub shadowed_word: Option<&'static str>,
@@ -171,83 +185,15 @@ pub enum Mode {
     /// erase the free space of the filesystem that holds DIR. the volume is full while it runs
     #[command(name = "free-space", override_usage = FREE_SPACE_USAGE, help_template = TEMPLATE)]
     FreeSpace(FreeSpace),
+    /// report the copies of known kinds of each path; erase nothing. exit 5 when one counts
+    #[command(override_usage = CHECK_USAGE, help_template = TEMPLATE)]
+    Check(Check),
     /// planned: an encrypted folder whose key can be destroyed
     #[command(disable_help_flag = true)]
     Vault {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         rest: Vec<OsString>,
     },
-}
-
-/// the options of `free-space`; every other option is a usage error.
-#[derive(Debug, clap::Args)]
-pub struct FreeSpace {
-    /// a directory on the filesystem whose free space is erased
-    #[arg(value_name = "DIR", help_heading = "what to erase")]
-    pub dir: PathBuf,
-
-    /// show the same screen as the question; change nothing
-    #[arg(short = 'n', long, help_heading = "look first")]
-    pub dry_run: bool,
-
-    /// record the run in FILE as json lines; FILE must not exist
-    ///
-    /// a start record with the volume and an end record with the bytes written and the exit code.
-    #[arg(long, value_name = "FILE", help_heading = "how")]
-    pub log: Option<PathBuf>,
-
-    /// erase without the question; refusals still apply
-    #[arg(short = 'y', long, help_heading = "safety")]
-    pub yes: bool,
-
-    /// same as -y
-    #[arg(short = 'f', long, help_heading = "safety")]
-    pub force: bool,
-
-    /// show the facts of the volume and what the fill can and cannot reach
-    #[arg(short, long, help_heading = "output")]
-    pub verbose: bool,
-
-    /// no progress or summary, and no card with -y; errors and what was not checked still print
-    #[arg(short, long, help_heading = "output")]
-    pub quiet: bool,
-
-    /// print one json document on stdout, also for errors; same exit codes
-    #[arg(long, help_heading = "output")]
-    pub json: bool,
-}
-
-/// the options of erasing paths, which `free-space` refuses with its own line.
-const ERASE_ONLY: [(&str, Option<char>); 7] = [
-    ("--recursive", Some('r')),
-    ("--exclude", None),
-    ("--files-from", None),
-    ("--null", Some('0')),
-    ("--read-back", None),
-    ("--i-know-what-i-am-doing", None),
-    ("--kill-holders", None),
-];
-
-/// the first option of erasing paths among the options of `free-space`, as written.
-fn erase_only_in(args: &[OsString]) -> Option<String> {
-    args.iter().take_while(|arg| *arg != "--").find_map(|arg| {
-        let arg = arg.to_str()?;
-        if let Some(long) = arg.strip_prefix("--") {
-            let name = long.split_once('=').map_or(long, |(name, _)| name);
-            let name = format!("--{name}");
-            return ERASE_ONLY
-                .iter()
-                .any(|(flag, _)| *flag == name)
-                .then_some(name);
-        }
-        let shorts = arg.strip_prefix('-')?;
-        shorts.chars().find_map(|short| {
-            ERASE_ONLY
-                .iter()
-                .any(|(_, flag)| *flag == Some(short))
-                .then(|| format!("-{short}"))
-        })
-    })
 }
 
 /// an option of 0.3 that is gone. it is looked for before clap parses, so its message comes first,
@@ -351,6 +297,7 @@ fn extra_value(err: &clap::Error) -> bool {
 pub fn leaf() -> Command {
     with_version_flag(with_help_flag(Cli::command()))
         .mut_subcommand("free-space", with_help_flag)
+        .mut_subcommand("check", with_help_flag)
         .disable_help_subcommand(true)
 }
 
@@ -398,11 +345,18 @@ pub enum Stop {
     Removed(Removed),
     /// an option of erasing paths given to `free-space`, as written.
     EraseOnly(String),
+    /// an option that erases or records an erase given to `check`, as written.
+    Erasing(String),
     /// the `vault` mode, reserved and not part of 0.4.
     Vault,
     /// clap's own answer: an argument error, help or version. `n_note` is set when the error is a
-    /// conflict with the paths and one of them is the number after `-n`.
-    Clap { err: clap::Error, n_note: bool },
+    /// conflict with the paths and one of them is the number after `-n`. `help` is the help
+    /// command of the mode the error is in.
+    Clap {
+        err: clap::Error,
+        n_note: bool,
+        help: &'static str,
+    },
 }
 
 pub fn parse() -> Result<Cli, Stop> {
@@ -425,10 +379,20 @@ pub fn parse() -> Result<Cli, Stop> {
     {
         return Err(Stop::EraseOnly(flag));
     }
+    if word == Some("check")
+        && let Some(flag) = erasing_in(&options[1..])
+    {
+        return Err(Stop::Erasing(flag));
+    }
     let after_n = number_after_n(options);
+    let help = match word {
+        Some("check") => CHECK_HELP,
+        Some("free-space") => FREE_SPACE_HELP,
+        _ => HELP,
+    };
     let mut matches = command().try_get_matches().map_err(|err| {
         let n_note = after_n.is_some() && extra_value(&err);
-        Stop::Clap { err, n_note }
+        Stop::Clap { err, n_note, help }
     })?;
     for name in PREFIX {
         matches = matches
@@ -437,8 +401,11 @@ pub fn parse() -> Result<Cli, Stop> {
             .map(|(_, matches)| matches)
             .unwrap_or_else(|| unreachable!("required command was validated by clap"));
     }
-    let mut cli =
-        Cli::from_arg_matches(&matches).map_err(|err| Stop::Clap { err, n_note: false })?;
+    let mut cli = Cli::from_arg_matches(&matches).map_err(|err| Stop::Clap {
+        err,
+        n_note: false,
+        help,
+    })?;
     match cli.mode.take() {
         Some(Mode::Vault { .. }) => return Err(Stop::Vault),
         Some(Mode::FreeSpace(free_space)) => {
@@ -450,6 +417,17 @@ pub fn parse() -> Result<Cli, Stop> {
             cli.verbose = free_space.verbose;
             cli.quiet = free_space.quiet;
             cli.json = free_space.json;
+        }
+        Some(Mode::Check(check)) => {
+            cli.paths = check.paths;
+            cli.recursive = true;
+            cli.exclude = check.exclude;
+            cli.files_from = check.files_from;
+            cli.null = check.null;
+            cli.verbose = check.verbose;
+            cli.quiet = check.quiet;
+            cli.json = check.json;
+            cli.check = Some(check.fail_on);
         }
         None => {}
     }
@@ -470,20 +448,25 @@ pub fn erase_only_text(flag: &str) -> String {
     format!("{flag} works only when erasing files")
 }
 
+/// the line for an option that erases given to `check`.
+pub fn erasing_text(flag: &str) -> String {
+    format!("{flag} does not work with check, which erases nothing")
+}
+
 /// the line for the reserved `vault` mode.
 pub const VAULT: &str = "vault is planned and not part of 0.4";
 
 /// the line for a wrong or missing word.
 pub const WRONG_WORDS: &str = "all five words are required, in this order";
 
-/// a clap error in the lowercase style of the other messages.
-pub fn usage_text(err: &clap::Error) -> String {
+/// a clap error in the lowercase style of the other messages, pointing at the mode's own `help`.
+pub fn usage_text(err: &clap::Error, help: &str) -> String {
     err.render()
         .to_string()
         .replace("Usage:", "usage:")
         .replace(
             "For more information, try '--help'.",
-            &format!("help: `{HELP}`"),
+            &format!("help: `{help}`"),
         )
 }
 

@@ -4,7 +4,7 @@ every flag, exit code and file format. `sudo mudo apt opt gop stop remove --help
 
 ## flags
 
-usage: `sudo mudo apt opt gop stop remove [options] <path>...` to erase files and trees, `sudo mudo apt opt gop stop remove free-space [options] <dir>` to erase [free space](free-space.md). a mode word counts only as the first word after `remove`; a file with that name is written `./free-space` or after `--`.
+usage: `sudo mudo apt opt gop stop remove [options] <path>...` to erase files and trees, `sudo mudo apt opt gop stop remove free-space [options] <dir>` to erase [free space](free-space.md), `sudo mudo apt opt gop stop remove check [options] <path>...` to report copies and erase nothing ([check](check.md): its own flags, among them `--fail-on <kinds>`). a mode word counts only as the first word after `remove`; a file with that name is written `./check` or after `--`.
 
 | flag | default | meaning |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ usage: `sudo mudo apt opt gop stop remove [options] <path>...` to erase files an
 
 every erase writes one pass of random data. more passes reach nothing that one pass misses, so 0.4 has no pass count.
 
-combinations that are argument errors (exit code 2): `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-y` (unless `-n`), an option of erasing paths given to `free-space` (`error: --read-back works only when erasing files`), and the reserved word `vault` (`error: vault is planned and not part of 0.4`). a run that would ask its question (no `-y`, no `-n`) when stdin or stderr is not a terminal is a usage error too.
+combinations that are argument errors (exit code 2): `--exclude` without `-r`, `-0` without `--files-from`, `--files-from -` without `-y` (unless `-n`), an option of erasing paths given to `free-space` (`error: --read-back works only when erasing files`), an option that erases or records an erase given to `check` (`error: -y does not work with check, which erases nothing`), and the reserved word `vault` (`error: vault is planned and not part of 0.4`). a run that would ask its question (no `-y`, no `-n`) when stdin or stderr is not a terminal is a usage error too.
 
 ### removed options
 
@@ -53,6 +53,8 @@ each code has one meaning in every mode. the checks run in this order: sudo (1),
 | 2 | bad usage, found before any change: an unknown flag, a [removed option](#removed-options), a wrong command word, no paths, an empty path argument (`""`), an empty `--exclude` pattern, an `--exclude` pattern that is `.` or absolute, any combination listed under [flags](#flags), `--kill-holders` outside windows, a question that cannot be asked because stdin or stderr is not a terminal (for a device on linux also with `-f`, and the help says to run it from a terminal instead of adding `-y`) |
 | 3 | not confirmed, nothing changed: an answer other than `y`, `yes` or `?`, end of input (`nothing was erased (no answer)`), a wrong name or entry count for a large run or a wrong device path, the same for `free-space`; a signal at the question or before anything is changed, `-y` included; a declined windows lock-holder or reboot-deletion question while nothing is changed yet. `nothing was erased` is printed |
 | 4 | not finished, something changed: at least one path was not erased (including a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and `-y` leaving a locked file), a declined windows question after something was changed, a log record could not be written once the log was started, a `--read-back` mismatch, a file that changed size during the overwrite (kept under its name), `free-space` failed or stopped because the fill wrote more than the volume size, or the erase was interrupted (`interrupted:` is printed) |
+| 5 | `check` found a copy of a kind it fails on, see [check](check.md#exit-codes) |
+| 6 | `check` found no such copy, but a check gave no full answer: git timed out or could not read the repository, a shallow clone, unreadable entries |
 | 130 | a second ctrl+c, sigterm or sighup: the tool prints `quit at once: ...` and exits at once without restoring the name of the file being erased |
 
 other codes are not used now; treat an unknown code as a failure.
@@ -157,10 +159,11 @@ the human errors on stderr are the same with and without `--json`. when the run 
 | key | value |
 | --- | --- |
 | `tool_version` | the program version |
-| `mode` | `erase`, `free_space` (`free-space`), `device` (a disk or partition: erased on linux, refused by its name on macos and windows; also devices mixed with files and a link to a device, both refused), `version`, or `none` for an error before the mode is known (sudo, the command words, the arguments) |
+| `mode` | `erase`, `free_space` (`free-space`), `check`, `device` (a disk or partition: erased on linux, refused by its name on macos and windows; also devices mixed with files and a link to a device, both refused), `version`, or `none` for an error before the mode is known (sudo, the command words, the arguments) |
 | `dry_run` | whether nothing was meant to change |
-| `outcome` | from the exit code: `previewed` (0, dry run), `done` (0), `refused` (1), `usage_error` (2), `declined` (3), `incomplete` (4) or `interrupted` (4 after a signal) |
+| `outcome` | from the exit code: `previewed` (0, dry run), `done` (0), `refused` (1), `usage_error` (2), `declined` (3), `incomplete` (4) or `interrupted` (4 after a signal); for `check` `none_found` (0), `found` (5) or `not_fully_checked` (6) |
 | `exit_code` | the exit code of the process |
+| `fail_on` | `check` only: the kinds it fails on, in the order given |
 | `targets` | one object per command-line target once every path and the log passed their checks; empty when a check refused the run. a log that cannot be created after the answer still ends the run with exit code 1, with the targets listed |
 | `totals` | `targets`, `files`, `dirs`, `links`, `bytes` over every target of an erase; `null` otherwise |
 | `errors` | every error the run printed, in order: `code`, `path` (or `null`), `message` (the human text without the program name) and `help` (or `null`) |
@@ -176,7 +179,7 @@ a target of an erase:
 | `hard_linked` | files that also have other names |
 | `verdict` | `level`: `in_place`, `may_miss`, `will_not_reach`, `unknown`, `link_only` or `name_only`; `causes`: the reasons of the worst row, such as `rotational`, `flash`, `medium_unknown`, `memory`, `data_journal`, `journal_unknown`, `copy_on_write`, `overlay`, `compression`, `network`, `remote_drive`, `fuse_or_unknown`, `fs_unreadable`, `lvm`, `device_layer`, `link`, `placeholder`. no level says that old data is gone: `in_place` only says the filesystem writes the current blocks in place on a disk that reports itself rotational |
 | `facts` | `filesystem` (or `null`), `mount` (or `null`), `medium`, `compression`, `encryption` (`dm_crypt`, `ecryptfs`, `fscrypt`, `fscrypt_dm_crypt`, `luks_container`, `none_detected` or `not_checked`), `protection` (`filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off`, `unknown`; `null` on linux), `trim` (whether freed blocks can be discarded, on linux block filesystems: `plain`, `may_fail`, `online`, `refused`; otherwise `null`), `journal` (`ordered`, `writeback`, `journal`, `unknown`, or `null` for a filesystem without a data journal mode), `lvm`, `key` (see below) |
-| `copies` | copies of known kinds of the target, see below. each has `fails`: true for a copy tied to the target itself, false for a repository erased with its history, snapshots and the trash. a copy found is a hint; none found is not proof |
+| `copies` | copies of known kinds of the target, see below. each has `fails`: true for a copy tied to the target itself, false for a repository erased with its history, snapshots and the trash. in `check` it is true for a copy that made the run exit 5: a copy tied to the target whose kind is in `fail_on`, or snapshots when `snapshots` is. a copy found is a hint; none found is not proof |
 | `not_checked` | places this target was not checked for, in priority order: `excluded_entries`, `unreadable_entries`, `other_filesystems`, `git_clones_and_forks`, `sync_other_devices`, `earlier_versions_in_free_space`, `backup_tools`, `swap`, `trash`, `recycle_bin` |
 | `could_not_check` | checks that ran and gave no answer: `local_snapshots`, `shadow_copies`, `btrfs_snapshots`, `zfs_snapshots` (the tool was missing, failed, timed out or printed more than its limit), `git` (git ran out of its time or printed more than its limits), `git_unavailable` (a work tree is there, but git is missing or failed, or the invoking user may not read its repository) and `git_history_shallow` (a shallow clone, whose older history is not there to look in) |
 | `result` | `null` in a dry run and for a target the run did not reach; after the erase `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place, also a directory kept because an entry inside it failed), `failed`, `names_at_reboot` (windows) and `read_back` (`{"match", "mismatch"}` with `--read-back`, otherwise `null`) |

@@ -52,6 +52,9 @@ sudo mudo apt opt gop stop remove venom.exe
 
 # erase a tree, keeping .git
 sudo mudo apt opt gop stop remove -r --exclude .git old-project/
+
+# copies of secrets in git, editor backups or sync folders; erases nothing, exit code 5 if found
+sudo mudo apt opt gop stop remove check .env config/
 ```
 
 yes, `sudo` and all five words are required, even for `--help` and `--version`.
@@ -67,6 +70,7 @@ before the question the tool shows the copies it found nearby (git, editor backu
 - [usage](docs/usage.md): confirmation, scripts, interrupts and windows locks
 - [reference](docs/reference.md): flags, exit codes and json formats
 - [free-space wiping](docs/free-space.md) and [linux devices](docs/devices.md)
+- [check](docs/check.md): copies of secrets, for pre-commit hooks and ci
 - [all documentation](docs/README.md), including build and contribution notes
 
 [mit license](LICENSE).

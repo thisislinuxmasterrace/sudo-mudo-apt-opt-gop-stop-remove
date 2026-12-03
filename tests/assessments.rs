@@ -133,7 +133,13 @@ fn recursive_output_does_not_grow_with_successful_entries() {
     // one card for the whole tree.
     assert_eq!(stderr.matches("  not checked: ").count(), 1, "{stderr}");
     assert!(!stderr.contains("note: assessment:"), "{stderr}");
-    assert!(stderr.lines().count() < 10, "{stderr}");
+    // a run past ten seconds without a terminal adds up to nine `progress:` lines, one per tenth,
+    // however many entries there are; a loaded machine gets there.
+    let lines = stderr
+        .lines()
+        .filter(|line| !line.starts_with("progress: "))
+        .count();
+    assert!(lines < 10, "{stderr}");
 }
 
 #[cfg(unix)]

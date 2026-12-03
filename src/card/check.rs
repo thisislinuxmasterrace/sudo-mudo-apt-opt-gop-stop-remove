@@ -119,7 +119,9 @@ impl Check<'_, '_> {
             lines.push(Line::item(0, vec![whole(shown(&target.absolute()))]));
             let findings =
                 copies::findings(target, self.card.excludes, &|copy| self.fails(copy), 2);
-            if !findings.iter().any(|finding| finding.copy) {
+            // snapshots of the volume and a repository an erase would take follow this line: they
+            // are not copies of this path.
+            if !findings.iter().any(|finding| finding.tied) {
                 let ran = target.copies.ran.names();
                 lines.push(Line::text(
                     2,

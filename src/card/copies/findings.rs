@@ -14,8 +14,9 @@ pub(in crate::card) struct Finding {
     pub(in crate::card) text: Vec<Span>,
     pub(in crate::card) with_actions: Vec<Line>,
     pub(in crate::card) fails: bool,
-    /// false for the line that git gave no answer, which is not a copy.
-    pub(in crate::card) copy: bool,
+    /// a copy tied to the target itself. snapshots of the volume, a repository an erase would take
+    /// with it and the line that git gave no answer are not.
+    pub(in crate::card) tied: bool,
 }
 
 /// the copies of one target in the card's order: git, a git that gave no answer, editor backups,
@@ -27,12 +28,17 @@ pub(in crate::card) fn findings(
     fails: &dyn Fn(&KnownCopy) -> bool,
     indent: usize,
 ) -> Vec<Finding> {
-    let mut entries: Vec<(Entry, bool)> = Vec::new();
-    let mut add = |entry: Entry, counts: bool| match entries.iter_mut().find(|(e, _)| *e == entry) {
-        Some((_, counted)) => *counted |= counts,
-        None => entries.push((entry, counts)),
+    let mut entries: Vec<(Entry, bool, bool)> = Vec::new();
+    let mut add = |entry: Entry, counts: bool, tied: bool| match entries
+        .iter_mut()
+        .find(|(known, _, _)| *known == entry)
+    {
+        Some((_, counted, was_tied)) => {
+            *counted |= counts;
+            *was_tied |= tied;
+        }
+        None => entries.push((entry, counts, tied)),
     };
-    let unanswered = git_unanswered(std::iter::once(&target.copies));
     let copies = &target.copies.copies;
     for copy in copies {
         if let KnownCopy::Git(git) = copy {
@@ -48,17 +54,17 @@ pub(in crate::card) fn findings(
             } else {
                 git_card(git, target, excludes)
             };
-            add(entry, fails(copy));
+            add(entry, fails(copy), copy.fails());
         }
     }
-    if let Some(entry) = &unanswered {
-        add(entry.clone(), false);
+    if let Some(entry) = git_unanswered(std::iter::once(&target.copies)) {
+        add(entry, false, false);
     }
     if let Some(entry) = backups_entry(std::slice::from_ref(target)) {
         let counts = copies
             .iter()
             .any(|copy| matches!(copy, KnownCopy::EditorBackup { .. }) && fails(copy));
-        add(entry, counts);
+        add(entry, counts, true);
     }
     for copy in copies {
         let entry = match copy {
@@ -73,15 +79,15 @@ pub(in crate::card) fn findings(
                 continue;
             }
         };
-        add(entry, fails(copy));
+        add(entry, fails(copy), copy.fails());
     }
     entries
         .into_iter()
-        .map(|(entry, counts)| Finding {
-            copy: Some(&entry) != unanswered.as_ref(),
+        .map(|(entry, counts, tied)| Finding {
             with_actions: entry.lines(indent),
             text: entry.text,
             fails: counts,
+            tied,
         })
         .collect()
 }

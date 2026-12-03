@@ -12,7 +12,7 @@ sudo mudo apt opt gop stop remove check --json --fail-on git private/ > mudo.jso
 
 ## what it prints
 
-on stdout, per path: its absolute path and one line per copy, or the detectors that found none. then the run's `not checked:` line and one line with the result.
+on stdout, per path: its absolute path and one line per copy, or the detectors that found none. snapshots of the volume and a repository that an erase of the path would take are not copies of the path, so their lines follow the line that none was found. then the run's `not checked:` line and one line with the result.
 
 ```
 /home/ann/proj/.env

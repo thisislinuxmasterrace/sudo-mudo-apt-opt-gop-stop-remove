@@ -238,6 +238,21 @@ fn stopped(stop: cli::Stop) -> ExitCode {
                     .with_help(Help::command(cli::CHECK_HELP)),
             )
         }
+        cli::Stop::JoinedMode(first) => crate::ui::report(
+            document::Code::Usage,
+            &ui::error::Error::new(EXIT_USAGE, Message::text(cli::joined_mode_text(&first)))
+                .with_note(Message::text(cli::JOINED_MODE_NOTE))
+                .with_help(Help::command(cli::HELP)),
+        ),
+        cli::Stop::CheckListFile => {
+            document::set_mode(document::Mode::Check, false);
+            crate::ui::report(
+                document::Code::Usage,
+                &ui::error::Error::new(EXIT_USAGE, Message::text(cli::CHECK_LIST_FILE))
+                    .with_note(Message::text(cli::CHECK_LIST_FILE_NOTE))
+                    .with_help(Help::command(cli::CHECK_HELP)),
+            )
+        }
         cli::Stop::Vault => crate::ui::report(
             document::Code::Usage,
             &ui::error::Error::new(EXIT_USAGE, Message::text(cli::VAULT)),

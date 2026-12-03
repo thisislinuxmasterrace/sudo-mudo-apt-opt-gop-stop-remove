@@ -1,15 +1,22 @@
 //! command line definition. the doc comments on `Cli` are the `--help` text and the man page.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, Command, CommandFactory, FromArgMatches, Parser};
 
 #[path = "cli/modes.rs"]
 mod modes;
+#[path = "cli/removed.rs"]
+mod removed;
 
 pub use modes::{Check, ColorWhen, CopyKind, FreeSpace};
-use modes::{erase_only_in, erasing_in};
+use modes::{erase_only_in, erasing_in, joined_mode};
+pub use removed::Removed;
+use removed::{extra_value, number_after_n, removed_in};
+
+/// the note for an error caused by the number after `-n`.
+pub const N_NOTE: &str = "-n now means --dry-run; --passes was removed in 0.4";
 
 /// the program's name in `--version`, the man page and the prefix of every diagnostic.
 pub const NAME: &str = "sudo mudo apt opt gop stop remove";
@@ -210,102 +217,6 @@ pub enum Mode {
     },
 }
 
-/// an option of 0.3 that is gone. it is looked for before clap parses, so its message comes first,
-/// even when the paths are missing too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Removed {
-    Passes,
-    Zero,
-    Verify,
-    Explain,
-    WipeFree,
-}
-
-impl Removed {
-    /// the error line, without its `error:` label.
-    pub fn what(self) -> &'static str {
-        match self {
-            Self::Passes => "--passes was removed in 0.4",
-            Self::Zero => "--zero was removed in 0.4",
-            Self::Verify => "--verify was renamed in 0.4",
-            Self::Explain => {
-                "--explain was removed in 0.4: every preview shows the verdict and copies"
-            }
-            Self::WipeFree => "--wipe-free was replaced in 0.4",
-        }
-    }
-
-    pub fn note(self) -> Option<&'static str> {
-        match self {
-            Self::Passes => {
-                Some("one pass of random data is written; more passes reach nothing it misses")
-            }
-            Self::Zero => Some("the final bytes are random"),
-            Self::Verify | Self::Explain | Self::WipeFree => None,
-        }
-    }
-
-    /// the option or command to use instead.
-    pub fn help(self) -> Option<&'static str> {
-        match self {
-            Self::Verify => Some("--read-back"),
-            Self::Explain => Some("sudo mudo apt opt gop stop remove -n -v <paths>"),
-            Self::WipeFree => Some("sudo mudo apt opt gop stop remove free-space <dir>"),
-            Self::Passes | Self::Zero => None,
-        }
-    }
-
-    fn of(arg: &OsStr) -> Option<Self> {
-        let arg = arg.to_str()?;
-        let name = arg.split_once('=').map_or(arg, |(name, _)| name);
-        match name {
-            "--passes" => Some(Self::Passes),
-            "--zero" => Some(Self::Zero),
-            "--verify" => Some(Self::Verify),
-            "--explain" => Some(Self::Explain),
-            "--wipe-free" => Some(Self::WipeFree),
-            _ => None,
-        }
-    }
-}
-
-/// the first removed option among the options, which end at `--`.
-fn removed_in(args: &[OsString]) -> Option<Removed> {
-    args.iter()
-        .take_while(|arg| *arg != "--")
-        .find_map(|arg| Removed::of(arg))
-}
-
-/// the argument after `-n`, or after a group of short flags that ends with it, when it is all
-/// digits: `-n 3 file` meant three passes before 0.4.
-fn number_after_n(args: &[OsString]) -> Option<PathBuf> {
-    let options = args
-        .iter()
-        .position(|arg| arg == "--")
-        .unwrap_or(args.len());
-    args[..options].windows(2).find_map(|pair| {
-        let flags = pair[0].to_str()?.strip_prefix('-')?;
-        let number = pair[1].to_str()?;
-        let is_group = !flags.starts_with('-') && flags.ends_with('n');
-        let is_number = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
-        (is_group && is_number).then(|| PathBuf::from(number))
-    })
-}
-
-/// the note for an error caused by the number after `-n`.
-pub const N_NOTE: &str = "-n now means --dry-run; --passes was removed in 0.4";
-
-/// a value with no place, such as the directory in `free-space -n 3 <dir>`, where the number took
-/// the place of the directory.
-fn extra_value(err: &clap::Error) -> bool {
-    use clap::error::{ContextKind, ContextValue, ErrorKind};
-    err.kind() == ErrorKind::UnknownArgument
-        && matches!(
-            err.get(ContextKind::InvalidArg),
-            Some(ContextValue::String(arg)) if !arg.starts_with('-')
-        )
-}
-
 /// the options command with help and version described like the other flags; clap's own are capitalized
 /// and sit apart from every heading.
 pub fn leaf() -> Command {
@@ -361,6 +272,10 @@ pub enum Stop {
     EraseOnly(String),
     /// an option that erases or records an erase given to `check`, as written.
     Erasing(String),
+    /// a first word that is a mode word followed by more words in the same argument, as written.
+    JoinedMode(String),
+    /// a `--files-from` file given to `check`: only stdin is read.
+    CheckListFile,
     /// the `vault` mode, reserved and not part of 0.4.
     Vault,
     /// clap's own answer: an argument error, help or version. `n_note` is set when the error is a
@@ -381,13 +296,22 @@ pub fn parse() -> Result<Cli, Stop> {
         return Err(Stop::WrongWords);
     }
     let options = &args[PREFIX.len()..];
-    if let Some(removed) = removed_in(options) {
-        return Err(Stop::Removed(removed));
-    }
     // a mode word counts only as the first word; after `--` or later it is a path.
     let word = options
         .first()
         .and_then(|first| MODE_WORDS.into_iter().find(|word| first == word));
+    if let Some(removed) = removed_in(options) {
+        // `--verify` became `--read-back`, which `check` refuses as well.
+        if word == Some("check") && matches!(removed, Removed::Verify) {
+            return Err(Stop::Erasing("--verify".to_owned()));
+        }
+        return Err(Stop::Removed(removed));
+    }
+    if let Some(first) = options.first()
+        && joined_mode(first)
+    {
+        return Err(Stop::JoinedMode(first.to_string_lossy().into_owned()));
+    }
     if word == Some("free-space")
         && let Some(flag) = erase_only_in(&options[1..])
     {
@@ -434,6 +358,13 @@ pub fn parse() -> Result<Cli, Stop> {
             cli.color = free_space.color;
         }
         Some(Mode::Check(check)) => {
+            if check
+                .files_from
+                .as_ref()
+                .is_some_and(|list| list.as_os_str() != "-")
+            {
+                return Err(Stop::CheckListFile);
+            }
             cli.paths = check.paths;
             cli.recursive = true;
             cli.exclude = check.exclude;
@@ -468,6 +399,21 @@ pub fn erase_only_text(flag: &str) -> String {
 pub fn erasing_text(flag: &str) -> String {
     format!("{flag} does not work with check, which erases nothing")
 }
+
+/// the line for a mode word run together with more words in one argument.
+pub fn joined_mode_text(first: &str) -> String {
+    format!("'{first}' is one argument: a mode word must be an argument of its own")
+}
+
+/// the note for a path named like a mode word followed by more words.
+pub const JOINED_MODE_NOTE: &str = "a path named like this is written with ./ or after --";
+
+/// the line for a `--files-from` file given to `check`.
+pub const CHECK_LIST_FILE: &str = "check reads --files-from only from stdin (--files-from -)";
+
+/// why `check` reads no list file: it runs as root, and the lines it cannot find are printed.
+pub const CHECK_LIST_FILE_NOTE: &str =
+    "a list file would be read with root rights, and lines that are no paths are printed";
 
 /// the line for the reserved `vault` mode.
 pub const VAULT: &str = "vault is planned and not part of 0.4";

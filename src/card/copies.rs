@@ -109,7 +109,7 @@ fn card_entries(card: &Card<'_>) -> Vec<Entry> {
     if let Some(entry) = git_unanswered(card.targets.iter().map(|target| &target.copies)) {
         add(entry);
     }
-    if let Some(entry) = backups_entry(&card.targets) {
+    if let Some(entry) = backups_entry(&card.targets, true) {
         add(entry);
     }
     for target in &card.targets {
@@ -275,8 +275,9 @@ fn in_repository(target: &Target<'_>, git: &GitCopy) -> String {
     shell_word(&shown(&inside))
 }
 
-/// every editor backup of the run in one line, and one command that erases them with their files.
-fn backups_entry(targets: &[Target<'_>]) -> Option<Entry> {
+/// every editor backup of the run in one line, and one command that erases them: with their files
+/// for the card of an erase (`with_targets`), alone for `check`, which keeps the files.
+fn backups_entry(targets: &[Target<'_>], with_targets: bool) -> Option<Entry> {
     let mut backups = Vec::new();
     let mut command_paths = Vec::new();
     for target in targets {
@@ -290,7 +291,9 @@ fn backups_entry(targets: &[Target<'_>]) -> Option<Entry> {
         if own.is_empty() {
             continue;
         }
-        command_paths.push(shell_word(&shown(target.path)));
+        if with_targets {
+            command_paths.push(shell_word(&shown(target.path)));
+        }
         for backup in own {
             command_paths.push(shell_word(&shown(&from_current_dir(backup))));
             backups.push(backup);
@@ -312,10 +315,11 @@ fn backups_entry(targets: &[Target<'_>]) -> Option<Entry> {
     if backups.len() > shown_paths {
         text.push(words(format!(", and {} more", backups.len() - shown_paths)));
     }
-    let lead = if rest.is_empty() {
-        "to erase it too:"
-    } else {
-        "to erase them too:"
+    let lead = match (rest.is_empty(), with_targets) {
+        (true, true) => "to erase it too:",
+        (false, true) => "to erase them too:",
+        (true, false) => "to erase it:",
+        (false, false) => "to erase them:",
     };
     Some(Entry::new(text).with(Action::below(
         lead,

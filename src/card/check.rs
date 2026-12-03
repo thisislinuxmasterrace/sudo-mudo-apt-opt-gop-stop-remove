@@ -177,8 +177,20 @@ impl Check<'_, '_> {
         lines
     }
 
+    /// what the result line speaks of. a copy of a kind left out of `--fail-on` is still listed
+    /// above it, so then the line names only the kinds the run fails on.
+    fn kinds(&self) -> &'static str {
+        let every = ["git", "editor_backup", "sync", "cloud"];
+        if every.iter().all(|kind| self.fail_on.contains(kind)) {
+            "known kinds"
+        } else {
+            "the kinds in --fail-on"
+        }
+    }
+
     /// `found:`, `none found:` or `not fully checked:`.
     fn ending_line(&self) -> Line {
+        let kinds = self.kinds();
         let targets = self.card.targets.len();
         let paths = |n: usize| count(n as u64, "path", "paths");
         match self.ending() {
@@ -192,24 +204,28 @@ impl Check<'_, '_> {
                     0,
                     vec![
                         label("found:", Paint::Warn),
-                        words(format!(" copies of known kinds for {of}")),
+                        words(format!(" copies of {kinds} for {of}")),
                     ],
                 )
             }
             Ending::NoneFound => Line::text(
                 0,
-                format!(
-                    "none found: no copies of known kinds for {}",
-                    paths(targets)
-                ),
+                format!("none found: no copies of {kinds} for {}", paths(targets)),
             ),
-            Ending::NotFullyChecked(gaps) => Line::item(
-                0,
-                vec![
-                    label("not fully checked:", Paint::Warn),
-                    words(format!(" {}; nothing else found", gaps.join(", "))),
-                ],
-            ),
+            Ending::NotFullyChecked(gaps) => {
+                let rest = if kinds == "known kinds" {
+                    "nothing else found".to_owned()
+                } else {
+                    format!("no copies of {kinds} found")
+                };
+                Line::item(
+                    0,
+                    vec![
+                        label("not fully checked:", Paint::Warn),
+                        words(format!(" {}; {rest}", gaps.join(", "))),
+                    ],
+                )
+            }
         }
     }
 }

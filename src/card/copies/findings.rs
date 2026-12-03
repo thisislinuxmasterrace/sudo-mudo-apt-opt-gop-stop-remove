@@ -60,7 +60,7 @@ pub(in crate::card) fn findings(
     if let Some(entry) = git_unanswered(std::iter::once(&target.copies)) {
         add(entry, false, false);
     }
-    if let Some(entry) = backups_entry(std::slice::from_ref(target)) {
+    if let Some(entry) = backups_entry(std::slice::from_ref(target), false) {
         let counts = copies
             .iter()
             .any(|copy| matches!(copy, KnownCopy::EditorBackup { .. }) && fails(copy));

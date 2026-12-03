@@ -93,10 +93,25 @@ fn an_editor_backup_is_found_and_exit_5_and_nothing_is_erased() {
     assert_eq!(lines.len(), 2, "{text}");
     assert!(lines[1].starts_with("not checked: "), "{text}");
 
-    // a kind that is not named does not count.
+    // -v: the command erases the backup alone; check keeps the file it was asked about.
+    let out = check(&root, &["-v", ".env"]);
+    assert_exit(&out, 5);
+    let text = stdout(&out);
+    assert!(
+        text.contains("\n    -> to erase it:\n      sudo mudo apt opt gop stop remove '.env~'\n"),
+        "{text}"
+    );
+
+    // a kind that is not named does not count, and the result line says so while the copy is
+    // still listed above it.
     let out = check(&root, &["--fail-on", "git,sync", ".env"]);
     assert_exit(&out, 0);
-    assert!(stdout(&out).contains("  editor backup: "));
+    let text = stdout(&out);
+    assert!(text.contains("  editor backup: "), "{text}");
+    assert_eq!(
+        last_line(&text),
+        "none found: no copies of the kinds in --fail-on for 1 path"
+    );
     let out = check(&root, &["-q", "--fail-on", "git", ".env"]);
     assert_exit(&out, 0);
     let text = stdout(&out);
@@ -181,6 +196,8 @@ fn the_options_of_erasing_are_refused_so_a_sudoers_line_cannot_erase() {
             "--i-know-what-i-am-doing",
         ),
         (vec!["--kill-holders", "secret.txt"], "--kill-holders"),
+        // renamed to --read-back, which check refuses too.
+        (vec!["--verify", "secret.txt"], "--verify"),
     ] {
         let out = check(&root, &args);
         assert_exit(&out, 2);
@@ -200,6 +217,53 @@ fn the_options_of_erasing_are_refused_so_a_sudoers_line_cannot_erase() {
     let out = check(&root, &["--", "-y"]);
     assert_exit(&out, 1);
     assert_eq!(stderr(&out), "error: -y: no such file or directory\n");
+}
+
+#[test]
+fn a_mode_word_run_together_with_more_words_is_refused() {
+    // sudoers joins the arguments with spaces and its `*` matches spaces, so `'check x'` passes a
+    // rule for `... remove check *`; as a path it would start an erase.
+    let (_dir, root) = real_tempdir();
+    let file = write_file(&root, "secret.txt");
+    for first in ["check x", "check\tx", "free-space x"] {
+        let out = run_in(Some(&root), &[first, "-y", "secret.txt"], "");
+        assert_exit(&out, 2);
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "error: '{}' is one argument: a mode word must be an argument of its own\n  \
+                 note: a path named like this is written with ./ or after --\n  \
+                 help: sudo mudo apt opt gop stop remove --help\n",
+                // the message shows a tab as a space, like any other whitespace.
+                first.replace('\t', " ")
+            ),
+            "{first:?}"
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"sensitive data", "{first:?}");
+    }
+}
+
+#[test]
+fn a_list_file_is_refused_since_it_would_be_read_as_root() {
+    let (_dir, root) = real_tempdir();
+    let list = write_file(&root, "list");
+    for args in [
+        vec!["--files-from", "list", "x"],
+        vec!["--files-from=list", "x"],
+        vec!["-0", "--files-from", "list"],
+    ] {
+        let out = check(&root, &args);
+        assert_exit(&out, 2);
+        assert_eq!(
+            stderr(&out),
+            "error: check reads --files-from only from stdin (--files-from -)\n  \
+             note: a list file would be read with root rights, and lines that are no paths are printed\n  \
+             help: sudo mudo apt opt gop stop remove check --help\n",
+            "{args:?}"
+        );
+        assert_eq!(stdout(&out), "", "{args:?}");
+    }
+    assert_eq!(fs::read(&list).unwrap(), b"sensitive data");
 }
 
 #[test]
@@ -329,6 +393,12 @@ mod git {
         assert_eq!(document["outcome"], "not_fully_checked");
         let out = check(&shallow, &["--fail-on", "editor_backup", "new.key"]);
         assert_exit(&out, 0);
+        let out = check(&shallow, &["--fail-on", "git", "new.key"]);
+        assert_exit(&out, 6);
+        assert_eq!(
+            last_line(&stdout(&out)),
+            "not fully checked: git history (shallow clone); no copies of the kinds in --fail-on found"
+        );
         // a copy that counts wins over a check that gave no answer.
         let out = check(&shallow, &[".env"]);
         assert_exit(&out, 5);

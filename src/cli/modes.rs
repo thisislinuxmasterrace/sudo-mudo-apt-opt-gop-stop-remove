@@ -1,7 +1,7 @@
 //! the arguments of the modes other than erasing paths, and the options of erasing that each one
 //! names with its own line before clap parses.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use super::parse_exclude;
@@ -117,7 +117,7 @@ pub struct Check {
     )]
     pub exclude: Vec<String>,
 
-    /// read more paths from FILE, one per line; `-` reads stdin
+    /// read more paths from stdin, one per line: only `-` is taken, since root would read a file
     #[arg(long, value_name = "FILE", help_heading = "what to check")]
     pub files_from: Option<PathBuf>,
 
@@ -193,6 +193,19 @@ const ERASING: [Flag; 7] = [
     ("--i-know-what-i-am-doing", None),
     ("--kill-holders", None),
 ];
+
+/// whether the first word is a mode word followed by whitespace and more, in one argument. sudoers
+/// joins the arguments with spaces before it matches them, and its `*` matches spaces too, so
+/// `'check x'` passes a rule for `... remove check *` and would otherwise be a path to erase.
+pub(super) fn joined_mode(first: &OsStr) -> bool {
+    let first = first.to_string_lossy();
+    super::MODE_WORDS.into_iter().any(|word| {
+        first
+            .strip_prefix(word)
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(char::is_whitespace)
+    })
+}
 
 /// the first option of erasing paths among the options of `free-space`, as written.
 pub(super) fn erase_only_in(args: &[OsString]) -> Option<String> {

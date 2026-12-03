@@ -1,11 +1,11 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use clap::FromArgMatches;
 
 use super::{
     Cli, ColorWhen, CopyKind, HELP, Mode, N_NOTE, NAME, Removed, USAGE, command, erase_only_in,
-    erasing_in, extra_value, number_after_n, parse_exclude, removed_in, with_note,
+    erasing_in, extra_value, joined_mode, number_after_n, parse_exclude, removed_in, with_note,
 };
 
 fn args(list: &[&str]) -> Vec<OsString> {
@@ -216,6 +216,16 @@ fn erasing_options_given_to_check_are_named() {
         &["--", "-y"],
     ] {
         assert_eq!(found(list), None, "{list:?}");
+    }
+}
+
+#[test]
+fn a_mode_word_run_together_with_more_words_is_found() {
+    for first in ["check x", "check ", "check\t-y", "free-space /", "vault x"] {
+        assert!(joined_mode(OsStr::new(first)), "{first:?}");
+    }
+    for first in ["check", "checkx", "check-x", "./check x", "x check", ""] {
+        assert!(!joined_mode(OsStr::new(first)), "{first:?}");
     }
 }
 

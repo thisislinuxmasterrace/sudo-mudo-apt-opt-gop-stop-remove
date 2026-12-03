@@ -70,6 +70,8 @@ function Normalize-VolumeFacts([string]$Value) {
 # names them as still there. a block that holds nothing else reads like no copies, and the detectors
 # that ran are left out of that line in both cases.
 function Normalize-CardSnapshots([string]$Value) {
+    # check prints the shadow copies under the path, after the line that no copy of it was found.
+    $Value = $Value -creplace '(?m)^  snapshots: drive [A-Z]: has [0-9]+ shadow cop(y|ies); any taken while (the file|these files) existed keep (it|them)\n', ''
     $Value = $Value -creplace '(?m)^  copies of known kinds:\n    snapshots: drive [A-Z]: has [0-9]+ shadow cop(y|ies); any taken while (the file|these files) existed keep (it|them)\n(?!    )', "  no copies of known kinds found (<detectors>)`n"
     $Value = $Value -creplace '(?m)^  no copies of known kinds found \([^)\n]*\)$', '  no copies of known kinds found (<detectors>)'
     return $Value -creplace '(?m)^(warning: [^\n]*: )?still there: [0-9]+ shadow cop(y|ies)\n', ''
@@ -106,6 +108,10 @@ function Get-CaseArguments([string]$Case, [string]$Root, [string]$File, [string]
         directory { @('-f', $Tree) }
         'wipe-file' { @('free-space', $File, '--dry-run') }
         'details-wipe-file' { @('free-space', '-n', '-v', $File) }
+        'check-none' { @('check', $File) }
+        'check-found' { @('check', $File) }
+        'check-erasing' { @('check', '-y', $File) }
+        'check-missing' { @('check', (Join-Path $Root 'missing')) }
         'json-without-dry' { @('--json', $File) }
         'json-with-wipe' { @('free-space', '--dry-run', '--json', $Root) }
         'log-with-wipe' { @('free-space', '--log', $Log, $Root) }
@@ -133,11 +139,12 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
         [IO.File]::WriteAllText($file, 'sensitive data')
         [IO.File]::WriteAllText((Join-Path $tree 'child'), 'sensitive data')
         if ($Case -eq 'existing-log') { [IO.File]::WriteAllText($log, 'existing log') }
+        if ($Case -eq 'check-found') { [IO.File]::WriteAllText((Join-Path $root 'data~'), 'sensitive data') }
         $arguments = @($Binary, 'apt', 'opt', 'gop', 'stop', 'remove')
         $caseArguments = @(Get-CaseArguments $Case $root $file $tree $log)
         # -q goes after a mode word, which counts only as the first word.
-        if ($caseArguments.Count -gt 0 -and $caseArguments[0] -eq 'free-space') {
-            $arguments += 'free-space'
+        if ($caseArguments.Count -gt 0 -and $caseArguments[0] -cin @('free-space', 'check')) {
+            $arguments += $caseArguments[0]
             $caseArguments = @($caseArguments | Select-Object -Skip 1)
         }
         if ($Quiet) { $arguments += '-q' }
@@ -164,7 +171,8 @@ function Invoke-Case([string]$Case, [bool]$Quiet) {
 
 $cases = @(
     'dry', 'json', 'exclude-json', 'erase-file', 'erase-tree', 'exclude', 'existing-log', 'nested-log',
-    'missing', 'directory', 'wipe-file', 'details-wipe-file', 'json-without-dry', 'json-with-wipe', 'log-with-wipe',
+    'missing', 'directory', 'wipe-file', 'details-wipe-file', 'check-none', 'check-found', 'check-erasing', 'check-missing',
+    'json-without-dry', 'json-with-wipe', 'log-with-wipe',
     'device', 'device-mixed', 'stdin-needs-force', 'no-paths', 'unknown-option', 'zero-passes', 'short-help', 'help', 'version'
 )
 $oldColor = $env:NO_COLOR

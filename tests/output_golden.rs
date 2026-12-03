@@ -287,6 +287,13 @@ fn exercise(root: &Path, mount: &Path, scenario: &str, color: bool, quiet: bool)
         "wipe-decline" => &["free-space", dir],
         "wipe-memory" => &["free-space", dir, "--dry-run"],
         "wipe-file" => &["free-space", file, "--dry-run"],
+        "check-none" => &["check", file],
+        "check-found" => {
+            write_file(fixture.path(), "data~");
+            &["check", file]
+        }
+        "check-erasing" => &["check", "-y", file],
+        "check-missing" => &["check", path_str(&missing)],
         "json" => &["--dry-run", "--json", "--log", log, file],
         "json-tree" => &["-r", "--dry-run", "--json", tree],
         "missing" => &["-f", file, path_str(&missing)],
@@ -357,6 +364,7 @@ fn invocation(
     // `-q` goes after a mode word, which counts only as the first word.
     let (mode, args) = match args.split_first() {
         Some((&"free-space", rest)) => (Some("free-space"), rest),
+        Some((&"check", rest)) => (Some("check"), rest),
         _ => (None, args),
     };
     cmd.args(mode);
@@ -456,7 +464,7 @@ fn blessing() -> bool {
 
 const FIELDS: [&str; 4] = ["exit", "stdout", "stderr", "log"];
 
-const CASES: [&str; 41] = [
+const CASES: [&str; 45] = [
     "dry",
     "decline",
     "erase-file",
@@ -471,6 +479,10 @@ const CASES: [&str; 41] = [
     "wipe-decline",
     "wipe-memory",
     "wipe-file",
+    "check-none",
+    "check-found",
+    "check-erasing",
+    "check-missing",
     "json",
     "json-tree",
     "missing",

@@ -89,9 +89,14 @@ NO_COPIES = re.compile(r"(?m)^  no copies of known kinds found \([^)\n]*\)$")
 STILL_THERE = re.compile(
     r"(?m)^(?:warning: [^\n]*: )?still there: [0-9]+ local snapshots?\n"
 )
+# `check` prints the snapshots under the path, after the line that no copy of it was found.
+CHECK_SNAPSHOTS = re.compile(
+    r"(?m)^  snapshots: the volume has [0-9]+ local snapshots? that may keep old versions\n"
+)
 
 
 def card_snapshots(text):
+    text = CHECK_SNAPSHOTS.sub("", text)
     text = CARD_SNAPSHOTS.sub("  no copies of known kinds found (<detectors>)\n", text)
     text = NO_COPIES.sub("  no copies of known kinds found (<detectors>)", text)
     return STILL_THERE.sub("", text)
@@ -155,6 +160,10 @@ def cases(file, tree, log, root):
         "wipe-decline": ["free-space", root],
         "wipe-file": ["free-space", file, "--dry-run"],
         "details-wipe-file": ["free-space", "-n", "-v", file],
+        "check-none": ["check", file],
+        "check-found": ["check", file],
+        "check-erasing": ["check", "-y", file],
+        "check-missing": ["check", root / "missing"],
         "json-without-dry": ["--json", file],
         "json-with-wipe": ["free-space", "--dry-run", "--json", root],
         "log-with-wipe": ["free-space", "--log", log, root],
@@ -231,12 +240,14 @@ def run_case(binary, sudo, case, quiet, env):
         (tree / "child").write_bytes(b"sensitive data")
         if case == "existing-log":
             log.write_bytes(b"existing log")
+        if case == "check-found":
+            (root / "data~").write_bytes(b"sensitive data")
 
         base = TERMINAL_CASES.get(case, case)
         args = [file] if case == "direct" else cases(file, tree, log, root)[base]
         command = [binary, *PREFIX] if case == "direct" else [sudo, "-n", binary, *PREFIX]
         # `-q` goes after a mode word, which counts only as the first word.
-        if args[:1] == ["free-space"]:
+        if args[:1] in (["free-space"], ["check"]):
             command.append(args.pop(0))
         if quiet:
             command.append("-q")

@@ -57,6 +57,10 @@ the runner sets the temp directory after sudo and makes mount setup failures fai
 - macos: a failed ci comparison uploads the `macos-golden-actual` artifact; `gh run download <run id> -n macos-golden-actual -D tests/output_golden`
 - windows: `MUDO_GOLDEN_BLESS=1 tests/windows/vm/run.sh`; a failed comparison keeps the output in `<shared>/results/<id>-windows.json`
 
+### demo
+
+`docs/demo/demo.gif` in the readme is recorded with [vhs](https://github.com/charmbracelet/vhs) from `docs/demo/demo.tape`, which sources `docs/demo/setup.sh` for its made-up files. it erases one file, so record it on a test machine: `cargo build --release --locked --bin mudo`, then `vhs docs/demo/demo.tape` from the repository root (`VHS_NO_SANDBOX=true` where the browser cannot start its sandbox). it creates `/home/ann` with sudo and removes it at the end, and uses the jetbrains mono font and the nord theme. re-record it when the card's output changes; the crate leaves `docs/demo/` out.
+
 ## windows vm
 
 `tests/windows/vm/run.sh` runs the windows checks in a local windows 11 vm under native sudo: the unit and invocation tests that windows ci runs, the locked-file scenarios (`tests/windows/locks.ps1`), the fat32 volume checks (`tests/windows/fat32.ps1`) and the [golden output](#golden-output) corpus (`tests/output_golden/windows.ps1`). it cross-builds with the `x86_64-pc-windows-gnu` target (needs mingw-w64 and `jq`), copies the binaries into the vm's shared folder and prints the vm's output; the exit code is 0 when every check passed. results are kept in `<shared>/results/`.

@@ -312,6 +312,56 @@ fn the_list_comes_from_stdin_without_a_terminal_and_trees_are_walked() {
 }
 
 #[test]
+fn editor_backups_inside_a_tree_are_found_from_its_listing() {
+    let (_dir, root) = real_tempdir();
+    let tree = root.join("private");
+    let sub = tree.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    write_file(&tree, ".env");
+    let env_backup = write_file(&tree, ".env~");
+    write_file(&sub, "k.pem");
+    let swap = write_file(&sub, ".k.pem.swp");
+    // no copy: an empty backup, a backup name without its file, an excluded backup.
+    write_file(&sub, "a");
+    fs::write(sub.join("a.bak"), b"").unwrap();
+    write_file(&tree, "lone~");
+    write_file(&tree, "b");
+    write_file(&tree, "b.orig");
+
+    let out = check(&root, &["--exclude", "b.orig", "private"]);
+    assert_exit(&out, 5);
+    let text = stdout(&out);
+    assert!(
+        text.contains(&format!(
+            "\n  editor backups: {}, {}\n",
+            env_backup.display(),
+            swap.display()
+        )),
+        "{text}"
+    );
+    assert_eq!(last_line(&text), "found: copies of known kinds for 1 path");
+
+    let out = check(&root, &["--json", "--exclude", "b.orig", "private"]);
+    let document: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let backups: Vec<&str> = document["targets"][0]["copies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|copy| copy["kind"] == "editor_backup")
+        .map(|copy| copy["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        backups,
+        [env_backup.to_str().unwrap(), swap.to_str().unwrap()]
+    );
+
+    // an erase of the tree takes the backups along: its card does not list them.
+    let out = run_in(Some(&root), &["-n", "-r", "private"], "");
+    assert_exit(&out, 0);
+    assert!(!stderr(&out).contains("editor backup"), "{}", stderr(&out));
+}
+
+#[test]
 fn a_file_named_check_gets_the_note() {
     let (_dir, root) = real_tempdir();
     write_file(&root, "check");

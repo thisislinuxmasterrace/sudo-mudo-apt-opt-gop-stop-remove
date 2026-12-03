@@ -7,6 +7,7 @@ use super::layout::{Line, label, verdict_glyph, whole, words};
 use super::{Card, Target};
 use crate::assessment::known_copies::KnownCopy;
 use crate::assessment::not_checked::{CouldNotCheck, NotChecked};
+use crate::assessment::target::TargetKind;
 use crate::ui::paint::Paint;
 use crate::ui::{count, shown};
 
@@ -30,10 +31,27 @@ pub(crate) struct Check<'c, 'a> {
 
 impl<'a> Card<'a> {
     /// the card of a check. nothing is erased, so no editor backup is left out as erased by the
-    /// run, and the not-checked item about overwriting in place is dropped.
+    /// run, the editor backups inside a tree are copies too, and the not-checked item about
+    /// overwriting in place is dropped.
     pub(crate) fn for_check(mut self) -> Self {
         for target in &mut self.targets {
             target.erased_here.clear();
+            if target.kind() == TargetKind::Dir {
+                // the walk meets entries in the order the filesystem lists them.
+                let mut backups: Vec<_> = target
+                    .summary
+                    .backups
+                    .iter()
+                    .map(|path| crate::paths::absolute_as_given(path))
+                    .collect();
+                backups.sort();
+                target.copies.copies.extend(
+                    backups
+                        .into_iter()
+                        .map(|path| KnownCopy::EditorBackup { path }),
+                );
+                target.copies.ran.editor_backups = true;
+            }
             target
                 .report
                 .not_checked

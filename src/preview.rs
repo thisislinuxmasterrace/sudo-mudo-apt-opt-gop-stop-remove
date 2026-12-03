@@ -58,6 +58,9 @@ pub struct Summary {
     pub repositories: Vec<NestedRepository>,
     /// directories inside the tree that hold a syncthing `.stfolder` marker. per target.
     pub sync_markers: Vec<PathBuf>,
+    /// editor backups inside the tree, found from the directory listings the walk read: only
+    /// `check` reports them, since an erase of the tree takes them along. per target.
+    pub backups: Vec<PathBuf>,
 }
 
 /// a `.git` the walk met inside a tree.
@@ -123,7 +126,9 @@ pub fn summarize(
             let mut summary = Summary::default();
             match is_target_boundary(path) {
                 Ok(true) => summary.refused += 1,
-                Ok(false) => add(&mut walk, &mut summary, path, Path::new("")),
+                Ok(false) => {
+                    add(&mut walk, &mut summary, path, Path::new(""));
+                }
                 Err(_) => summary.unreadable += 1,
             }
             summary.hard_linked_inside = walk
@@ -182,17 +187,18 @@ pub(crate) fn is_target_boundary(_path: &Path) -> io::Result<bool> {
 }
 
 /// `rel` is the path of `path` from its command-line argument, empty for the argument itself.
-fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
+/// the size of a regular file, for the editor backups of its directory listing.
+fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) -> Option<u64> {
     if erase::check_depth(rel).is_err() {
         summary.depth_limited = true;
         summary.unreadable += 1;
-        return;
+        return None;
     }
     let (meta, mut assessment) = match inspect(path, walk.assess) {
         Ok(result) => result,
         Err(_) => {
             summary.unreadable += 1;
-            return;
+            return None;
         }
     };
     // the spinner's count grows only here, so a check that hangs shows a count that stays.
@@ -246,9 +252,11 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) {
         } else {
             summary.bytes += meta.len();
         }
+        return Some(meta.len());
     } else {
         summary.other += 1;
     }
+    None
 }
 
 /// the metadata the entry is counted by, and its assessment when `assess` is set. unix counts by
@@ -295,6 +303,8 @@ fn add_children(
         }
     };
 
+    // the regular files walked here and their sizes, for the editor backups among them.
+    let mut files: HashMap<std::ffi::OsString, u64> = HashMap::new();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -314,7 +324,9 @@ fn add_children(
                     false
                 }
                 Ok(false) => {
-                    add(walk, summary, &child, &child_rel);
+                    if let Some(len) = add(walk, summary, &child, &child_rel) {
+                        files.insert(name.clone(), len);
+                    }
                     true
                 }
                 Err(_) => {
@@ -327,6 +339,11 @@ fn add_children(
         }
         note_marker(summary, dir, &name, entry.file_type().ok(), walked);
     }
+    summary.backups.extend(
+        crate::copies::backups_in_listing(&files)
+            .into_iter()
+            .map(|backup| dir.join(backup)),
+    );
     summary.excluded > excluded_before
 }
 

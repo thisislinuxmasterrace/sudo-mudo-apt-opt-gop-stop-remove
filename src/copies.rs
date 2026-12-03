@@ -199,6 +199,24 @@ pub(crate) fn editor_files(dir: &Path, name: &OsStr) -> EditorFiles {
     files
 }
 
+/// the editor backups in one directory listing that a walk already read, with no further lookup:
+/// a non-empty regular file under a backup name of another regular file in the same listing.
+/// `files` maps each regular file's name to its size. emacs locks hold no data. sorted by name.
+pub(crate) fn backups_in_listing(files: &HashMap<OsString, u64>) -> Vec<OsString> {
+    let mut found: Vec<OsString> = files
+        .keys()
+        .flat_map(|name| {
+            backup_names(name)
+                .into_iter()
+                .filter(move |backup| !is_lock_name(backup, name))
+        })
+        .filter(|backup| files.get(backup).is_some_and(|len| *len > 0))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
 /// emacs names its lock of `name` `.#name`: a link on unix, a small file on windows, never data.
 fn is_lock_name(candidate: &OsStr, name: &OsStr) -> bool {
     let mut lock = OsString::from(".#");
@@ -390,5 +408,30 @@ mod tests {
         std::os::unix::fs::symlink("missing", &link).unwrap();
 
         assert!(find(&link, &fs::symlink_metadata(&link).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn backups_in_a_listing_need_their_file_and_data() {
+        let files: HashMap<OsString, u64> = [
+            (".env", 4),
+            (".env~", 4),
+            ("#.env#", 2),
+            (".#.env", 9),
+            ("key.pem", 4),
+            ("key.pem.bak", 0),
+            ("lone~", 3),
+            ("a", 1),
+            ("a~", 1),
+            ("a~~", 1),
+        ]
+        .into_iter()
+        .map(|(name, len)| (OsString::from(name), len))
+        .collect();
+        // an empty backup holds no older content, a lock holds none, and a backup name without
+        // its file in the listing is not taken.
+        assert_eq!(
+            backups_in_listing(&files),
+            ["#.env#", ".env~", "a~", "a~~"].map(OsString::from)
+        );
     }
 }

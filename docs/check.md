@@ -38,7 +38,7 @@ the other result lines are `none found: no copies of known kinds for 2 paths` an
 `--fail-on <kinds>` names the kinds that make `check` exit 5, comma-separated, with the json names of `copies[].kind`: `git`, `editor_backup`, `sync`, `cloud`, `snapshots`. the default is `git,editor_backup,sync,cloud`.
 
 - `git`: the file is tracked, staged or in the history of its repository, or a tree has files that are. being inside a work tree is not a finding.
-- `editor_backup`: a non-empty editor backup, swap or auto-save file next to a named file.
+- `editor_backup`: a non-empty editor backup, swap or auto-save file next to a named file, or next to its file inside a walked tree. in a tree they are found from the directory listings the walk reads, with no further lookup; a backup name whose file is not in the same directory is not taken.
 - `sync`: the path is in a sync folder.
 - `cloud`: placeholders of a cloud provider (macos and windows).
 - `snapshots`: only when named. snapshots belong to a volume or subvolume, not to one file, so they would count on almost every mac.

@@ -109,6 +109,12 @@ fn run() -> ExitCode {
         Ok(cli) => cli,
         Err(stop) => return stopped(stop),
     };
+    // before the first line of the run: every later color decision reads it.
+    ui::stream::set_color_choice(match cli.color {
+        cli::ColorWhen::Auto => ui::stream::ColorChoice::Auto,
+        cli::ColorWhen::Always => ui::stream::ColorChoice::Always,
+        cli::ColorWhen::Never => ui::stream::ColorChoice::Never,
+    });
     let mode = if cli.free_space.is_some() {
         document::Mode::FreeSpace
     } else if cli.check.is_some() {

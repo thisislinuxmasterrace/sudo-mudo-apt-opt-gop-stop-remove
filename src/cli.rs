@@ -8,7 +8,7 @@ use clap::{Arg, ArgAction, Command, CommandFactory, FromArgMatches, Parser};
 #[path = "cli/modes.rs"]
 mod modes;
 
-pub use modes::{Check, CopyKind, FreeSpace};
+pub use modes::{Check, ColorWhen, CopyKind, FreeSpace};
 use modes::{erase_only_in, erasing_in};
 
 /// the program's name in `--version`, the man page and the prefix of every diagnostic.
@@ -157,6 +157,20 @@ pub struct Cli {
     /// screen when one is asked; with -y or -n it gets the errors only.
     #[arg(long, help_heading = "output")]
     pub json: bool,
+
+    /// auto, always or never
+    ///
+    /// wins over NO_COLOR, FORCE_COLOR, CLICOLOR and CLICOLOR_FORCE, which sudo drops unless its
+    /// env_keep keeps them. always colors a pipe too, with ascii glyphs and no wrapping.
+    #[arg(
+        long,
+        value_name = "WHEN",
+        default_value = "auto",
+        hide_default_value = true,
+        hide_possible_values = true,
+        help_heading = "output"
+    )]
+    pub color: ColorWhen,
 
     /// the number right after `-n`, which counted passes before 0.4 and is now a path. a refusal of
     /// that path as missing says why.
@@ -417,6 +431,7 @@ pub fn parse() -> Result<Cli, Stop> {
             cli.verbose = free_space.verbose;
             cli.quiet = free_space.quiet;
             cli.json = free_space.json;
+            cli.color = free_space.color;
         }
         Some(Mode::Check(check)) => {
             cli.paths = check.paths;
@@ -427,6 +442,7 @@ pub fn parse() -> Result<Cli, Stop> {
             cli.verbose = check.verbose;
             cli.quiet = check.quiet;
             cli.json = check.json;
+            cli.color = check.color;
             cli.check = Some(check.fail_on);
         }
         None => {}

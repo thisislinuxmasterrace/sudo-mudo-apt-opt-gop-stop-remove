@@ -302,6 +302,35 @@ fn json_and_log_have_no_headings_or_ansi() {
     assert!(!text.contains('\x1b'));
 }
 
+#[test]
+fn color_always_paints_a_pipe_in_every_mode_and_json_stays_plain() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "data");
+    let file = path_str(&file);
+    // a copy gives the dry run and check a painted label wherever the test runs.
+    write_file(dir.path(), "data~");
+    // the erase error of a directory without -r is red with --color always, also in a pipe.
+    let tree = make_tree(dir.path(), "tree", 1);
+    let out = run(&["--color", "always", "-y", path_str(&tree)], "");
+    assert_exit(&out, 1);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("\x1b[1;31merror:\x1b[0m"));
+    // the dry run's `copies of known kinds:` and check's `found:` are yellow; json stays plain.
+    for args in [
+        vec!["--color", "always", "-n", file],
+        vec!["check", "--color", "always", file],
+    ] {
+        let out = run(&args, "");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("\x1b[33m"), "{args:?}: {text}");
+    }
+    let out = run(&["--color", "always", "-n", "--json", file], "");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains('\x1b'));
+    let out = run(&["--color", "never", "-n", file], "");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains('\x1b'));
+    let out = run(&["--color", "sometimes", file], "");
+    assert_exit(&out, 2);
+}
+
 #[cfg(unix)]
 #[test]
 fn control_characters_in_names_are_escaped_in_human_output() {

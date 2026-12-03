@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use clap::FromArgMatches;
 
 use super::{
-    Cli, CopyKind, HELP, Mode, N_NOTE, NAME, Removed, USAGE, command, erase_only_in, erasing_in,
-    extra_value, number_after_n, parse_exclude, removed_in, with_note,
+    Cli, ColorWhen, CopyKind, HELP, Mode, N_NOTE, NAME, Removed, USAGE, command, erase_only_in,
+    erasing_in, extra_value, number_after_n, parse_exclude, removed_in, with_note,
 };
 
 fn args(list: &[&str]) -> Vec<OsString> {
@@ -170,6 +170,25 @@ fn check_is_a_mode_with_its_own_options_and_kinds() {
         let cli = parse(list).unwrap();
         assert!(cli.mode.is_none(), "{list:?}");
     }
+}
+
+#[test]
+fn every_mode_takes_color() {
+    let erase = parse(&["--color", "never", "a"]).unwrap();
+    assert_eq!(erase.color, ColorWhen::Never);
+    assert_eq!(parse(&["a"]).unwrap().color, ColorWhen::Auto);
+    let Some(Mode::FreeSpace(free_space)) = parse(&["free-space", "--color=always", "/home"])
+        .unwrap()
+        .mode
+    else {
+        panic!("free-space is not the mode");
+    };
+    assert_eq!(free_space.color, ColorWhen::Always);
+    let Some(Mode::Check(check)) = parse(&["check", "--color", "never", "a"]).unwrap().mode else {
+        panic!("check is not the mode");
+    };
+    assert_eq!(check.color, ColorWhen::Never);
+    assert!(parse(&["--color", "sometimes", "a"]).is_err());
 }
 
 #[test]

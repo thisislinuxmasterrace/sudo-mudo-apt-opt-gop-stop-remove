@@ -1,10 +1,6 @@
 //! how each output stream is written: with or without color, unicode glyphs and wrapping. stdout and
 //! stderr are decided separately, because `-n ... | less` sends one to a pipe and keeps the other on
 //! the terminal.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "--color uses the rest, not there yet")
-)]
 
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -181,6 +177,8 @@ impl Output {
         }
     }
 
+    /// the output reads `animate` and the glyphs; the tests check the decision itself.
+    #[cfg(test)]
     pub(crate) fn terminal(&self) -> bool {
         self.terminal
     }
@@ -195,6 +193,7 @@ impl Output {
         self.color
     }
 
+    #[cfg(test)]
     pub(crate) fn unicode(&self) -> bool {
         self.unicode
     }

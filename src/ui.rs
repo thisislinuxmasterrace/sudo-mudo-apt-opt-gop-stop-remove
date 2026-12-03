@@ -1,7 +1,7 @@
 //! human terminal output. machine-readable stdout and log records bypass this module.
 
 use std::fmt;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -63,38 +63,15 @@ pub(crate) enum Tone {
     Error,
 }
 
-fn color_policy(terminal: bool, no_color: bool, dumb: bool) -> bool {
-    terminal && !no_color && !dumb
-}
-
+/// the same decision as every laid-out block: `--color`, then the color variables, then a terminal
+/// whose escape sequences work.
 fn colors(stderr: bool) -> bool {
-    let terminal = if stderr {
-        io::stderr().is_terminal()
-    } else {
-        io::stdout().is_terminal()
-    };
-    if !color_policy(
-        terminal,
-        std::env::var_os("NO_COLOR").is_some(),
-        std::env::var_os("TERM").is_some_and(|term| term == "dumb"),
-    ) {
-        return false;
-    }
-    enable_colors(stderr)
-}
-
-#[cfg(not(windows))]
-fn enable_colors(_stderr: bool) -> bool {
-    true
-}
-
-#[cfg(windows)]
-fn enable_colors(stderr: bool) -> bool {
-    terminal::enable_vt(if stderr {
+    stream::Output::probe(if stderr {
         stream::Stream::Stderr
     } else {
         stream::Stream::Stdout
     })
+    .color()
 }
 
 fn styled(text: &str, tone: Tone, color: bool) -> String {
@@ -301,28 +278,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn colors_require_a_terminal_and_respect_opt_outs() {
-        assert!(color_policy(true, false, false));
-        assert!(!color_policy(false, false, false));
-        assert!(!color_policy(true, true, false));
-        assert!(!color_policy(true, false, true));
-        assert!(!color_policy(true, true, true));
-    }
-
     #[cfg(windows)]
     #[test]
     fn colors_stay_off_for_a_redirected_console_stream() {
         // a redirected handle has no console mode to read, so nothing is switched on. the test skips a
         // real console, where the call would turn on escape sequences as a colored run does.
-        for stderr in [false, true] {
-            let terminal = if stderr {
-                io::stderr().is_terminal()
-            } else {
-                io::stdout().is_terminal()
-            };
-            if !terminal {
-                assert!(!enable_colors(stderr));
+        for stream in [stream::Stream::Stdout, stream::Stream::Stderr] {
+            if !terminal::is_terminal(stream) {
+                assert!(!terminal::enable_vt(stream));
             }
         }
     }

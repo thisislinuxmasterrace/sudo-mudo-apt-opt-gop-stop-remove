@@ -42,6 +42,27 @@ pub struct FreeSpace {
     /// print one json document on stdout, also for errors; same exit codes
     #[arg(long, help_heading = "output")]
     pub json: bool,
+
+    /// auto, always or never
+    #[arg(
+        long,
+        value_name = "WHEN",
+        default_value = "auto",
+        hide_default_value = true,
+        hide_possible_values = true,
+        help_heading = "output"
+    )]
+    pub color: ColorWhen,
+}
+
+/// when the output is colored: `--color`, which wins over every color variable. sudo drops those
+/// variables by default, so the flag is the one control that always arrives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum ColorWhen {
+    #[default]
+    Auto,
+    Always,
+    Never,
 }
 
 /// a kind of copy that `check --fail-on` takes; the same names as the json `copies[].kind`.
@@ -134,6 +155,17 @@ pub struct Check {
     /// print one json document on stdout, also for errors; same exit codes
     #[arg(long, help_heading = "output")]
     pub json: bool,
+
+    /// auto, always or never
+    #[arg(
+        long,
+        value_name = "WHEN",
+        default_value = "auto",
+        hide_default_value = true,
+        hide_possible_values = true,
+        help_heading = "output"
+    )]
+    pub color: ColorWhen,
 }
 
 /// an option and its short form, as the scan before clap looks for them.

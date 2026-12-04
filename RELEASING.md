@@ -93,15 +93,15 @@ gh repo sync archhaze24/winget-pkgs
 git clone --depth 1 --sparse git@github.com:archhaze24/winget-pkgs.git /tmp/winget-pkgs
 git -C /tmp/winget-pkgs sparse-checkout set manifests/t/thisislinuxmasterrace
 git -C /tmp/winget-pkgs switch -c mudo-X.Y.Z
-mkdir -p /tmp/winget-pkgs/manifests/t/thisislinuxmasterrace/mudo/X.Y.Z
-cp packaging-out/winget/* /tmp/winget-pkgs/manifests/t/thisislinuxmasterrace/mudo/X.Y.Z/
+mkdir -p /tmp/winget-pkgs/manifests/t/thisislinuxmasterrace/SudoMudoAptOptGopStopRemove/X.Y.Z
+cp packaging-out/winget/* /tmp/winget-pkgs/manifests/t/thisislinuxmasterrace/SudoMudoAptOptGopStopRemove/X.Y.Z/
 git -C /tmp/winget-pkgs add manifests
-git -C /tmp/winget-pkgs commit -S -m "New version: thisislinuxmasterrace.mudo version X.Y.Z"
+git -C /tmp/winget-pkgs commit -S -m "New version: thisislinuxmasterrace.SudoMudoAptOptGopStopRemove version X.Y.Z"
 git -C /tmp/winget-pkgs push -u origin HEAD
-gh pr create --repo microsoft/winget-pkgs --head archhaze24:mudo-X.Y.Z --title "New version: thisislinuxmasterrace.mudo version X.Y.Z" --body ""
+gh pr create --repo microsoft/winget-pkgs --head archhaze24:mudo-X.Y.Z --title "New version: thisislinuxmasterrace.SudoMudoAptOptGopStopRemove version X.Y.Z" --body ""
 ```
 
-the first submission uses `New package:` instead of `New version:` in both messages. the winget-pkgs checks validate the pr; after it is merged, check with `winget install thisislinuxmasterrace.mudo`. check the aur with `yay -S sudo-mudo-apt-opt-gop-stop-remove-bin`.
+the first submission uses `New package:` instead of `New version:` in both messages. the winget-pkgs checks validate the pr; after it is merged, check with `winget install thisislinuxmasterrace.SudoMudoAptOptGopStopRemove`. check the aur with `yay -S sudo-mudo-apt-opt-gop-stop-remove-bin`.
 
 `winget install` works only after the first winget-pkgs submission is merged; add the winget line to the install section of `README.md` then.
 

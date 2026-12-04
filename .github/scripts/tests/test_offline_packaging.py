@@ -46,7 +46,7 @@ class OfflinePackaging(unittest.TestCase):
         self.sidecar(tag, "x86_64-pc-windows-msvc", "zip")
         output = self.root / "winget"
         output.mkdir()
-        package_id = PACKAGE["repository"].split("/")[-2] + ".mudo"
+        package_id = PACKAGE["repository"].split("/")[-2] + ".SudoMudoAptOptGopStopRemove"
         existing = output / f"{package_id}.yaml"
         existing.write_text("keep the existing version\n", encoding="utf-8")
         (output / f"{package_id}.installer.yaml").mkdir()

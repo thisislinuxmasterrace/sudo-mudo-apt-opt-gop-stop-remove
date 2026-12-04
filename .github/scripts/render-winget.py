@@ -1,11 +1,19 @@
 import json
+import re
 
 from packaging_common import Release, render_main
+
+# the PackageIdentifier rule of the winget manifest schema: two to eight parts of 1 to 32
+# characters, joined by dots. the full program name in kebab case is one character too long.
+PACKAGE_NAME = "SudoMudoAptOptGopStopRemove"
+IDENTIFIER = re.compile(r'[^.\s\\/:*?"<>|\x01-\x1f]{1,32}(\.[^.\s\\/:*?"<>|\x01-\x1f]{1,32}){1,7}')
 
 
 def renderer(release: Release) -> dict[str, str]:
     asset = release.asset("x86_64-pc-windows-msvc", "zip")
-    identifier = f"{release.publisher}.mudo"
+    identifier = f"{release.publisher}.{PACKAGE_NAME}"
+    if len(identifier) > 128 or not IDENTIFIER.fullmatch(identifier):
+        raise ValueError(f"invalid winget package identifier: {identifier}")
     license_url = f"{release.repository}/blob/{release.tag}/LICENSE"
     package = f"""PackageIdentifier: {json.dumps(identifier)}
 PackageVersion: {json.dumps(release.version)}

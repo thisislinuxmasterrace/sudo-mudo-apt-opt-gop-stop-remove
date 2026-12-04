@@ -236,6 +236,40 @@ fn null_separated_list_keeps_a_newline_inside_a_name() {
     assert!(!odd.exists());
 }
 
+/// a list from `find dir` names the directory before its entries: they are erased with it, counted
+/// once, and the run succeeds instead of failing on names the walk already removed.
+#[cfg(unix)]
+#[test]
+fn a_find_list_erases_the_entries_with_their_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("dir");
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    let a = write_file(&dir, "a.txt");
+    let b = write_file(&dir.join("sub"), "b.txt");
+    let list: String = [&dir, &dir.join("sub"), &b, &a]
+        .iter()
+        .map(|path| format!("{}\0", path_str(path)))
+        .collect();
+
+    let dry = run(&["-n", "-r", "-0", "--files-from", "-"], &list);
+    assert_exit(&dry, 0);
+    let card = String::from_utf8_lossy(&dry.stdout);
+    assert_eq!(card.matches(path_str(&dir)).count(), 1, "{card}");
+    assert!(
+        String::from_utf8_lossy(&dry.stderr).contains(&format!(
+            "note: {} and 2 more paths are inside other targets and are erased with them",
+            path_str(&dir.join("sub"))
+        )),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+
+    let out = run(&["-y", "-r", "-0", "--files-from", "-"], &list);
+    assert_exit(&out, 0);
+    assert!(!dir.exists());
+    assert!(root.path().exists());
+}
+
 #[test]
 fn files_from_dash_without_force_is_an_argument_error() {
     let dir = tempfile::tempdir().unwrap();

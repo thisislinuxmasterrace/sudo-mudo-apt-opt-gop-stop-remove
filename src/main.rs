@@ -167,8 +167,9 @@ fn run() -> ExitCode {
     // trailing slashes and `.` make `lstat` follow a symlink (`link/` is the target directory),
     // so every path is normalized before it is checked or used.
     // a repeated path is kept once: erasing it twice would fail with NotFound on the second run.
-    // `a/../a.txt` is not recognized as a repeat: its second erase fails with NotFound (exit 4).
-    // the data is not lost, the first erase already removed it.
+    // other spellings (`a/../a.txt`) and paths inside a directory target are folded on unix once
+    // the targets are opened (`run::nested`); on windows their second erase fails with NotFound
+    // (exit 4), and the data is not lost, the first erase already removed it.
     let mut seen = HashSet::new();
     let mut paths: Vec<PathBuf> = Vec::new();
     for path in &given {

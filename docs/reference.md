@@ -576,6 +576,7 @@ a run of more than 1000 entries or 10 gib in all asks for something to be typed 
 
 - a line is taken as it is: spaces belong to the path. one `\r` at the end of every line is dropped, the last line included, so crlf lists work. names that end in `\r` or contain a newline need `-0`, where nothing is dropped.
 - empty entries are skipped. `note: N paths read from FILE` is printed on stderr.
+- a path that another target already erases is left out with a `note:`, as for paths on the command line: see [trees](usage.md#trees).
 - `-` without `-y` is exit code 2, refused before stdin is read, because the question could not be answered from stdin. with `-n` it is allowed.
 - an unreadable list is exit code 1, and so is an empty list when no other path is given. on windows a path that is not utf-8 is refused (exit code 1); on unix paths are bytes.
 

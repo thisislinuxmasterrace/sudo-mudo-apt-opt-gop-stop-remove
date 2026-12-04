@@ -232,7 +232,15 @@ some entries are kept, that is, left in place:
 - a mount point or another filesystem inside the tree is skipped and reported, the directory that holds it is kept, and the run ends with exit code 4. see [mount points](safety.md#mount-points).
 - a directory whose parent cannot be modified is not removed: its contents are erased first, then the error is reported for the directory.
 
-a path given twice is erased once.
+a path given twice is erased once. on linux and macos this also holds for another spelling of the same path, such as `a/../a.txt`, and a path inside a directory given with `-r` is erased with that directory, so a list from `find dir` counts each entry once:
+
+```
+$ find dir -print0 | sudo mudo apt opt gop stop remove -y -r -0 --files-from -
+note: 4 paths read from stdin
+note: dir/sub and 2 more paths are inside other targets and are erased with them
+```
+
+a path that `--exclude` keeps out of the directory's walk stays its own target and is erased, since a path you name is never excluded. a second name of the same file (a hard link) is also erased as its own target.
 
 ## recipes
 

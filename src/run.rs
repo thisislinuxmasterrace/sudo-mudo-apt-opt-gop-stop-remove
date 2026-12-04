@@ -2,6 +2,8 @@
 
 mod check;
 mod free_space;
+#[cfg(unix)]
+mod nested;
 pub(crate) mod refusal;
 mod screen;
 mod summary;
@@ -148,6 +150,14 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         }
         selected
     };
+    #[cfg(unix)]
+    let (kept, selected) = {
+        let folded = nested::fold(paths.to_vec(), selected, &cli.exclude);
+        folded.print_notes();
+        (folded.paths, folded.selected)
+    };
+    #[cfg(unix)]
+    let paths: &[PathBuf] = &kept;
     if let Some(log_path) = &cli.log
         && !cli.dry_run
         && let Err(err) = log::check_path(log_path, paths)

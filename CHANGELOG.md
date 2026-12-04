@@ -104,6 +104,7 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - windows `free-space` creates its fill files and measures free space through the opened directory.
 - unix: an interrupt that arrives before anything in a path was changed (including the hard-link inventory of a tree under root) ends with `nothing was erased` (exit code 3), or names that path and the ones after it as untouched, instead of saying an entry may be partly overwritten.
 - unix under root: a tree nested deeper than 64 levels erases the entries above the limit, as the card says, instead of nothing.
+- linux and macos: a path inside a directory given with `-r`, such as the entries that `find dir` lists after `dir`, is erased with that directory and named in one `note:`, instead of being counted twice on the card and failing with `no such file or directory` (exit code 4). another spelling of a target, such as `a/../a.txt`, is erased once. a path that `--exclude` keeps out of the walk stays its own target.
 
 ## [0.2.1] - 2026-11-17
 

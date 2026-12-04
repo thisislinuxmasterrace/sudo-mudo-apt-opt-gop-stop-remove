@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use nix::fcntl::AtFlags;
 use nix::sys::stat::{FileStat, fstat, fstatat, stat};
 
+/// an entry's inode, the inode of the directory that holds it, and its name there.
+pub(crate) type EntryKey = ((u64, u64), (u64, u64), CString);
+
 pub struct Selected {
     pub(super) dir: File,
     pub(super) entry: CString,
@@ -23,6 +26,70 @@ impl Selected {
     pub(crate) fn directory_identity(&self) -> Option<(u64, u64)> {
         (super::at::file_kind(&self.st) == nix::sys::stat::SFlag::S_IFDIR)
             .then_some((self.st.st_dev as u64, self.st.st_ino as u64))
+    }
+
+    /// the absolute path of the entry, without links, as it was when it was opened.
+    pub(crate) fn real(&self) -> &Path {
+        &self.real
+    }
+
+    /// the identity of the directory that holds the entry.
+    #[allow(clippy::unnecessary_cast)]
+    pub(crate) fn parent_identity(&self) -> io::Result<(u64, u64)> {
+        let st = fstat(&self.dir)?;
+        Ok((st.st_dev as u64, st.st_ino as u64))
+    }
+
+    /// what tells this entry apart from every other one: its inode, the directory that holds it and
+    /// its name there. another spelling of it, such as `a/../a.txt`, gives the same key; a second
+    /// name of the same file (a hard link) does not.
+    #[allow(clippy::unnecessary_cast)]
+    pub(crate) fn entry_key(&self) -> io::Result<EntryKey> {
+        Ok((
+            (self.st.st_dev as u64, self.st.st_ino as u64),
+            self.parent_identity()?,
+            self.entry.clone(),
+        ))
+    }
+
+    /// the directory that holds the entry and the directories above it, as far as a recursive walk
+    /// from one of them comes down to the entry: within the depth limit and never across a mount.
+    /// an error ends the list early, which only means that fewer directories are known to hold it.
+    #[allow(clippy::unnecessary_cast)]
+    pub(crate) fn directories_above(&self) -> Vec<(u64, u64)> {
+        let mut found = Vec::new();
+        let Ok(start) = fstat(&self.dir) else {
+            return found;
+        };
+        #[cfg(target_os = "linux")]
+        let mount = super::at::mount_id(&self.dir).ok().flatten();
+        let mut identity = (start.st_dev as u64, start.st_ino as u64);
+        let mut owned: Option<File> = None;
+        // the entry is one level below the first directory, so the last one listed is still within
+        // the depth limit of a walk from it.
+        for _ in 1..super::MAX_DEPTH {
+            found.push(identity);
+            let dir = owned.as_ref().unwrap_or(&self.dir);
+            let Ok(parent) = crate::platform::unix::open_parent(dir) else {
+                break;
+            };
+            let Ok(st) = fstat(&parent) else {
+                break;
+            };
+            let next = (st.st_dev as u64, st.st_ino as u64);
+            // the root is its own parent; another device is another filesystem.
+            if next == identity || st.st_dev != start.st_dev {
+                break;
+            }
+            // a bind mount keeps the device, so its mount id tells it apart.
+            #[cfg(target_os = "linux")]
+            if super::at::mount_id(&parent).ok().flatten() != mount {
+                break;
+            }
+            identity = next;
+            owned = Some(parent);
+        }
+        found
     }
 
     pub fn check(&self, recursive: bool, allow_protected: bool) -> io::Result<()> {

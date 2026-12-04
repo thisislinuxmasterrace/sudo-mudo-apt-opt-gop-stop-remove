@@ -42,6 +42,11 @@ pub(super) fn erase_file_at(
         Mode::S_IWUSR
     };
     let hidden = hide_entry(parent, name, st, shown)?;
+    // a second signal or a kill from here on leaves the file under this name, so the quit line names
+    // it until the file has its name back or is gone.
+    let _named = crate::progress::hidden_name(&crate::ui::shown(&shown.with_file_name(
+        <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(hidden.to_bytes()),
+    )));
     let access = if opts.read_back {
         OFlag::O_RDWR
     } else {

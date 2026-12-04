@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use crate::log::Done;
 use crate::ui::glyph::Glyphs;
 use crate::ui::stream::{Output, Stream};
+#[cfg(unix)]
+pub(crate) use quit::hidden_name;
 #[cfg(all(test, unix))]
 pub(crate) use quit::quit_line;
 pub(crate) use quit::write_quit_line;

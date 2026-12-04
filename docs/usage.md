@@ -301,7 +301,7 @@ during an erase, the first ctrl+c, sigterm or sighup (a closing terminal) stops 
 - a signal before anything in the first path is changed ends with `nothing was erased` and exit code 3. on unix this includes the hard-link listing of a tree.
 - closing the console window on windows waits up to four seconds for this stop.
 
-a second signal prints `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits at once with code 130. it does not restore the name, so a file can stay under its hidden name. a kill or a power loss has the same result, and a directory can be left partly erased under its original name.
+a second signal prints `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits at once with code 130. it does not restore the name, so a file can stay under its hidden name. on linux and macos, while a file is being written, the line names it instead: `quit at once: the file being written may stay partly overwritten as /data/.34b8d0abee89a9e2`. to finish, erase that path (`sudo mudo apt opt gop stop remove /data/.34b8d0abee89a9e2`), then run the first command again for the paths that were not reached; without a name in the line, `ls -a` shows the hidden file in its directory. a kill or a power loss has the same result, and a directory can be left partly erased under its original name.
 
 ## locked files on windows
 

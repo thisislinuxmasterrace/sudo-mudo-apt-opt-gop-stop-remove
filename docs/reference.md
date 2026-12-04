@@ -504,7 +504,7 @@ progress goes to stderr. it never changes what is erased or the exit code.
 - after the result, `still there:` names the copies the erase left (see [usage](usage.md#reading-the-screen)).
 - a run with failed entries prints one `error:` per entry, and then, instead of the result, `not finished: erased 1,286 of 1,291 entries; kept 1 file and the 4 directories that hold it`. the total counts every entry the run met, refused fifos, sockets and devices included, so the erased and kept counts add up to it. `help: the disk reported an i/o error; check its health first` follows when the disk reported one.
 - the first signal during the work blanks the bar for good and prints `stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)` (for a fill: `the temporary files are removed`; for a device: `the device stays partly overwritten`). then come `interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly overwritten and is kept; the rest is untouched` and `help: run the same command again to erase the rest`. between two targets it says `<path> and the paths after it are untouched`. a signal before the first change prints `nothing was erased` instead (exit code 3).
-- a second signal writes `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits with 130.
+- a second signal writes `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits with 130. on linux and macos, while a file is being written under its hidden name, the line ends with that path instead: `... partly overwritten as <dir>/.<hidden name>`.
 
 ## card layout
 

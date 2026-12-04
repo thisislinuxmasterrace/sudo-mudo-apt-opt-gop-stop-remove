@@ -168,13 +168,27 @@ mod interrupt {
 
         assert!(matches!(run.code, Some(4 | 130)), "stderr:\n{}", run.stderr);
         assert_eq!(run.entries.len(), 1);
-        // the exit at once ends with its fixed line, written from the signal handler.
+        // the exit at once ends with the line the signal handler writes. once the file is under its
+        // hidden name, the line names it, and that is the name the file keeps.
         if run.code == Some(130) {
-            assert!(
-                run.stderr.ends_with("quit at once: the file being written may stay partly overwritten under a hidden name in its directory\n"),
-                "{}",
-                run.stderr
-            );
+            const NAMED: &str =
+                "quit at once: the file being written may stay partly overwritten as ";
+            let last = run.stderr.lines().last().unwrap_or_default();
+            match last.strip_prefix(NAMED) {
+                Some(path) => assert_eq!(
+                    std::path::Path::new(path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned()),
+                    run.entries.first().cloned(),
+                    "{}",
+                    run.stderr
+                ),
+                None => assert!(
+                    run.stderr.ends_with("quit at once: the file being written may stay partly overwritten under a hidden name in its directory\n"),
+                    "{}",
+                    run.stderr
+                ),
+            }
         }
     }
 

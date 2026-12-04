@@ -508,7 +508,7 @@ progress goes to stderr. it never changes what is erased or the exit code.
 
 ## card layout
 
-the [card](usage.md#reading-the-screen) is built so that the confirmation question fits on an 80 by 24 terminal. each part has a limit. what does not fit is counted in an `and N more` line, which ends in `(? lists them)` at the question or `(-v lists them)` in a dry run or with `-y`:
+the [card](usage.md#reading-the-screen) is built so that the confirmation question fits on an 80 by 24 terminal. each part has a limit. what does not fit is counted in an `and N more` line, which ends in `(? lists them)` at the question, `(-v lists them)` in a dry run or with `-y`, and `(listed below)` with `-v`:
 
 ```
     and 1 more (-v lists them)

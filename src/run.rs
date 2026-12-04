@@ -216,7 +216,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         let lines = if card.nothing_to_erase() {
             card.nothing_to_erase_lines()
         } else {
-            let mut lines = card.lines(Mode::NoQuestion);
+            let mut lines = card.lines(Mode::or_detailed(Mode::NoQuestion, cli.verbose));
             if cli.verbose {
                 lines.push(Line::Blank);
                 lines.extend(card.depth());

@@ -16,7 +16,7 @@ pub(super) fn print_dry_run(card: &Card<'_>, verbose: bool) {
         print_lines(Stream::Stdout, &card.nothing_to_erase_lines());
         return;
     }
-    let mut lines = card.lines(Mode::NoQuestion);
+    let mut lines = card.lines(Mode::or_detailed(Mode::NoQuestion, verbose));
     if verbose {
         lines.push(Line::Blank);
         lines.extend(card.depth());

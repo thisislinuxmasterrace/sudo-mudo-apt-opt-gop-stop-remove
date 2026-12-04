@@ -73,7 +73,7 @@ pub(crate) fn typed(
 /// count only `y` or `yes` confirms; a typed one gets one try.
 pub(crate) fn confirm_card(card: &Card<'_>, verbose: bool) -> Result<(), NotConfirmed> {
     ask_card(
-        card.lines(Mode::Question),
+        card.lines(Mode::or_detailed(Mode::Question, verbose)),
         &|| card.depth(),
         &card.question(),
         verbose,

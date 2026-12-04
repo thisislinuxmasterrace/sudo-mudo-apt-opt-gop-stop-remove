@@ -41,6 +41,15 @@ fn hard_links_say_whether_their_other_names_are_erased_with_the_tree() {
         hard_link_fact(TargetKind::Dir, &outside),
         "    · 1 file has other names outside this tree (hard links), emptied too"
     );
+    // under root without the override the erase keeps such a file, and the row says so.
+    let refused = Summary {
+        coverage_limited: true,
+        ..outside
+    };
+    assert_eq!(
+        hard_link_fact(TargetKind::Dir, &refused),
+        "    · 1 file has other names outside this tree (hard links): kept without --i-know-what-i-am-doing"
+    );
     let file = Summary {
         files: 1,
         hard_linked: 1,

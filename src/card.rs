@@ -55,13 +55,21 @@ pub(crate) enum Mode {
     Question,
     /// a dry run or `-y`: `-v` lists everything.
     NoQuestion,
+    /// `-v` was given: the details under the card list everything.
+    Detailed,
 }
 
 impl Mode {
+    /// `Detailed` under `-v`, otherwise `plain`.
+    pub(crate) fn or_detailed(plain: Self, verbose: bool) -> Self {
+        if verbose { Self::Detailed } else { plain }
+    }
+
     fn hint(self) -> &'static str {
         match self {
             Self::Question => "? lists them",
             Self::NoQuestion => "-v lists them",
+            Self::Detailed => "listed below",
         }
     }
 }
@@ -183,6 +191,12 @@ impl Target<'_> {
             format!(
                 "{} other names inside this tree (hard links)",
                 files(summary.hard_linked)
+            )
+        } else if summary.coverage_limited {
+            // under root without the override the erase keeps such a file (`hard_link_rule`).
+            format!(
+                "{} other names outside this tree (hard links): kept without --i-know-what-i-am-doing",
+                files(outside)
             )
         } else {
             format!(

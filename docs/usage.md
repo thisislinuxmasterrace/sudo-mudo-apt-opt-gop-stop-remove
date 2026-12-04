@@ -111,7 +111,7 @@ from the top:
    - when `--exclude` kept directories, entries are counted instead: `erased 3 of 4 entries; 1 directory kept because of --exclude`.
    - when some entries failed: `not finished:` and the counts, such as `not finished: erased 0 of 2 entries; kept 1 entry and the directory that holds it`.
 
-the card is kept short so that it and the question fit on an 80 by 24 terminal. what does not fit becomes `and N more (? lists them)` at the question, or `(-v lists them)` in a dry run or with `-y`. paths and commands are never cut. the limit of each part is in [card layout](reference.md#card-layout).
+the card is kept short so that it and the question fit on an 80 by 24 terminal. what does not fit becomes `and N more (? lists them)` at the question, or `(-v lists them)` in a dry run or with `-y`; with `-v` the details follow, so it says `(listed below)`. paths and commands are never cut. the limit of each part is in [card layout](reference.md#card-layout).
 
 ### details
 

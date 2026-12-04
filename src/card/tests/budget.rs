@@ -54,6 +54,12 @@ fn many_targets_are_counted_and_their_verdicts_grouped() {
         unwrapped.contains(", ext4 (5 paths), and 1 more (-v lists them)\n"),
         "{unwrapped}"
     );
+    // under -v the details follow the card, so the hint points there.
+    let detailed = text(&card, Mode::Detailed, None);
+    assert!(
+        detailed.contains("  and 3 more (listed below)\n"),
+        "{detailed}"
+    );
     assert_eq!(card.question().text, "erase 6 files (60 bytes)? [y/N/?]");
     // the depth view lists every target and every verdict.
     let depth = render(&card.depth(), &output(None));

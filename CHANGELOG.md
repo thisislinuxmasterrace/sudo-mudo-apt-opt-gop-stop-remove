@@ -4,9 +4,7 @@ all notable changes are listed here. the format follows [keep a changelog](https
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-04
-
-0.3.0 was never released, so this section lists every change since 0.2.1. the interface is new: scripts written for 0.2.1 need the changes under "upgrading from 0.2.1". nothing needs a data migration.
+0.3.0 and 0.4.0 were never released, so this section lists every change since 0.2.1. the interface is new: scripts written for 0.2.1 need the changes under "upgrading from 0.2.1". nothing needs a data migration.
 
 ### upgrading from 0.2.1
 
@@ -21,7 +19,7 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - exit codes have one meaning each: 1 stopped with nothing changed, 2 bad usage, 3 not confirmed with nothing changed, 4 not finished with something changed; 5 and 6 come only from `check`. a device run without a terminal is now 2 instead of 3, a free-space fill that wrote nothing 1 instead of 4, and a signal at the question 3 instead of ending the process.
 - `--json` no longer needs `--dry-run` and prints one document with `schema_version: 2` for every outcome except `--help` and exit code 130, devices included; the 0.2.1 dry-run object is gone.
 - `--log` records have `schema_version: 2`; docs/reference.md says how a reader of version 1 moves to it.
-- messages start with `error:`, `warning:`, `note:` or `help:` instead of `mudo:`, and `--version` prints `sudo mudo apt opt gop stop remove 0.4.0` instead of `mudo <version>`.
+- messages start with `error:`, `warning:`, `note:` or `help:` instead of `mudo:`, and `--version` prints `sudo mudo apt opt gop stop remove 0.5.0` instead of `mudo <version>`.
 - an empty `NO_COLOR` no longer turns color off; `--color never` does.
 
 ### added
@@ -58,16 +56,16 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - a snapshot query that times out or prints more than 64 kib is a check that could not run (`could_not_check`). a tool that keeps printing is stopped at the limit instead of at its timeout.
 - windows: a declined lock-holder or reboot-deletion question stops the run like an interrupt. the file is kept, nothing after it is touched, and the exit code is 3 when nothing was changed yet, otherwise 4. an interrupt before anything is changed ends with 3 also after the erase has started.
 - every file, tree, device and free-space erase writes one pass of random data. `-v` prints `pass 1/1: random`.
-- `-n` is now `--dry-run`, and `-n` with `-y` is a dry run without an error. in `-n 3 file`, `3` is a path now: when it does not exist, the error adds `note: -n now means --dry-run; --passes was removed in 0.4`. the note also follows the errors for `-n 3 /dev/sdb` (devices mixed with files) and the extra argument of `free-space -n 3 <dir>`.
+- `-n` is now `--dry-run`, and `-n` with `-y` is a dry run without an error. in `-n 3 file`, `3` is a path now: when it does not exist, the error adds `note: -n now means --dry-run; --passes was removed in 0.5`. the note also follows the errors for `-n 3 /dev/sdb` (devices mixed with files) and the extra argument of `free-space -n 3 <dir>`.
 - `-f`/`--force` is now `-y`/`--yes`; `-f` and `--force` still work, and `--help` shows them as `same as -y`. it skips the question, never a refusal. messages that named `-f` and `--dry-run` name `-y` and `-n`.
-- `--verify` is now `--read-back`: it reads the bytes back, it does not prove that old copies are gone. a mismatch reads `read-back found different bytes`. `--verify` stops with exit code 2, `error: --verify was renamed in 0.4` and `help: --read-back`.
+- `--verify` is now `--read-back`: it reads the bytes back, it does not prove that old copies are gone. a mismatch reads `read-back found different bytes`. `--verify` stops with exit code 2, `error: --verify was renamed in 0.5` and `help: --read-back`.
 - the question names the action and its size, `erase 1 file (2.1 mib)? [y/N/?]`, and says `anyway` when a copy tied to a target was found (git, an editor backup, a sync folder, cloud placeholders); snapshots and the verdict never do. above 1000 entries or 10 gib for the whole run, with or without `-r`, it asks for the name of the one target or, with several targets, the entry count of the run (commas optional), one try, compared in unicode normalization form c and on windows without case. the separate `continue?` question is gone.
 - the confirmation names three targets and counts the rest (`and N more (? lists them)`) instead of listing twenty.
 - `-y` prints the card, then erases. every run counts the trees, also with `-y`. `-q -y` prints no card.
 - the general note `overwriting is best effort ... see --explain`, the storage and placeholder warnings and the `--read-back` note before an erase are gone: the card's verdict, copies and `not checked:` say it for these paths, and `--help` keeps the rest. `note: --log is not written by --dry-run` is the card line `--log is not written in a dry run`.
 - the refusals of a file or tree erase use the `error:` / `note:` / `help:` shape, name the target by its absolute path and end with `nothing was erased`: `/etc is a protected system path` with `help: add --i-know-what-i-am-doing to erase it anyway`, `<path> is a directory` with the command with `-r`, `/ is a filesystem root`, `<path> has N other names (hard links)`, `<path> is a mount point (another filesystem starts here)` with the free-space command. the json `errors[].message` and `help` of these refusals follow. other erase errors print `error:` instead of the program name.
 - `nothing was erased` and the other lines after a question are printed without color, and every question is bold.
-- `free-space` (before 0.4 `--wipe-free`) shows a card like an erase: the directory and its free space, the filesystem and where it lives with the blocks reserved for root, that the volume stays full, the snapshots that hold blocks, the verdict about the fill by the same levels (`the fill writes free blocks in place`, `the fill may miss old blocks: ssd keeps spare blocks it does not expose`, `the fill will not reach old blocks: apfs is copy-on-write`, `cannot tell if the fill reaches old blocks`) and `not checked:`. the question is `erase the free space of <dir> (<size>)? [y/N/?]`; `?` and `-v` add the details: what the fill reaches on that volume and what to do about the rest. the storage and flash warnings and the `summary` and `risks` sections of the free-space run are gone. it takes `-n`, `-y`, `-v`, `-q`, `--json`, `--log` and `--color`; an option of erasing paths (`-r`, `--exclude`, `--files-from`, `-0`, `--read-back`, `--i-know-what-i-am-doing`, `--kill-holders`) is exit code 2, so protected locations stay refused. a fill that wrote nothing ends with exit code 1, nothing changed, instead of 4.
+- `free-space` (before 0.5 `--wipe-free`) shows a card like an erase: the directory and its free space, the filesystem and where it lives with the blocks reserved for root, that the volume stays full, the snapshots that hold blocks, the verdict about the fill by the same levels (`the fill writes free blocks in place`, `the fill may miss old blocks: ssd keeps spare blocks it does not expose`, `the fill will not reach old blocks: apfs is copy-on-write`, `cannot tell if the fill reaches old blocks`) and `not checked:`. the question is `erase the free space of <dir> (<size>)? [y/N/?]`; `?` and `-v` add the details: what the fill reaches on that volume and what to do about the rest. the storage and flash warnings and the `summary` and `risks` sections of the free-space run are gone. it takes `-n`, `-y`, `-v`, `-q`, `--json`, `--log` and `--color`; an option of erasing paths (`-r`, `--exclude`, `--files-from`, `-0`, `--read-back`, `--i-know-what-i-am-doing`, `--kill-holders`) is exit code 2, so protected locations stay refused. a fill that wrote nothing ends with exit code 1, nothing changed, instead of 4.
 - linux device runs show a card before the typed path: the device, its model, serial and partitions, the verdict about overwriting in place, and the other ways to erase a whole disk (nwipe or a booted shredos, the drive's own sanitize, format or security erase for nvme and sata ssds, named with read-only commands to check support), that blkdiscard and trim are not an erase, and `not checked:`. `?` and `-v` add the details. nothing but the overwrite is run. the refusals use the `error:` / `note:` / `help:` shape and end with `nothing was erased`, and `--json` prints the document with `mode: "device"` (it was exit code 1). on macos and windows a device path names that system's own way to erase a drive.
 - one progress bar for the whole erase, fill or device write on a terminal, after a spinner while the targets and copies are checked; without a terminal a run longer than ten seconds prints a `progress:` line at each tenth. the run ends with one result line (`erased 1 directory (1,291 entries, 2.3 gib) in 11 s`, or `not finished: ...` with what was kept); windows says `erased` instead of `processed`. the first signal prints `stopping:` and what happens to the current file, then `interrupted:` with what was erased and kept; a second signal prints `quit at once: ...` and exits with 130.
 - the program names itself `sudo mudo apt opt gop stop remove` in `--version`, usage lines, `help:` commands and the man page's footer; the executable is still `mudo`. messages start with `error:`, `warning:`, `note:` or `help:` instead of `mudo:`. a wrong command word gets `all five words are required, in this order`.
@@ -85,10 +83,10 @@ all notable changes are listed here. the format follows [keep a changelog](https
 
 ### removed
 
-- `--explain`: every card shows the verdict and the copies, and `-n -v` gives the details. it stays hidden and stops with exit code 2, `error: --explain was removed in 0.4: every preview shows the verdict and copies` and `help: sudo mudo apt opt gop stop remove -n -v <paths>`.
+- `--explain`: every card shows the verdict and the copies, and `-n -v` gives the details. it stays hidden and stops with exit code 2, `error: --explain was removed in 0.5: every preview shows the verdict and copies` and `help: sudo mudo apt opt gop stop remove -n -v <paths>`.
 - the `--log` records of schema version 1 (one record per object with `passes`, `result` `ok` or `error`, a `detail` text, `verdict` `weak` or `cosmetic`, `reasons` and per-entry `facts`); docs/reference.md says how a reader moves to version 2.
 - `--passes` and `--zero`: one pass of random data is written, and more passes reach nothing it misses. both stay hidden and stop with exit code 2 (json error code `removed_option`) before any path is checked, so a removed option with a missing path is 2, not 1.
-- `--wipe-free`: the `free-space` mode word replaces it. it stays hidden and stops with exit code 2, `error: --wipe-free was replaced in 0.4` and `help: sudo mudo apt opt gop stop remove free-space <dir>`.
+- `--wipe-free`: the `free-space` mode word replaces it. it stays hidden and stops with exit code 2, `error: --wipe-free was replaced in 0.5` and `help: sudo mudo apt opt gop stop remove free-space <dir>`.
 
 ### fixed
 
@@ -194,8 +192,7 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - sighup stops an erase like ctrl+c and sigterm.
 - release archives with a man page and shell completions, and packaging for npm, homebrew and scoop.
 
-[Unreleased]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.2.1...v0.4.0
+[Unreleased]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/releases/tag/v0.1.0

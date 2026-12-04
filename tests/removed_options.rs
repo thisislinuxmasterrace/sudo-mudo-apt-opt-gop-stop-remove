@@ -1,4 +1,4 @@
-// the options that 0.4 removed or renamed, and the new names: messages, exit codes and the order of
+// the options that 0.5 removed or renamed, and the new names: messages, exit codes and the order of
 // the checks.
 // run in the vm only (tests erase files): cargo test --locked --test removed_options
 mod common;
@@ -8,13 +8,13 @@ use std::process::Output;
 use common::*;
 use serde_json::Value;
 
-const PASSES: &str = "error: --passes was removed in 0.4\n  \
+const PASSES: &str = "error: --passes was removed in 0.5\n  \
                       note: one pass of random data is written; more passes reach nothing it misses\n";
-const ZERO: &str = "error: --zero was removed in 0.4\n  note: the final bytes are random\n";
-const VERIFY: &str = "error: --verify was renamed in 0.4\n  help: --read-back\n";
-const EXPLAIN: &str = "error: --explain was removed in 0.4: every preview shows the verdict and copies\n  \
+const ZERO: &str = "error: --zero was removed in 0.5\n  note: the final bytes are random\n";
+const VERIFY: &str = "error: --verify was renamed in 0.5\n  help: --read-back\n";
+const EXPLAIN: &str = "error: --explain was removed in 0.5: every preview shows the verdict and copies\n  \
                        help: sudo mudo apt opt gop stop remove -n -v <paths>\n";
-const N_NOTE: &str = "  note: -n now means --dry-run; --passes was removed in 0.4\n";
+const N_NOTE: &str = "  note: -n now means --dry-run; --passes was removed in 0.5\n";
 
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
@@ -90,16 +90,16 @@ fn after_the_end_of_the_options_a_removed_name_is_a_path() {
 #[test]
 fn the_json_document_names_the_removed_option() {
     for (flag, message, help) in [
-        ("--passes", "--passes was removed in 0.4", Value::Null),
-        ("--zero", "--zero was removed in 0.4", Value::Null),
+        ("--passes", "--passes was removed in 0.5", Value::Null),
+        ("--zero", "--zero was removed in 0.5", Value::Null),
         (
             "--verify",
-            "--verify was renamed in 0.4",
+            "--verify was renamed in 0.5",
             Value::from("--read-back"),
         ),
         (
             "--explain",
-            "--explain was removed in 0.4: every preview shows the verdict and copies",
+            "--explain was removed in 0.5: every preview shows the verdict and copies",
             Value::from("sudo mudo apt opt gop stop remove -n -v <paths>"),
         ),
     ] {

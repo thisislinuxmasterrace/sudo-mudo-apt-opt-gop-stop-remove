@@ -66,7 +66,7 @@ fn wipe_free_is_replaced_by_the_free_space_mode() {
     assert_exit(&out, 2);
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "error: --wipe-free was replaced in 0.4\n  help: sudo mudo apt opt gop stop remove free-space <dir>\n"
+        "error: --wipe-free was replaced in 0.5\n  help: sudo mudo apt opt gop stop remove free-space <dir>\n"
     );
     assert!(file.exists());
 }

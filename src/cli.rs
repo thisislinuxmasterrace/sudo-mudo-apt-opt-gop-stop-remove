@@ -16,7 +16,7 @@ pub use removed::Removed;
 use removed::{extra_value, number_after_n, removed_in};
 
 /// the note for an error caused by the number after `-n`.
-pub const N_NOTE: &str = "-n now means --dry-run; --passes was removed in 0.4";
+pub const N_NOTE: &str = "-n now means --dry-run; --passes was removed in 0.5";
 
 /// the program's name in `--version`, the man page and the prefix of every diagnostic.
 pub const NAME: &str = "sudo mudo apt opt gop stop remove";
@@ -108,7 +108,7 @@ pub struct Cli {
 
     /// show the same screen as the question; change nothing
     ///
-    /// wins over -y without an error. -n counted passes before 0.4: a number after it is now a path.
+    /// wins over -y without an error. -n counted passes before 0.5: a number after it is now a path.
     #[arg(short = 'n', long, help_heading = "look first")]
     pub dry_run: bool,
 
@@ -179,7 +179,7 @@ pub struct Cli {
     )]
     pub color: ColorWhen,
 
-    /// the number right after `-n`, which counted passes before 0.4 and is now a path. a refusal of
+    /// the number right after `-n`, which counted passes before 0.5 and is now a path. a refusal of
     /// that path as missing says why.
     #[arg(skip)]
     pub number_after_n: Option<PathBuf>,
@@ -266,7 +266,7 @@ pub fn command() -> Command {
 pub enum Stop {
     /// the five words are missing or out of order.
     WrongWords,
-    /// an option that was removed or renamed in 0.4.
+    /// an option that was removed or renamed in 0.5.
     Removed(Removed),
     /// an option of erasing paths given to `free-space`, as written.
     EraseOnly(String),
@@ -276,7 +276,7 @@ pub enum Stop {
     JoinedMode(String),
     /// a `--files-from` file given to `check`: only stdin is read.
     CheckListFile,
-    /// the `vault` mode, reserved and not part of 0.4.
+    /// the `vault` mode, reserved and not part of 0.5.
     Vault,
     /// clap's own answer: an argument error, help or version. `n_note` is set when the error is a
     /// conflict with the paths and one of them is the number after `-n`. `help` is the help
@@ -416,7 +416,7 @@ pub const CHECK_LIST_FILE_NOTE: &str =
     "a list file would be read with root rights, and lines that are no paths are printed";
 
 /// the line for the reserved `vault` mode.
-pub const VAULT: &str = "vault is planned and not part of 0.4";
+pub const VAULT: &str = "vault is planned and not part of 0.5";
 
 /// the line for a wrong or missing word.
 pub const WRONG_WORDS: &str = "all five words are required, in this order";

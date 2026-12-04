@@ -1,4 +1,4 @@
-//! the options of 0.2 that 0.4 removed or renamed, and the number after `-n` that once meant
+//! the options of 0.2 that 0.5 removed or renamed, and the number after `-n` that once meant
 //! passes. both are looked for before clap parses.
 
 use std::ffi::{OsStr, OsString};
@@ -19,13 +19,13 @@ impl Removed {
     /// the error line, without its `error:` label.
     pub fn what(self) -> &'static str {
         match self {
-            Self::Passes => "--passes was removed in 0.4",
-            Self::Zero => "--zero was removed in 0.4",
-            Self::Verify => "--verify was renamed in 0.4",
+            Self::Passes => "--passes was removed in 0.5",
+            Self::Zero => "--zero was removed in 0.5",
+            Self::Verify => "--verify was renamed in 0.5",
             Self::Explain => {
-                "--explain was removed in 0.4: every preview shows the verdict and copies"
+                "--explain was removed in 0.5: every preview shows the verdict and copies"
             }
-            Self::WipeFree => "--wipe-free was replaced in 0.4",
+            Self::WipeFree => "--wipe-free was replaced in 0.5",
         }
     }
 
@@ -71,7 +71,7 @@ pub(super) fn removed_in(args: &[OsString]) -> Option<Removed> {
 }
 
 /// the argument after `-n`, or after a group of short flags that ends with it, when it is all
-/// digits: `-n 3 file` meant three passes before 0.4.
+/// digits: `-n 3 file` meant three passes before 0.5.
 pub(super) fn number_after_n(args: &[OsString]) -> Option<PathBuf> {
     let options = args
         .iter()

@@ -52,18 +52,18 @@ fn removed_options_are_found_before_the_end_of_the_options() {
 
 #[test]
 fn removed_options_have_the_migration_messages() {
-    assert_eq!(Removed::Passes.what(), "--passes was removed in 0.4");
+    assert_eq!(Removed::Passes.what(), "--passes was removed in 0.5");
     assert_eq!(
         Removed::Passes.note(),
         Some("one pass of random data is written; more passes reach nothing it misses")
     );
     assert_eq!(Removed::Passes.help(), None);
-    assert_eq!(Removed::Zero.what(), "--zero was removed in 0.4");
+    assert_eq!(Removed::Zero.what(), "--zero was removed in 0.5");
     assert_eq!(Removed::Zero.note(), Some("the final bytes are random"));
-    assert_eq!(Removed::Verify.what(), "--verify was renamed in 0.4");
+    assert_eq!(Removed::Verify.what(), "--verify was renamed in 0.5");
     assert_eq!(Removed::Verify.note(), None);
     assert_eq!(Removed::Verify.help(), Some("--read-back"));
-    assert_eq!(Removed::WipeFree.what(), "--wipe-free was replaced in 0.4");
+    assert_eq!(Removed::WipeFree.what(), "--wipe-free was replaced in 0.5");
     assert_eq!(
         Removed::WipeFree.help(),
         Some("sudo mudo apt opt gop stop remove free-space <dir>")

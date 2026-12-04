@@ -76,7 +76,7 @@ fn bad_link(path: &Path, link: &BadLink) -> Error {
 pub(crate) fn refuse_paths(refused: &PathsRefused, cli: &Cli, paths: &[PathBuf]) -> ExitCode {
     document::set_mode(document::Mode::Device, cli.dry_run);
     let PathsRefused::Link(path, link) = refused else {
-        // `-n 3 /dev/sdb` meant three passes over the device before 0.4; now `3` is a path.
+        // `-n 3 /dev/sdb` meant three passes over the device before 0.5; now `3` is a path.
         let n_note = cli.number_after_n.as_deref().is_some_and(|number| {
             paths.iter().any(|path| path == number)
                 && std::fs::symlink_metadata(number)

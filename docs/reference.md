@@ -73,7 +73,7 @@ these combinations are refused with exit code 2 before any path is looked at:
 | an option that erases, skips a question or records an erase given to `check` (`-y`, `-f`, `-n`, `--log`, `--read-back`, `--i-know-what-i-am-doing`, `--kill-holders`) | `error: <flag> does not work with check, which erases nothing`, such as `error: -y does not work with check, which erases nothing` |
 | a `--files-from` file given to `check`, which reads a list only from stdin | `error: check reads --files-from only from stdin (--files-from -)` |
 | a mode name run together with more words in one argument, such as `'check x'`. this keeps a sudoers rule for `check` from leading to an erase ([check](check.md#running-check-without-a-password)) | `error: 'check x' is one argument: a mode word must be an argument of its own` |
-| the reserved word `vault` | `error: vault is planned and not part of 0.4` |
+| the reserved word `vault` | `error: vault is planned and not part of 0.5` |
 | a run that would ask its question (no `-y`, no `-n`) while stdin or stderr is not a terminal | `error: cannot ask the question: stdin or stderr is not a terminal` |
 
 ## exit codes
@@ -169,7 +169,7 @@ sudo mudo apt opt gop stop remove -n --json /home/ann/proj/.env
 
 ```json
 {
-  "schema_version": 2, "tool_version": "0.4.0", "mode": "erase", "dry_run": true,
+  "schema_version": 2, "tool_version": "0.5.0", "mode": "erase", "dry_run": true,
   "outcome": "previewed", "exit_code": 0,
   "targets": [{
     "path": "/home/ann/proj/.env", "kind": "file",
@@ -392,7 +392,7 @@ a `CloudStorage` or `Mobile Documents` folder counts only inside a folder named 
 codes may be added; treat an unknown one like `io`.
 
 ```json
-{"schema_version":2,"tool_version":"0.4.0","mode":"erase","dry_run":false,"outcome":"refused","exit_code":1,"targets":[],"totals":null,"errors":[{"code":"protected_path","path":"/etc","message":"/etc is a protected system path","help":"add --i-know-what-i-am-doing to erase it anyway"}]}
+{"schema_version":2,"tool_version":"0.5.0","mode":"erase","dry_run":false,"outcome":"refused","exit_code":1,"targets":[],"totals":null,"errors":[{"code":"protected_path","path":"/etc","message":"/etc is a protected system path","help":"add --i-know-what-i-am-doing to erase it anyway"}]}
 ```
 
 the refusals of a file or tree follow the `error:` / `note:` / `help:` shape on stderr, name the target by its absolute path and end with `nothing was erased`. `message` is the `error:` line and `help` the `help:` line:
@@ -420,7 +420,7 @@ each record has a `type`:
 a log without `end` belongs to a process that was killed (exit code 130 included) or crashed, or whose log could not be written to the end.
 
 ```json
-{"schema_version":2,"type":"start","time":"2026-12-01T10:00:00Z","run_id":"5f0c9a2e4b7d41c8a3e6f0b1d2c3e4f5","tool_version":"0.4.0","mode":"erase","read_back":true,"paths":["/home/ann/keys"]}
+{"schema_version":2,"type":"start","time":"2026-12-01T10:00:00Z","run_id":"5f0c9a2e4b7d41c8a3e6f0b1d2c3e4f5","tool_version":"0.5.0","mode":"erase","read_back":true,"paths":["/home/ann/keys"]}
 {"schema_version":2,"type":"target","path":"/home/ann/keys","kind":"dir","counts":{…},"coverage":{…},"hard_linked":0,"verdict":{"level":"in_place","causes":["rotational"]},"facts":{…},"copies":[],"not_checked":["earlier_versions_in_free_space","backup_tools","swap"],"could_not_check":[]}
 {"schema_version":2,"type":"entry","time":"2026-12-01T10:00:00Z","path":"/home/ann/keys/id_old","kind":"file","size":411,"result":"erased","overwritten":true,"read_back":"match","detail":null}
 {"schema_version":2,"type":"entry","time":"2026-12-01T10:00:01Z","path":"/home/ann/keys","kind":"dir","size":0,"result":"removed","overwritten":false,"read_back":null,"detail":null}
@@ -602,19 +602,19 @@ this version changes some options and both machine formats. a script written for
 
 ### removed options
 
-these options are gone. they stay hidden through 0.4.x: each one ends the run with exit code 2 and json error code `removed_option`, before the paths are looked at, so a removed option with a missing path is exit code 2, not 1. when several are given, the first one's message is printed. after `--` the same words are paths.
+these options are gone. they stay hidden through 0.5.x: each one ends the run with exit code 2 and json error code `removed_option`, before the paths are looked at, so a removed option with a missing path is exit code 2, not 1. when several are given, the first one's message is printed. after `--` the same words are paths.
 
 | option | message | instead |
 | --- | --- | --- |
-| `--passes <N>` | `error: --passes was removed in 0.4` / `note: one pass of random data is written; more passes reach nothing it misses` | nothing: one pass is always written |
-| `--zero` | `error: --zero was removed in 0.4` / `note: the final bytes are random` | nothing |
-| `--verify` | `error: --verify was renamed in 0.4` / `help: --read-back` | `--read-back`. `check --verify` gets the `check` message, since check refuses `--read-back` too |
-| `--explain` | `error: --explain was removed in 0.4: every preview shows the verdict and copies` / `help: sudo mudo apt opt gop stop remove -n -v <paths>` | `-n -v`. the old `--explain --wipe-free`, which described the free space, is now `free-space -n -v` |
-| `--wipe-free` | `error: --wipe-free was replaced in 0.4` / `help: sudo mudo apt opt gop stop remove free-space <dir>` | the [free-space](free-space.md) mode |
+| `--passes <N>` | `error: --passes was removed in 0.5` / `note: one pass of random data is written; more passes reach nothing it misses` | nothing: one pass is always written |
+| `--zero` | `error: --zero was removed in 0.5` / `note: the final bytes are random` | nothing |
+| `--verify` | `error: --verify was renamed in 0.5` / `help: --read-back` | `--read-back`. `check --verify` gets the `check` message, since check refuses `--read-back` too |
+| `--explain` | `error: --explain was removed in 0.5: every preview shows the verdict and copies` / `help: sudo mudo apt opt gop stop remove -n -v <paths>` | `-n -v`. the old `--explain --wipe-free`, which described the free space, is now `free-space -n -v` |
+| `--wipe-free` | `error: --wipe-free was replaced in 0.5` / `help: sudo mudo apt opt gop stop remove free-space <dir>` | the [free-space](free-space.md) mode |
 
 ### -n now means --dry-run
 
-`-n` used to count passes. in `-n 3 file`, `3` is now a path. when no such path exists, the error adds `note: -n now means --dry-run; --passes was removed in 0.4`. the same note follows `devices cannot be mixed with files` for `-n 3 /dev/sdb`, and the extra-argument error of `free-space -n 3 <dir>`.
+`-n` used to count passes. in `-n 3 file`, `3` is now a path. when no such path exists, the error adds `note: -n now means --dry-run; --passes was removed in 0.5`. the same note follows `devices cannot be mixed with files` for `-n 3 /dev/sdb`, and the extra-argument error of `free-space -n 3 <dir>`.
 
 ### json output
 

@@ -283,7 +283,7 @@ fn usage(code: document::Code, message: &str) -> Result<(), ExitCode> {
     Err(ExitCode::from(EXIT_USAGE))
 }
 
-/// the error for an option that 0.4 removed or renamed: exit code 2, before any path is looked at.
+/// the error for an option that 0.5 removed or renamed: exit code 2, before any path is looked at.
 fn removed_option(removed: cli::Removed) -> ui::error::Error {
     let mut error = ui::error::Error::new(EXIT_USAGE, Message::text(removed.what()));
     if let Some(note) = removed.note() {
@@ -379,7 +379,7 @@ mod tests {
     fn a_removed_option_is_a_usage_error_with_its_note_or_new_name() {
         let passes = removed_option(cli::Removed::Passes);
         assert_eq!(passes.code, EXIT_USAGE);
-        assert_eq!(passes.what.to_string(), "--passes was removed in 0.4");
+        assert_eq!(passes.what.to_string(), "--passes was removed in 0.5");
         assert_eq!(
             passes.note.map(|note| note.to_string()).as_deref(),
             Some("one pass of random data is written; more passes reach nothing it misses")

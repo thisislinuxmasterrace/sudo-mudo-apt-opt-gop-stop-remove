@@ -259,8 +259,8 @@ impl Container {
     }
 
     /// what destroying the key does not reach: copies of the file, what was found where it lives,
-    /// header backups, old blocks and memory written to disk. hibernation and swap are not checked
-    /// in 0.4, so they are always named.
+    /// header backups, old blocks and memory written to disk. hibernation and swap are not checked,
+    /// so they are always named.
     fn luks_limits(&self) -> String {
         let name = self.path.as_deref().and_then(Path::file_name).map_or_else(
             || "the image".to_owned(),

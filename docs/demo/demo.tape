@@ -19,6 +19,7 @@ Set Padding 32
 Set Margin 32
 Set MarginFill "#3B4252"
 Set WindowBar Colorful
+Set WindowBarSize 60
 Set BorderRadius 20
 Set TypingSpeed 35ms
 Set Theme "nord"

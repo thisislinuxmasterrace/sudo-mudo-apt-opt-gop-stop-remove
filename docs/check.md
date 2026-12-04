@@ -1,18 +1,27 @@
 # check
 
-`check <path>...` looks for the copies of known kinds of each path, the way the card of an erase does, and erases nothing. it changes no file, asks no question and needs no terminal, so it fits a pre-commit hook or a ci job.
+a secret file rarely lives in one place. it may be committed to git, an editor may have left `.env~` next to it, or it may sit in a dropbox folder. erasing the file touches none of those copies. `check` tells you where else the file may live, and erases nothing.
+
+use it before erasing something sensitive, to see what else to clean up, and in a pre-commit hook or a ci job, to catch a secret that is about to leak. it changes no file, asks no question and needs no terminal.
 
 ```sh
+# where else do these files live?
 sudo mudo apt opt gop stop remove check .env config/prod.key
+
+# only editor backups, sync folders and cloud placeholders count; one line per finding
 sudo mudo apt opt gop stop remove check -q --fail-on editor_backup,sync,cloud .env
+
+# every .pem file below the current directory
 find . -name '*.pem' -print0 | sudo mudo apt opt gop stop remove check -q -0 --files-from -
 ```
 
-`check` is a mode only as the first word after `remove`. a file named `check` is written `./check` or put after `--`; when such a file exists in the current directory, the mode prints `note: ./check exists; to erase that file, write ./check`.
+`check` needs sudo like every other run of the tool (see [invocation](usage.md#invocation)). running as root also means it can look into directories that your user cannot read.
+
+`check` is a [mode](reference.md#flags): it counts only as the first word after `remove`. to erase a file named `check`, write `./check` or put it after `--`. when such a file exists in the current directory, `check` reminds you: `note: ./check exists; to erase that file, write ./check`.
 
 ## what it prints
 
-on stdout, per path: its absolute path and one line per copy, or the detectors that found none. snapshots of the volume and a repository that an erase of the path would take are not copies of the path, so their lines follow the line that none was found. then the run's `not checked:` line and one line with the result.
+for each path you name, `check` prints its absolute path and one line per copy it found. it looks for the same [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds) that the preview of an erase shows. when it finds none, it says so and names the checks that gave a full answer. then come one `not checked:` line, with places it did not look at, and one result line.
 
 ```
 /home/ann/proj/.env
@@ -24,42 +33,155 @@ not checked: other clones and forks, backup tools, swap
 found: copies of known kinds for 1 of 2 paths
 ```
 
-the other result lines are `none found: no copies of known kinds for 2 paths` and `not fully checked: git history (shallow clone); nothing else found`. when `--fail-on` leaves out one of `git`, `editor_backup`, `sync` or `cloud`, a copy of that kind is still listed under its path, so the result line speaks of `the kinds in --fail-on` instead: `none found: no copies of the kinds in --fail-on for 1 path`, `not fully checked: git history (shallow clone); no copies of the kinds in --fail-on found`.
+the result line is one of:
 
-- directories are always walked; `-r` is accepted and changes nothing. `--exclude` leaves entries out of the walk as it does for an erase, and they are counted in `not checked:`.
-- `-v` adds each copy's actions and commands, and the verdict about overwriting on the path's volume. the json document always has the verdict. the command for editor backups names the backups alone: the path that was checked stays.
-- `-q` prints one line per copy that counts, `<path>: <copy>`, then `not fully checked: ...` when that is the result, and always `not checked:` last. it is handy for `grep`; scripts should read `--json`.
-- snapshots are printed as `snapshots: ...` lines. the trash is listed only in the json document.
-- the whole work tree, or a tree that holds a repository's `.git` directory, is reported as `git: the repository <root> is part of this path; ...`: an erase would take its history, so it does not count.
-- every path must exist before anything is looked at: a missing one is exit code 1 and nothing is checked. nothing else is refused, since nothing is erased: protected paths, roots and mount points are looked at like any other path.
+| result line | meaning | exit code |
+| --- | --- | --- |
+| `found: copies of known kinds for 1 of 2 paths` | a copy that counts was found | 5 |
+| `none found: no copies of known kinds for 2 paths` | every check answered, and none found a copy that counts | 0 |
+| `not fully checked: git history (shallow clone); nothing else found` | nothing was found, but some check gave no full answer | 6 |
+
+which copies count is set by [`--fail-on`](#what-counts). a copy of a kind left out of `--fail-on` is still listed under its path, but it does not count. when `--fail-on` leaves out any of `git`, `editor_backup`, `sync` or `cloud`, the result line speaks of `the kinds in --fail-on` instead of `known kinds`. the same two paths with `--fail-on sync`:
+
+```
+/home/ann/proj/.env
+  git: tracked and in the history of /home/ann/proj; not seen on fetched remotes
+  editor backup: /home/ann/proj/.env~
+/home/ann/proj/config/prod.key
+  no copies of known kinds found (git, editor backups, sync)
+not checked: other clones and forks, backup tools, swap
+none found: no copies of the kinds in --fail-on for 2 paths
+```
+
+when a check gave no full answer, the line reads `not fully checked: git history (shallow clone); no copies of the kinds in --fail-on found`.
+
+some lines are notes about the path, not copies of it, so they never count toward exit code 5. when a path has no real copy, the `no copies of known kinds found` line comes first and the notes follow it:
+
+- a `git: could not check (...)` line when git gave no answer. it can make the result [not fully checked](#exit-codes).
+- snapshots of the whole volume, printed as `snapshots: ...` lines. they belong to a volume or subvolume, not to one file.
+- a repository that is part of the path you named. erasing the path would take the history with it, so it is not a copy left behind:
+
+  ```
+  /home/ann/proj
+    git: the repository /home/ann/proj is part of this path; erasing it takes the history, clones and remotes keep theirs
+    editor backup: /home/ann/proj/.env~
+  ```
+
+  this happens when the path is the whole work tree, or a tree that holds a repository's `.git` directory. the editor backup in the same sample does count.
+
+more about what is printed:
+
+- directories are always walked; `-r` is accepted and changes nothing. `--exclude` leaves entries out of the walk as it does for an erase, and `not checked:` counts them: `not checked: what --exclude keeps (1 entry), ...`.
+- the trash is listed only in the [`--json` output](#json).
+- every path must exist before anything is looked at. a missing path is exit code 1, and nothing is checked. nothing else is refused, since nothing is erased: protected paths, filesystem roots and mount points are looked at like any other path.
+
+### `-v`: what to do about each copy
+
+`-v` adds what to do about each copy, and the [verdict](guarantees-and-limits.md#the-verdict-line) about overwriting on the path's volume (the `--json` output always has the verdict):
+
+```
+/home/ann/proj/.env
+  git: tracked and in the history of /home/ann/proj; not seen on fetched remotes
+    → if it holds a secret and the repository was ever pushed or copied, rotate it
+  editor backup: /home/ann/proj/.env~
+    → to erase it:
+      sudo mudo apt opt gop stop remove '.env~'
+  ? cannot tell if overwrite reaches old blocks: / does not report its disk type
+not checked: other clones and forks, backup tools, swap
+found: copies of known kinds for 1 path
+```
+
+the suggested command for an editor backup erases only the backup, and the file you checked stays. the preview of an erase suggests a command that erases both (`sudo mudo apt opt gop stop remove .env '.env~'`). the tool only prints these commands and never runs them.
+
+### `-q`: one line per finding
+
+`-q` prints one line per copy that counts, as `<path>: <copy>`, then the `not fully checked:` line when that is the result, and always `not checked:` last. copies that do not count and the other result lines are left out:
+
+```
+/home/ann/proj/.env: git: tracked and in the history of /home/ann/proj; not seen on fetched remotes
+/home/ann/proj/.env: editor backup: /home/ann/proj/.env~
+not checked: other clones and forks, backup tools, swap
+```
+
+this is handy for `grep`. scripts should read [`--json`](#json) instead.
 
 ## what counts
 
-`--fail-on <kinds>` names the kinds that make `check` exit 5, comma-separated, with the json names of `copies[].kind`: `git`, `editor_backup`, `sync`, `cloud`, `snapshots`. the default is `git,editor_backup,sync,cloud`.
+`--fail-on <kinds>` names the kinds of copies that make `check` exit 5, separated by commas. the default is `git,editor_backup,sync,cloud`. the kinds, named as in `copies[].kind` of the [json](#json), are:
 
-- `git`: the file is tracked, staged or in the history of its repository, or a tree has files that are. being inside a work tree is not a finding.
-- `editor_backup`: a non-empty editor backup, swap or auto-save file next to a named file, or next to its file inside a walked tree. in a tree they are found from the directory listings the walk reads, with no further lookup; a backup name whose file is not in the same directory is not taken.
-- `sync`: the path is in a sync folder.
-- `cloud`: placeholders of a cloud provider (macos and windows).
-- `snapshots`: only when named. snapshots belong to a volume or subvolume, not to one file, so they would count on almost every mac.
+- `git`: the file is tracked, staged or in the history of its repository, or a tree you named has files that are. merely being inside a work tree is not a finding.
+- `editor_backup`: a non-empty backup, swap or auto-save file that an editor left next to a file you named (`name~`, `.name.swp`, `name.bak`, `#name#`, ...), or next to a file inside a tree you named. inside a tree, backups are found from the directory listings that the walk already reads, with no further lookup, so a backup whose file is not in the same directory is not reported.
+- `sync`: the path is in a sync folder. a sync folder is one that a client such as dropbox, onedrive, google drive, icloud drive, nextcloud or syncthing keeps in step with a server or with other devices. the provider keeps its own copies, old versions and trash.
+- `cloud` (macos and windows): the path holds [cloud placeholders](guarantees-and-limits.md#by-kind-of-storage), files whose contents live only with a cloud provider.
+- `snapshots`: counts only when you name it. [snapshots](guarantees-and-limits.md#by-kind-of-storage) belong to a whole volume or subvolume, not to one file, so they would count on almost every mac.
+
+finding no copies does not prove there are no others. the `not checked:` line names places that `check` did not look at.
 
 ## exit codes
 
+`check` has two exit codes of its own, 5 and 6. scripts and hooks should treat every code other than 0 as a failure, including codes they do not know.
+
 | code | when |
 | --- | --- |
-| 0 | every detector answered, and no copy of a named kind was found |
-| 5 | a copy of a named kind was found, also when some check gave no answer |
-| 6 | no such copy was found, but a check gave no full answer: git timed out, printed too much or could not read the repository (`git_unavailable`), a shallow clone, unreadable entries, or a snapshot probe without an answer. git counts only when `git` is named, a snapshot probe only when `snapshots` is |
-| 1 | a path does not exist, no sudo, or an unreadable `--files-from` list |
-| 2 | bad arguments, among them every option that erases or records an erase |
+| 0 | every check answered, and no copy of a kind in `--fail-on` was found |
+| 5 | a copy of a kind in `--fail-on` was found, even if some check gave no full answer |
+| 6 | no such copy was found, but a check gave no full answer (see below) |
+| 1 | a path does not exist, the tool was not run through sudo, or the `--files-from` list could not be read |
+| 2 | bad arguments, among them every option that erases or records an erase (see [what check refuses](#what-check-refuses)) |
 
-`-y`, `-f`, `-n`, `--log`, `--read-back`, `--i-know-what-i-am-doing` and `--kill-holders` are argument errors in `check` (`error: -y does not work with check, which erases nothing`), found before clap parses the rest; `--verify`, renamed to `--read-back`, is refused the same way. after `--` they are paths. sudoers joins the arguments with spaces before it matches them, and `*` matches spaces too, so a single argument `'check x'` would pass a rule for `... remove check *`: a first argument that is a mode word followed by whitespace is an argument error as well (`error: 'check x' is one argument: a mode word must be an argument of its own`). so a sudoers line for `check` never leads to an erase.
+a check gives no full answer, and the result is 6, when:
 
-`check` reads a list only from stdin, `--files-from -`, since there is no question to answer. a list file is an argument error (`error: check reads --files-from only from stdin (--files-from -)`): `check` runs as root, so it could read a file the user cannot, and it prints every line that is not an existing path. stdin is opened by the user's shell with the user's rights.
+- git is missing, timed out, printed too much or could not read the repository. this counts only when `git` is in `--fail-on`.
+- the repository is a shallow clone, so its older history is missing. this also counts only with `git`.
+- some entries could not be read. this counts whatever `--fail-on` names, since an unreadable entry may hide a copy of any kind.
+- a snapshot tool failed or gave no answer. this counts only when `snapshots` is in `--fail-on`.
+
+in the `--json` output these gaps are listed under `could_not_check`, for example `git_unavailable` for a git that gave no answer. the other exit codes are described in [reference](reference.md#exit-codes).
+
+## what check refuses
+
+`check` never erases, so the options that erase or record an erase are argument errors (exit code 2): `-y`, `-f`, `-n`, `--log`, `--read-back`, `--i-know-what-i-am-doing` and `--kill-holders`, and the old `--verify`. they are refused before the rest of the command line is read:
+
+```
+error: -y does not work with check, which erases nothing
+  help: sudo mudo apt opt gop stop remove check --help
+```
+
+after `--` these words are paths like any other.
+
+`check` reads a list of paths only from stdin, as `--files-from -`. a list file is an argument error:
+
+```
+error: check reads --files-from only from stdin (--files-from -)
+  note: a list file would be read with root rights, and lines that are no paths are printed
+  help: sudo mudo apt opt gop stop remove check --help
+```
+
+the reason: `check` runs as root, so it could read a list file your user cannot, and it prints every line that is not an existing path. stdin is opened by your shell, with your own rights.
+
+## running check without a password
+
+a hook or a ci job cannot type a sudo password, so you may want a sudoers rule that lets `check` run without one. write it only in this form, and only for a binary that root owns:
+
+```
+ann ALL=(root) NOPASSWD: /usr/local/bin/mudo apt opt gop stop remove check *
+```
+
+- a rule for a binary your user can write, such as `~/.cargo/bin/mudo`, gives root to every process of that user: any of them can replace the binary.
+- a rule for all of `mudo` lets any process of that user erase anything with `-y`.
+- even the narrow rule lets `check` look as root at paths your user cannot see.
+
+the narrow rule never leads to an erase, because `check` refuses every option that erases (see [what check refuses](#what-check-refuses)). one more trick is closed off: sudoers joins the arguments with spaces before it matches them, and `*` matches spaces too, so a single argument `'check x'` would pass the rule above. the tool therefore refuses, in every mode, a first argument that is a mode name followed by a space or other whitespace:
+
+```
+error: 'check x' is one argument: a mode word must be an argument of its own
+  note: a path named like this is written with ./ or after --
+  help: sudo mudo apt opt gop stop remove --help
+```
 
 ## pre-commit
 
-the hook catches what lies next to secret files and may leak next: an editor backup, a copy in a sync folder, a cloud placeholder. `git` is left out: pre-commit passes the staged files, and a staged file already counts.
+this hook catches what lies next to secret files and may leak next: an editor backup, a copy in a sync folder, a cloud placeholder. it leaves `git` out of `--fail-on`: pre-commit passes the staged files, and a staged file is already a git finding, so with `git` the hook would fail on every commit of such a file.
 
 ```yaml
 repos:
@@ -72,14 +194,14 @@ repos:
         files: '\.(env|pem|key)$'
 ```
 
-- the path is absolute: sudo's `secure_path` does not see `~/.cargo/bin` or the npm prefix, and pre-commit runs `entry` without a shell, so `$(command -v mudo)` does not work there.
-- the hook needs a cached sudo ticket. it is tied to the terminal, so commits from an ide do not see it.
-- a NOPASSWD rule only in this form, and only for a binary that root owns: `ann ALL=(root) NOPASSWD: /usr/local/bin/mudo apt opt gop stop remove check *`. a rule for a file the user can write (`~/.cargo/bin/mudo`) gives root to every process of that user. a rule for all of `mudo` lets any process erase anything with `-y`. even the narrow rule lets `check` look as root at paths the user cannot see.
+- the path to `mudo` is absolute: sudo searches only its own `secure_path`, which does not include `~/.cargo/bin` or the npm prefix, and pre-commit runs `entry` without a shell, so `$(command -v mudo)` does not work there.
+- older pre-commit versions name this language `system` instead of `unsupported`.
+- sudo must not ask for a password. either run `sudo -v` in the same terminal before you commit, so sudo remembers you for a while, or use the [sudoers rule](#running-check-without-a-password). sudo remembers you only in that terminal, so commits from an ide do not see it.
 - the hook blocks the commit on any exit code other than 0, not only on 5.
 
 ## ci
 
-this catches files of a git-ignored directory that once got into the history. a fresh checkout has no such directory, and every path must exist, so the job creates it empty first:
+this job catches files of a git-ignored directory that once got into the history. a fresh checkout has no such directory, and every path must exist, so the job creates it empty first:
 
 ```sh
 # actions/checkout needs fetch-depth: 0, or the history is not checked (exit code 6)
@@ -91,4 +213,4 @@ fail the job on any exit code other than 0; an unknown code is a failure too. wi
 
 ## json
 
-`check --json` prints the [document](reference.md#json-document) with `mode: "check"`, `outcome` `none_found` (0), `found` (5) or `not_fully_checked` (6), and `fail_on` with the kinds in the order given. each target has its verdict, facts, copies, `not_checked` and `could_not_check`; a copy's `fails` is true when it made the run exit 5. `result` is always `null`.
+`check --json` prints the [`--json` output](reference.md#json-document) with `mode: "check"`, an `outcome` of `none_found` (exit 0), `found` (exit 5) or `not_fully_checked` (exit 6), and `fail_on` with the kinds in the order given. each target has its verdict, facts, copies, `not_checked` and `could_not_check`. a copy's `fails` is true when it made the run exit 5. `result` is always `null`.

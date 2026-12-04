@@ -1,112 +1,261 @@
 # usage
 
-for flags, refusals and limits, see [reference](reference.md#flags), [safety](safety.md) and [guarantees and limits](guarantees-and-limits.md).
+this page follows one run from start to finish: how to start the tool, what an erase does to each file, how to read the screen it shows before erasing, how to answer its question, and what happens with trees, scripts, interrupts and locked files on windows. every flag is in [reference](reference.md#flags), every refusal in [safety](safety.md), and what an overwrite can reach in [guarantees and limits](guarantees-and-limits.md).
 
 ## invocation
 
-every command, including help and version, requires `sudo mudo apt opt gop stop remove` in that order. put options after `remove`:
+every command, help and version included, starts with `sudo mudo apt opt gop stop remove` in that order. options and paths come after `remove`:
 
 ```sh
 sudo mudo apt opt gop stop remove --help
 sudo mudo apt opt gop stop remove --version
 ```
 
-unix requires root plus sudo's user markers, checked against the account database. a shell started through sudo (`sudo -s`, `sudo -i`) keeps those markers and is accepted; a root login that did not go through sudo is refused. both the invoking user's home and the elevated home stay protected. ordinary unix runs therefore use the root hard-link refusal too.
+[`free-space`](free-space.md) and [`check`](check.md) are modes: as the first word after `remove`, they switch what the tool does (`vault` is reserved for a planned mode). a mode name counts only in that place, so a file named `check` is written `./check` or after `--`.
 
-on windows 11 24h2 or later, enable uac and inline sudo: `sudo config --enable normal` in an elevated console, or settings > system > for developers, turn on sudo and choose inline. from an elevated console, run `sudo mudo apt opt gop stop remove ...`. native system `sudo.exe` must be an ancestor, including through a node launcher. an administrator shell alone, third-party sudo and unverifiable ancestry are refused; the ordinary non-elevated uac handoff can also lose the required parent. other sudo modes do not fit: a new window takes the output with it, and with input disabled the question cannot be answered. a refusal names the cause and the fix. review [microsoft's security considerations](https://learn.microsoft.com/en-us/windows/advanced-settings/sudo/#security-considerations) for inline sudo.
+the tool refuses to run unless sudo started it. this is a guard against running it by mistake, not an authentication or security boundary.
 
-the invocation check is a cooperative guard against mistakes, not an authentication or security boundary.
+### unix
+
+the tool must run as root, and sudo must have set `SUDO_USER`, `SUDO_UID` and `SUDO_GID`, which are checked against the account database. a shell started through sudo (`sudo -s`, `sudo -i`) keeps these variables and is accepted; a root login that did not go through sudo is refused.
+
+two home directories are [protected](safety.md#protected-locations) from being erased as a whole: the home of the user who ran sudo, and the home the root process sees. and since every unix run is root, the [hard-link refusal](safety.md#hard-links), which is tied to root, always applies on unix.
+
+### windows
+
+1. use windows 11 24h2 or later.
+2. turn on uac and inline sudo: run `sudo config --enable normal` in an elevated console, or open settings > system > for developers, turn on sudo and choose inline.
+3. from an elevated console, run `sudo mudo apt opt gop stop remove ...`.
+
+the tool checks that the native system `sudo.exe` is among the processes that started it, also when a launcher sits in between, such as the node launcher npm installs. it refuses:
+
+- an administrator console without sudo.
+- a third-party sudo.
+- a chain of parent processes it cannot verify. sudo started from a non-elevated console hands over through the usual uac prompt, and that handoff can lose the required parent; this is why step 3 says elevated.
+- the other modes of native sudo: in a new window the output goes to that window, and with input disabled the question cannot be answered.
+
+a refusal names the cause and the fix. review [microsoft's security considerations](https://learn.microsoft.com/en-us/windows/advanced-settings/sudo/#security-considerations) for inline sudo.
 
 ## what an erase does
 
-each file is renamed to a random hidden name, overwritten, then deleted. on unix its identity is checked after the rename and a file that cannot be removed is refused before overwrite. on windows the rename and the delete go through the open file handle (on filesystems without posix delete, such as fat, the file goes when the handle closes); if the rename fails, the file is overwritten under its own name, and a file that cannot be deleted is found only after the overwrite. the overwrite is one pass of random data; more passes add wear and reach nothing that one pass misses on flash, copy-on-write or compressed storage. symlinks are removed without following them; inaccessible and read-only entries are made accessible to their owner first and get their permissions back if they are kept.
+each path you name on the command line, or through `--files-from`, is a target. a directory given with `-r` is one target, and what lies under it are its entries. for each file, the tool:
+
+1. renames it, in its own directory, to a random hidden name: a dot and 16 hex digits, such as `.3f9a0c1d2e4b5a67`. this takes the original name out of sight.
+2. overwrites its whole contents once with random data. this is the only pass: more passes add wear and reach nothing that one pass misses on flash, copy-on-write or compressed storage.
+3. deletes it.
+
+directories are removed after their contents. symlinks are removed without following them, so the file a link points to is not touched. entries that their owner cannot read or write are made accessible to the owner first, and get their permissions back if they are kept (left in place, see [trees](#trees)).
 
 ```sh
-sudo mudo apt opt gop stop remove venom.exe # ask, then erase
-sudo mudo apt opt gop stop remove -n venom.exe # look first, change nothing
-sudo mudo apt opt gop stop remove --read-back -y venom.exe # read the bytes back and compare
+sudo mudo apt opt gop stop remove venom.exe                 # ask, then erase
+sudo mudo apt opt gop stop remove -n venom.exe              # look first, change nothing
+sudo mudo apt opt gop stop remove --read-back -y venom.exe  # read the bytes back and compare
 ```
 
-`--read-back` is explained in [guarantees and limits](guarantees-and-limits.md#what---read-back-proves). `--passes`, `--zero` and `--verify` are gone: see [removed options](reference.md#removed-options).
+`--read-back` reads each file back after the overwrite and compares it with what was written. what a match proves, and what it does not, is in [guarantees and limits](guarantees-and-limits.md#what---read-back-proves).
 
-## before anything is erased
+the platforms differ in small ways:
 
-every path is validated first. one refused path aborts the whole run with exit code 1 before anything is touched.
+- unix: after the rename, the tool checks that the hidden name is still the same file. a file that cannot be removed is refused before it is overwritten.
+- windows: the rename and the delete go through the open file handle. on filesystems without posix delete, such as fat, the file goes when the handle closes. if the rename fails, the file is overwritten under its own name, and a file that cannot be deleted is found only after the overwrite.
 
-then every erase, with or without `-y`, `-n` or `--json`, reads the snapshots and the volume encryption of each target volume once, while it counts the tree, and waits for them before it prints or writes anything: `tmutil` and `diskutil` on macos (two seconds and 64 kib of output each), one powershell cim query for the shadow copies and bitlocker of every volume on windows (up to eight seconds), and `btrfs` or `zfs` on a linux subvolume or dataset (two seconds and 64 kib each). they are read-only and get paths as arguments, never through a shell. a query that fails, times out or prints too much leaves its answer unknown, and the json document lists it under `could_not_check`.
+## reading the screen
 
-every run counts the trees and prints one card: on stdout for a dry run, on stderr before the question or the erase. the question and `-y` show the same card. for a target inside a git work tree it asks git about the index, the history and the fetched remote branches, up to five seconds per repository for the whole run; on unix `git` runs as the invoking user.
+before anything is erased, the tool prints one preview screen for the whole run, called the card. it says what will be erased, where else the data may still live, whether an overwrite can reach the old data on this storage, and what the tool did not check. a dry run (`-n`) prints the card and stops. the confirmation question and `-y` print the same card first.
+
+here is a whole run on a file that git tracks and an editor backed up. the user answers `y`:
 
 ```
-  /home/ann/proj/.env  312 bytes
+  /home/ann/proj/.env  18 bytes
 
   copies of known kinds:
     git: tracked, in the history of /home/ann/proj and on a fetched remote
       → if it holds a secret, rotate it now: every clone has a copy
     editor backup: /home/ann/proj/.env~
       → to erase it too:
-        sudo mudo apt opt gop stop remove proj/.env proj/.env~
-  ! overwrite will not reach old blocks: btrfs is copy-on-write
-  not checked: other clones and forks, backup tools, swap
+        sudo mudo apt opt gop stop remove proj/.env 'proj/.env~'
+  ? cannot tell if overwrite reaches old blocks: / does not report its disk type
+  not checked: other clones and forks, earlier versions in free space, backup tools, swap
 
-erase 1 file (312 bytes) anyway? [y/N/?]
+erase 1 file (18 bytes) anyway? [y/N/?] y
+erased 1 file (18 bytes)
+still there: git history, /home/ann/proj/.env~ (editor backup)
 ```
 
-the card names up to three targets with their counts and size, then `and N more`; up to two rows of facts under them (what `--exclude` keeps, with up to three of its patterns; hard links, and whether their other names are inside the erased tree; compressed files; the fscrypt folder or luks container that holds the target); up to three kinds of [copies](guarantees-and-limits.md#copies-of-known-kinds) with one action each in up to seven rows, or `no copies of known kinds found` with the detectors that gave a full answer, and a line for git when it could not check; one verdict line about overwriting in place on this storage, the worst of the run (a link or a placeholder with no local data touches no data, so it comes last), with the number of targets it covers when there are several and the number of other verdicts after it; and `not checked:` with two to four places, the checks that gave no answer first. rows are counted as an 80-column terminal wraps them, so the question fits in 80 by 24. paths and commands are never cut or broken. on a terminal the lines wrap at its width; a pipe gets one line per item.
+from the top:
 
-`-n` (`--dry-run`) prints the card and `dry run: nothing was erased` and changes nothing; with `-y` too, it is still a dry run. with `--log` the card says `--log is not written in a dry run`. a tree whose every entry `--exclude` keeps prints `nothing to erase: every entry under <name> matches --exclude` instead, also before a question and with `-y`, and ends with exit code 0. `--json` prints one [document](reference.md#json-document) with the per-target [verdict](guarantees-and-limits.md#assessments), the copies of known kinds and what was not checked, for every outcome, errors included; with `-y` or `-n` stderr then keeps only errors and the card is not printed.
+1. **the targets**: each target with its size. a directory shows its counts too, such as `4 files, 2 directories, 1 link, 9 bytes`. up to three targets are listed, then `and N more`.
+2. **fact rows**, marked `·` under a target (none in this sample): what the tool found out about the targets, up to two rows for the whole run. for a tree:
 
-`-v` and `?` at the question add the details: every target, every copy with every action and its exact command (git, editor backups, sync folders, the trash, snapshots with the command that lists them for the target's own filesystem), a dim line with the filesystem, mount point, medium, compression and encryption of each target, its verdict, what reaches the old blocks there (trim, the free-space erase of the volume, the disk report), and everything not checked, the places no run ever looks at included. commands are printed, never run. git checks the index and reachable history, not renames, reflogs, unreachable objects or other clones. btrfs checks direct snapshots of the subvolume, zfs the snapshots of the containing dataset.
+   ```
+     /home/ann/old-project  4 files, 2 directories, 1 link, 9 bytes
+       · kept by --exclude: notes.txt; old-project itself stays
+       · 2 files have other names inside this tree (hard links)
+   ```
 
-with `-y` the card is printed, then the erase runs, then the result. unix root runs still inspect a tree for internal hard links. while the erase runs, a [progress bar](reference.md#progress) is drawn on a terminal; the result takes its place and repeats the question in the past tense: `erased 1 directory (1,291 entries, 2.3 gib) in 11 s`. when `--exclude` kept directories, the result counts entries instead: `erased 3 of 4 entries; 1 directory kept because of --exclude`. a run with failed entries ends with `not finished:` and the counts instead. after the result, `still there:` names the copies the erase left: a git history, editor backups, sync copies, snapshots.
+   other rows name compressed files, or the fscrypt folder, luks container or (on windows) bitlocker virtual disk that holds the target.
+3. **copies of known kinds**: other places the same data may still exist, of the kinds the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders and snapshots. each kind gets one `→` suggestion. the tool erases none of these copies and runs none of the commands; to erase the backup too, copy the command. when nothing is found, the line says `no copies of known kinds found (git, editor backups, sync)`, naming the checks that gave a full answer, and adds `git: could not check (...)` when git gave none. finding none does not prove there are no other copies. every kind is described in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
+4. **the verdict line**: whether overwriting the file writes over the old physical blocks on this storage. a filesystem that writes in place puts the new bytes into the same disk blocks as the old ones. copy-on-write filesystems and ssds put them elsewhere, and the old blocks survive until they happen to be reused ([by kind of storage](guarantees-and-limits.md#by-kind-of-storage)). the glyph tells you how to read the line:
 
-`-q` hides the spinner, the progress bar and the result line. with a question the card and the question stay; with `-n` the whole card stays. with `-q -y` the card is not printed: what stays is errors, a `warning:` per target whose copies are still there, and one `not checked:` line for the whole run. `-v` also prints the pass line (`pass 1/1: random`) before each file is written and names each entry once it is done (`erased <path> (<size>)`, `removed <path>` for a directory or a link). `--log` keeps an entry for every object and the assessment of each target.
+   | glyph | example | meaning |
+   | --- | --- | --- |
+   | `·` | `overwrite writes in place: reported rotational, ext4`, or `removes the link only; /etc/hostname is not touched` | a neutral fact, not a promise |
+   | `!` | `overwrite may miss old blocks: ssd, ext4`, or `overwrite will not reach old blocks: btrfs is copy-on-write` | a warning: old blocks may stay where the overwrite does not reach |
+   | `?` | `cannot tell if overwrite reaches old blocks: / does not report its disk type` | the tool cannot tell |
 
-on a terminal the question is bold, `!` and `?` and the labels that ask for attention are yellow, `error:` is red, `help:` and commands to copy are cyan, and the facts of the details are dim. stdout and stderr are decided apart, so `-n ... | less` keeps color on the question's stream only. `--color auto|always|never` wins over everything else; it is the one control sudo always passes on, because its default `env_reset` drops `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR` and `CLICOLOR_FORCE` (add them to `Defaults env_keep` to use them). when they arrive, a non-empty `NO_COLOR` turns color off, `FORCE_COLOR` or `CLICOLOR_FORCE` turns it on, `CLICOLOR=0` off, and `TERM=dumb` off. `--color always` colors a pipe too, but glyphs stay ascii and lines are not wrapped there. redirected output is plain otherwise, and json and logs always are, with ascii stand-ins for the glyphs (`-` for `·`, `->` for `→`).
+   the card shows one verdict, the worst of the run; a link or a cloud placeholder touches no data, so its verdict comes last. with several targets it adds how many paths that verdict covers and how many other verdicts there are: `... (2 paths), and 1 more (? lists them)`. no verdict ever says the data is gone. every verdict, including the ones for a link and a cloud placeholder, and what to do about it: [the verdict line](guarantees-and-limits.md#the-verdict-line).
+5. **not checked**: two to four places this run did not or could not look at, with the checks that gave no answer first (`git (no answer)`). the details list every one, including places no run ever looks at. the order is in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
+6. **the question**: the action and its size. it says `anyway` here because copies were found. see [confirmation](#confirmation).
+7. **the result**: the question again in the past tense, then `still there:` with the copies the erase left. other results:
+   - a tree: `erased 1 directory (1,291 entries, 2.3 gib) in 11 s`.
+   - when `--exclude` kept directories, entries are counted instead: `erased 3 of 4 entries; 1 directory kept because of --exclude`.
+   - when some entries failed: `not finished:` and the counts, such as `not finished: erased 0 of 2 entries; kept 1 entry and the directory that holds it`.
+
+the card is kept short so that it and the question fit on an 80 by 24 terminal. what does not fit becomes `and N more (? lists them)` at the question, or `(-v lists them)` in a dry run or with `-y`. paths and commands are never cut. the limit of each part is in [card layout](reference.md#card-layout).
+
+### details
+
+`?` at the question, or `-v`, adds the details under the card. for the file above:
+
+```
+  details
+    /home/ann/proj/.env  18 bytes
+    git: /home/ann/proj
+      tracked: yes · in history: yes · on a fetched remote branch: yes
+      → rotate a secret first: forks, clones and ci caches keep it
+      → find which remote branch: git log --remotes --oneline -1 -- .env
+      → look for other leaks: gitleaks git /home/ann/proj
+      → dropping it from history is your call; history is never rewritten here. in a fresh clone:
+        git filter-repo --path .env --invert-paths
+    editor backup: /home/ann/proj/.env~
+      → to erase it too:
+        sudo mudo apt opt gop stop remove proj/.env 'proj/.env~'
+    ext4 at / · disk type not reported · no compression · encryption: none detected · lvm
+    ? cannot tell if overwrite reaches old blocks: / does not report its disk type
+    → what the disk reports: lsblk -d -o NAME,ROTA,TRAN,MODEL
+    → earlier versions: sudo mudo apt opt gop stop remove free-space /
+    not checked: other clones and forks; earlier versions in free space; backup tools; swap;
+      renames, reflogs and stashes in git; editor history elsewhere; application caches and
+      thumbnails; shell history; attachments in mail and chat; the filesystem journal; the page
+      cache; hibernation
+```
+
+the details list:
+
+- every target.
+- every copy with every suggestion and its exact command: git, editor backups, sync folders, the trash, and snapshots with the command that lists them on the target's own filesystem.
+- a dim line per target with its filesystem, mount point, medium, compression and encryption.
+- its verdict, and what can reach the old blocks there: trim, a [free-space](free-space.md) erase of the volume, or what the disk reports about itself.
+- everything not checked.
+
+commands are printed, never run.
+
+what git cannot see: git is asked about the index (staged files), the history that its branches, tags and other refs reach, and the remote branches as of the last fetch. it does not see a file under an earlier name, reflogs (git's own record of where branches pointed), objects that no branch or tag reaches any more, or other clones. for snapshots, btrfs checks the direct snapshots of the subvolume, and zfs the snapshots of the dataset that holds the target.
+
+## before anything is erased
+
+every path is checked first. one refused path stops the whole run with exit code 1 before anything is touched ([safety](safety.md)).
+
+then every erase, with or without `-y`, `-n` or `--json`, gathers what the card needs. all of it is read-only:
+
+- it counts each tree.
+- for a target inside a git work tree, it asks git about the index, the history and the fetched remote branches, for up to five seconds per repository over the whole run. on unix, git runs as the user who ran sudo.
+- once per volume, it reads the snapshots and the volume encryption: `tmutil` and `diskutil` on macos, one powershell query on windows, `btrfs` or `zfs` on a linux subvolume or dataset. each has a [time limit](reference.md#time-limits) of a few seconds, and gets paths as arguments, never through a shell.
+
+the tool waits for these answers before it prints or writes anything. a query that fails, times out or prints too much leaves its answer unknown; the card lists it under `not checked:` (such as `btrfs snapshots (could not count)`), and the json output under `could_not_check`.
+
+then the card is printed: on stdout for a dry run, on stderr before the question or the erase.
+
+- `-n` (`--dry-run`) prints the card and `dry run: nothing was erased`, and changes nothing. with `-y` too, it is still a dry run. with `--log`, the card adds `--log is not written in a dry run`.
+- with `-y`, the card is printed, then the erase runs, then the result. on unix the erase of a tree still starts by listing its [hard links](safety.md#hard-links). while the erase runs, a [progress bar](reference.md#progress) is drawn on a terminal, and the result takes its place.
+- a tree whose every entry `--exclude` keeps prints `nothing to erase: every entry under <name> matches --exclude` instead of the card, also before a question and with `-y`, and ends with exit code 0.
+- `--json` prints one [json object](reference.md#json-document) on stdout for every outcome, errors included, with each target's verdict, copies and what was not checked. with `-y` or `-n`, stderr then gets the errors only and no card; a question keeps its card on stderr.
+
+### quiet and verbose
+
+`-q` hides the spinner, the progress bar and the result line. errors, warnings, notes, and the `not finished:` or `interrupted:` line of a run that did not finish, still print. what else stays:
+
+| run | printed |
+| --- | --- |
+| `-q -n` | the whole card and `dry run: nothing was erased` |
+| `-q` with a question | the card and the question |
+| `-q -y` | no card: errors, a `warning: <path>: still there: ...` per target whose copies are left, and one `not checked:` line for the whole run |
+
+`-v` adds the [details](#details) to the card. during the erase it also prints the pass line (`pass 1/1: random`) before each file is written, and names each entry once it is done: `erased <path> (<size>)` for a file, `removed <path>` for a directory or a link.
+
+`--log FILE` writes a json line for every object handled and the verdict of each target; see [recipes](#recipes).
+
+### colors
+
+on a terminal the question is bold, `!`, `?` and the labels that ask for attention (such as `still there:`) are yellow, `error:` is red, `help:` and commands to copy are cyan, and the facts in the details are dim. stdout and stderr are decided apart, so `-n ... | less` keeps color only on the stream that is still a terminal.
+
+`--color auto|always|never` wins over everything else, and it is the one color control that always reaches the tool: sudo's default `env_reset` drops `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR` and `CLICOLOR_FORCE` unless sudoers keeps them. `--color always` colors a pipe too, but there the glyphs stay ascii (`-` for `·`, `->` for `→`) and lines are not wrapped. json and logs are never colored. the full rules: [colors and glyphs](reference.md#colors-and-glyphs).
 
 ## confirmation
 
-the last line names the action and its size: `erase 1 file (2.1 mib)? [y/N/?]`, `erase 3 files and 1 directory (1,295 entries, 2.4 gib)? [y/N/?]`. only `y` or `yes`, in any case, confirms; `?` prints the details and asks again; anything else ends the run with exit code 3 and `nothing was erased`; end of input (ctrl+d) prints `nothing was erased (no answer)`. when a copy tied to a target was found (a git index or history, an editor backup, a sync folder, cloud placeholders), the question says `anyway`: `erase 1 file (312 bytes) anyway? [y/N/?]`. snapshots, the verdict and checks that gave no answer never do.
+the confirmation question is the last line of the card. it names the action and its size: `erase 1 file (2.1 mib)? [y/N/?]`, `erase 3 files and 1 directory (1,295 entries, 2.4 gib)? [y/N/?]`.
 
-the question is asked only when stdin and stderr are both terminals. an answer is never read from a pipe, and a question is never asked where nobody sees it (`2>/dev/null`). without them, a run without `-y` or `-n` stops before it looks at the paths, with exit code 2:
+- `y` or `yes`, in any case, erases.
+- `?` prints the [details](#details) and asks again.
+- anything else prints `nothing was erased` and ends the run with exit code 3.
+- end of input (ctrl+d) prints `nothing was erased (no answer)`, also exit code 3.
+
+when a copy tied to a target was found (a git index or history, an editor backup, a sync folder, cloud placeholders), the question says `anyway`: `erase 1 file (312 bytes) anyway? [y/N/?]`. snapshots, the verdict and checks that gave no answer never add it: on macos and windows almost every run would say `anyway`, and the word would stop meaning anything.
+
+the question is asked only when stdin and stderr are both terminals. an answer is never read from a pipe, and a question is never asked where nobody sees it (`2>/dev/null`). otherwise a run without `-y` or `-n` stops before it looks at the paths, with exit code 2:
 
 ```
 error: cannot ask the question: stdin or stderr is not a terminal
   help: add -y to erase without a question, or -n to only look
 ```
 
-a run of more than 1000 entries or 10 gib in all, with or without `-r`, asks for something to be typed instead of `y`, once:
+### typed confirmation
 
-- one target whose name is printable ascii without spaces at either end: its name, `erase 1 directory (1,291 entries, 2.3 gib)? type 2023 to confirm [?]:`.
-- several targets, or a name with other characters: the entry count of the whole run, `type 1,295 to confirm [?]:`; the commas may be left out. the count confirms the whole run; no target is confirmed by another's name.
-- the answer is compared in unicode normalization form c, without spaces or `\r` at its end, and on windows without case. `?` prints the details and asks again.
-- end of input or a wrong answer (`the name did not match; nothing was erased`, `the number did not match; nothing was erased`): exit code 3.
+a run of more than 1000 entries or 10 gib in all, with or without `-r`, does not accept `y`. you type something instead, once, so that a reflexive `y` cannot erase something big:
 
-`-y` (`--yes`) skips every question: this confirmation, the strict one, the windows lock-holder question and the reboot-deletion question. warnings are still printed. `-y` never lifts a refusal: see [safety](safety.md). `-f` and `--force` are the same as `-y`.
+- one target whose name is printable ascii without spaces at either end: its name, as in this question for a directory named `2023`: `erase 1 directory (1,291 entries, 2.3 gib)? type 2023 to confirm [?]:`.
+- several targets, or a name with other characters: the entry count of the whole run, as in `type 1,295 to confirm [?]:`. the commas may be left out. the count confirms the whole run.
+- `?` prints the details and asks again. trailing spaces do not matter, and on windows neither does case; the exact rules are in [typed confirmation](reference.md#typed-confirmation).
+- end of input, or a wrong answer (`the name did not match; nothing was erased`, `the number did not match; nothing was erased`), ends the run with exit code 3.
+
+### skipping questions
+
+`-y` (`--yes`) skips every question: the confirmation question, the typed confirmation, and on windows the lock-holder and reboot-deletion questions. `-f` and `--force` are the same as `-y`. warnings are still printed, and so is the card unless `-q` is given too. `-y` never lifts a refusal ([safety](safety.md)), and a [device](devices.md) is erased only after its path is typed, `-y` or not.
 
 ## trees
 
-a directory needs `-r`. the tool walks it depth-first and erases the contents before the directory.
+a directory needs `-r`. the tool walks it depth-first and erases the contents before the directory. every object the walk meets (file, directory, link or special file) is an entry; counts such as `1,291 entries` count these.
 
-- `--exclude <glob>` skips matching entries; the directories that hold them are kept and the run still ends with exit code 0. rules: [reference](reference.md#exclude-globs).
-- a mount point or another filesystem inside the tree is skipped and reported, the directory that holds it is kept, and the run ends with exit code 4. see [safety](safety.md#mount-points).
+some entries are kept, that is, left in place:
+
+- `--exclude <glob>` skips matching entries. the directories that hold them are kept, and the run still ends with exit code 0. a warning names each directory that holds excluded entries: `kept DIR: N entries excluded by --exclude`. rules: [exclude globs](reference.md#exclude-globs).
+- a mount point or another filesystem inside the tree is skipped and reported, the directory that holds it is kept, and the run ends with exit code 4. see [mount points](safety.md#mount-points).
 - a directory whose parent cannot be modified is not removed: its contents are erased first, then the error is reported for the directory.
-- a path given twice is erased once.
+
+a path given twice is erased once.
 
 ## recipes
 
-a list from stdin needs `-y` (or `-n`), because confirmation also reads stdin. preview it first:
+a list from stdin needs `-y` (or `-n`), because the question also reads stdin. preview it first:
 
 ```sh
 find build -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -n --json -0 --files-from - | jq .totals
 find build -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -y -0 --files-from -
 ```
 
-for unused volume space, see [free-space](free-space.md). a [log](reference.md#log-format) is a record, not proof of erasure.
+to keep a record of what was erased, add `--log`:
+
+```sh
+sudo mudo apt opt gop stop remove -r --log erase.jsonl build/
+```
+
+the log gets one json line per object with what happened to it, and the verdict of each target ([log format](reference.md#log-format)). the file must not exist yet and must not lie inside what you erase. it holds file names, not contents, and on unix it is created with mode 0600. a log is a record of what the tool did, not proof that the data is unrecoverable.
+
+for the unused space of a volume, see [free-space](free-space.md).
 
 ## in scripts
 
-cron and ci have no terminal, so they need `-y`; without it the run stops with exit code 2 before it looks at the paths. `-q` keeps only warnings about the paths and errors. branch on the exit code:
+cron and ci have no terminal, so they need `-y`; without it the run stops with exit code 2 before it looks at the paths. with `-y`, `-q` leaves out the card, the progress and the result line; errors, warnings (such as the copies left) and the `not checked:` line still print. branch on the exit code:
 
 ```sh
 sudo mudo apt opt gop stop remove -q -y -r /srv/scratch/old-run
@@ -118,27 +267,46 @@ case $? in
 esac
 ```
 
-`check` erases nothing and needs no `-y`; it adds exit codes 5 (a copy found) and 6 (not fully checked), see [check](check.md).
+`check` erases nothing and needs no `-y`. it adds exit codes 5 (a copy was found) and 6 (some check gave no full answer); see [check](check.md#exit-codes).
 
-codes and formats: [reference](reference.md).
+every code and format: [reference](reference.md).
 
 ## interrupts
 
-the handlers are installed just before the question (with `-y`, before the erase). the walk that counts the preview comes earlier: ctrl+c there ends the process at once, and nothing is erased.
+what ctrl+c does depends on how far the run got:
 
-at the question, a ctrl+c, sigterm or sighup (on windows ctrl+c, ctrl+break or closing the console) moves to a new line, prints `nothing was erased` and ends the run with exit code 3. the signal is checked after the answer is read, so a signal that arrived before the first change wins over a typed `y`.
+| when | what happens | exit code |
+| --- | --- | --- |
+| while the tool counts and checks, before the card | the process ends at once; nothing is erased | none of its own: the signal ends the process |
+| at the question (with `-y`, just before the erase) | a new line, then `nothing was erased` | 3 |
+| during the erase | the run stops at the next write; see below | 4, or 3 if nothing was changed yet |
+| a second time, during the erase | the run quits at once | 130 |
 
-during an erase, the first ctrl+c, sigterm or sighup (a closing terminal) stops the write loops at the next write. the file being overwritten gets its name back (on unix only through an exclusive rename, see [safety](safety.md#paths-and-symlinks); on windows when the rename worked), but its contents may already be partly overwritten. closing the console window on windows waits up to four seconds for this stop. the progress bar goes, `stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)` is printed, then one `interrupted:` line with the entries erased so far and the file that may be partly overwritten, and `help: run the same command again to erase the rest`. paths not reached are not touched, and the run ends with exit code 4. a signal before anything in the first path is changed ends with `nothing was erased` and exit code 3, on unix also during the hard-link inventory of a tree under root; on a later path, the `interrupted:` line names that path and says the paths after it are untouched.
+at the question, sigterm and sighup count as ctrl+c; on windows so do ctrl+break and closing the console. the signal is checked after the answer is read, so a signal that arrived before the first change wins over a typed `y`.
+
+during an erase, the first ctrl+c, sigterm or sighup (a closing terminal) stops the write loops at the next write:
+
+- the file being overwritten gets its name back, but its contents may already be partly overwritten. on unix the name comes back only through an exclusive rename, one that fails rather than replace another entry ([paths and symlinks](safety.md#paths-and-symlinks)); on windows, when the earlier rename worked.
+- the progress bar is cleared, and the tool prints `stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)`.
+- then one `interrupted:` line with the entries erased so far and the file that may be partly overwritten, such as `interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly overwritten and is kept; the rest is untouched`, and `help: run the same command again to erase the rest`.
+- paths not reached are not touched, and the run ends with exit code 4. when the signal comes on a later path, the `interrupted:` line names that path and says the paths after it are untouched.
+- a signal before anything in the first path is changed ends with `nothing was erased` and exit code 3. on unix this includes the hard-link listing of a tree.
+- closing the console window on windows waits up to four seconds for this stop.
 
 a second signal prints `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits at once with code 130. it does not restore the name, so a file can stay under its hidden name. a kill or a power loss has the same result, and a directory can be left partly erased under its original name.
 
 ## locked files on windows
 
-a file held open by another program is not erased by default.
+a file held open by another program is not erased by default. `--kill-holders` closes the programs that hold it:
 
-- `--kill-holders` closes the programs that hold the file. it asks first unless `-y` is given. the tool asks the windows restart manager to shut the holders down and forces it when they do not close (`RmForceShutdown`), so services among them are stopped too. the holders are listed again just before closing: if a program that was not shown in the question holds the file by then (a listed program is matched by its process identity, so a reused process id counts as not shown), nothing is closed (a listed program that has exited meanwhile does not matter), the file is kept and the run ends with exit code 4. that check and the closing are separate steps, so a program that opens the file in between can be closed too. if the question is declined or gets no answer, the file is kept and the run stops as on an interrupt: nothing after it is touched, and the exit code is 3 when nothing was changed yet, otherwise 4.
-- after holders close, the overwrite uses the size of the file opened on retry.
-- ctrl+c during either windows question ends the wait for input and stops the operation before closing holders or scheduling reboot deletion. an interrupt observed after an answer also prevents the action; signal delivery and the action are not atomic.
-- if the file still cannot be deleted after its contents are erased, the tool asks whether to delete it at the next reboot. with `-y` nothing is scheduled, the file stays and the run goes on. a declined question leaves it in place too and stops the run as on an interrupt. both end with exit code 4, since the contents are already erased.
+- the tool lists the holders and asks before closing them, unless `-y` is given.
+- it asks the windows restart manager to shut them down, and forces it when they do not close (`RmForceShutdown`), so services among them are stopped too.
+- just before closing, it lists the holders again. if a program that was not shown in the question now holds the file, nothing is closed, the file is kept and the run ends with exit code 4. a listed program is recognized by its process identity, so a reused process id counts as not shown; a listed program that has exited meanwhile does not matter. this check and the closing are separate steps, so a program that opens the file in between can be closed too.
+- if the question is declined or gets no answer, the file is kept and the run stops as on an interrupt: nothing after it is touched, and the exit code is 3 when nothing was changed yet, otherwise 4.
+- after the holders close, the overwrite uses the size of the file as it is opened on the retry.
 
-`--kill-holders` outside windows is an argument error (exit code 2). the lock scenarios run in a windows 11 virtual machine under native sudo; hosted ci runners lack native sudo and skip them. they have not been tested on real windows hardware; see [verification limits](guarantees-and-limits.md#what-is-not-verified).
+if the file still cannot be deleted after its contents are erased, the tool asks whether to delete it at the next reboot. with `-y` nothing is scheduled, the file stays and the run goes on. a declined question also leaves it in place and stops the run as on an interrupt. both end with exit code 4, since the contents are already erased.
+
+ctrl+c during either windows question ends the wait for input and stops before closing holders or scheduling the deletion. an interrupt seen after an answer also prevents the action, but the signal and the action are not one atomic step.
+
+`--kill-holders` outside windows is an argument error (exit code 2). the lock handling has been tested in a windows 11 virtual machine, not on real windows hardware; see [what is not verified](guarantees-and-limits.md#what-is-not-verified).

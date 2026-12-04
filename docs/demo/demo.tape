@@ -9,10 +9,10 @@ Output docs/demo/demo.gif
 Set Shell "bash"
 Set FontFamily "JetBrains Mono"
 Set FontSize 18
-Set LineHeight 1.2
+Set LineHeight 1.0
 # 80 columns: the width the card is laid out for, and close to the width a readme shows it at
 Set Width 940
-Set Height 830
+Set Height 880
 Set Framerate 24
 Set Padding 16
 Set Margin 16

@@ -116,8 +116,8 @@ jobs:
             cargo run --locked --example gen_docs -- completions "$shell" generated/completions
           done
           for completion in generated/completions/*; do
-            grep -q 'wipe-free' "$completion"
-            grep -q 'explain' "$completion"
+            grep -q 'free-space' "$completion"
+            grep -q 'read-back' "$completion"
           done
           find generated -type f
 

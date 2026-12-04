@@ -132,6 +132,43 @@ fn an_nvme_drive_gets_the_read_only_check_of_its_controller() {
 }
 
 #[test]
+fn a_scsi_disk_without_a_serial_file_takes_the_unit_serial_number_page() {
+    let disk = fixture("sdb", false, None);
+    let device = disk.target.disk_dir().join("device");
+    std::fs::write(device.join("model"), "MUDO HDD\n").unwrap();
+    let mut page = vec![0x00, 0x80, 0x00, 12];
+    page.extend_from_slice(b"  WD-WCC4M12");
+    std::fs::write(device.join("vpd_pg80"), &page).unwrap();
+    let facts = Facts::fixture();
+    let card = text(&lines(
+        &[Device::new(&disk.target, &facts)],
+        Notes::default(),
+    ));
+    assert!(
+        card.contains("    · model MUDO HDD, serial WD-WCC4M12\n"),
+        "{card}"
+    );
+}
+
+#[test]
+fn a_unit_serial_number_page_is_read_only_when_it_is_one() {
+    assert_eq!(
+        unit_serial(b"\x00\x80\x00\x06ABC123"),
+        Some("ABC123".to_owned())
+    );
+    assert_eq!(
+        unit_serial(b"\x00\x80\x00\x08 XY9\0\0\0\0"),
+        Some("XY9".to_owned())
+    );
+    // another page, a length past the end, an empty or binary serial.
+    assert_eq!(unit_serial(b"\x00\x83\x00\x06ABC123"), None);
+    assert_eq!(unit_serial(b"\x00\x80\x00\x09ABC123"), None);
+    assert_eq!(unit_serial(b"\x00\x80\x00\x04    "), None);
+    assert_eq!(unit_serial(b"\x00\x80\x00\x02\x01\x02"), None);
+    assert_eq!(unit_serial(b"\x00\x80"), None);
+}
+
+#[test]
 fn a_sata_ssd_gets_the_hdparm_look_and_a_usb_disk_does_not() {
     let disk = fixture("sdc", false, None);
     let ssd = medium(Rotational::No, None);

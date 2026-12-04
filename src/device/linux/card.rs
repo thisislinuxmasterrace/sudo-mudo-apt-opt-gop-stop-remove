@@ -344,11 +344,31 @@ fn media_line(facts: &Facts) -> String {
 
 /// model and serial number of the disk, read only under its own sysfs directory. an nvme
 /// namespace's `device` is its controller, or its subsystem with native multipath, and both keep
-/// the model and serial there.
+/// the model and serial there. a sata or usb disk under the scsi layer has no `serial` file: its
+/// serial is in the unit serial number page (`vpd_pg80`).
 fn identity(target: &Target) -> (Option<String>, Option<String>) {
     let device = target.disk_dir().join("device");
     let known = |name: &str| read_text(&device.join(name)).filter(|text| !text.is_empty());
-    (known("model"), known("serial"))
+    let serial = known("serial").or_else(|| {
+        std::fs::read(device.join("vpd_pg80"))
+            .ok()
+            .and_then(|page| unit_serial(&page))
+    });
+    (known("model"), serial)
+}
+
+/// the serial number in a scsi unit serial number page: a four-byte header (page code 0x80, the
+/// length in byte 3), then ascii padded with spaces or nul bytes.
+fn unit_serial(page: &[u8]) -> Option<String> {
+    let (header, rest) = page.split_at_checked(4)?;
+    if header[1] != 0x80 {
+        return None;
+    }
+    let serial = rest.get(..usize::from(header[3]))?;
+    let text = std::str::from_utf8(serial).ok()?;
+    let text = text.trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace());
+    (!text.is_empty() && text.chars().all(|c| c.is_ascii_graphic() || c == ' '))
+        .then(|| text.to_owned())
 }
 
 /// the controller of an nvme namespace: `nvme0n1` is on `nvme0`, `nvme12n1` on `nvme12`.

@@ -59,7 +59,7 @@ the runner sets the temp directory after sudo and makes mount setup failures fai
 
 ### demo
 
-`docs/demo/demo.gif` in the readme is recorded with [vhs](https://github.com/charmbracelet/vhs) from `docs/demo/demo.tape`, which sources `docs/demo/setup.sh` for its made-up files. it erases one file, so record it on a test machine: `cargo build --release --locked --bin mudo`, then `vhs docs/demo/demo.tape` from the repository root (`VHS_NO_SANDBOX=true` where the browser cannot start its sandbox). it creates `/home/ann` with sudo and removes it at the end, and uses the jetbrains mono font and the nord theme. re-record it when the card's output changes; the crate leaves `docs/demo/` out.
+`docs/demo/demo.gif` in the readme is recorded with [vhs](https://github.com/charmbracelet/vhs) from `docs/demo/demo.tape`, which sources `docs/demo/setup.sh` for its made-up files. it erases one file, so record it on a test machine: `cargo build --release --locked --bin mudo`, then `vhs docs/demo/demo.tape` from the repository root (`VHS_NO_SANDBOX=true` where the browser cannot start its sandbox). it creates `/home/ann` with sudo and removes it at the end, and uses the jetbrains mono font and the nord theme. the gif is recorded at twice the width the readme shows it at, then shrunk with `gifsicle -O3 --batch docs/demo/demo.gif`. re-record it when the card's output changes; the crate leaves `docs/demo/` out.
 
 ## windows vm
 

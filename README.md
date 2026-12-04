@@ -6,7 +6,7 @@ when you really want to nuke the shit out of some files
 
 **overwriting is best effort.** ssds, snapshots, copy-on-write filesystems and backups can keep old data. `--read-back` checks the new contents, not whether every old copy is gone. [limits](docs/guarantees-and-limits.md).
 
-![check finds the git history and an editor backup of proj/.env; the erase card lists them, ? adds the details, y erases the file and names what is still there](docs/demo/demo.gif)
+<img src="docs/demo/demo.gif" width="940" alt="check finds the git history and an editor backup of proj/.env; the erase card lists them, ? adds the details, y erases the file and names what is still there">
 
 ## install
 

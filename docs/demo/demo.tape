@@ -8,17 +8,18 @@ Output docs/demo/demo.gif
 
 Set Shell "bash"
 Set FontFamily "JetBrains Mono"
-Set FontSize 18
+# twice the size the readme shows (940 pixels wide), so it stays sharp when scaled down. 80
+# columns: the width the card is laid out for.
+Set FontSize 36
 Set LineHeight 1.0
-# 80 columns: the width the card is laid out for, and close to the width a readme shows it at
-Set Width 940
-Set Height 880
+Set Width 1880
+Set Height 1760
 Set Framerate 24
-Set Padding 16
-Set Margin 16
+Set Padding 32
+Set Margin 32
 Set MarginFill "#3B4252"
 Set WindowBar Colorful
-Set BorderRadius 10
+Set BorderRadius 20
 Set TypingSpeed 35ms
 Set Theme "nord"
 

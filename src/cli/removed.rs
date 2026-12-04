@@ -1,10 +1,10 @@
-//! the options of 0.3 that 0.4 removed or renamed, and the number after `-n` that once meant
+//! the options of 0.2 that 0.4 removed or renamed, and the number after `-n` that once meant
 //! passes. both are looked for before clap parses.
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-/// an option of 0.3 that is gone. it is looked for before clap parses, so its message comes first,
+/// an option of 0.2 that is gone. it is looked for before clap parses, so its message comes first,
 /// even when the paths are missing too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removed {

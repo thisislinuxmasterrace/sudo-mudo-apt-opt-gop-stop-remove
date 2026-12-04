@@ -203,7 +203,9 @@ with `--json` or `--log`, git is asked about each target inside a work tree: `gi
 - `fscrypt` (linux, ext4, f2fs and ubifs): `folder`, the topmost directory on the target's filesystem with the target's fscrypt policy, which every file below it shares, with links resolved, and `key`: `present` or `absent` in the filesystem's keyring, or `unknown` (a v1 key may sit in a keyring the filesystem does not see).
 - `container` (linux): `kind` `luks` (the target's filesystem is on a luks mapping over a loop device), `path` (the container file; `null` when it cannot be named: the loop device's backing file is not a regular file here, or the mapping sits on raid, lvm or several devices over loop devices, so no one file holds it), `mapping` (such as `/dev/mapper/vault`, or `null`), `mount` (or `null`), `key` (`present`: the container is open), `confidence` (`high`) and `place`: what was found where the container file lives, `sync` (the sync folder above it, or `null`), `snapshots` (`{"tool", "scope", "count"}` like a `copies[]` snapshot, or `null`) and `could_not_check` (`btrfs_snapshots`, `zfs_snapshots`).
 
-windows and macos report no key facts yet: the detector of a bitlocker volume on a virtual disk file stays off until it has been checked on windows.
+- `container` (windows): `kind` `bitlocker_vhdx` (bitlocker protection is on for the target's volume and every disk under it is a mounted virtual disk file, vhd or vhdx), `path`, `mapping` and `mount` `null` (the virtual disk file is not named), `key` `present` (the volume is unlocked), `confidence` `medium` and an empty `place`.
+
+macos reports no key facts yet.
 
 a free-space target has `path`, `kind: "free_space"`, `free_bytes` (or `null`) and a `result` of `{"written"}`. a device target has `path`, `kind` (`device` or `partition`), `counts.bytes` and a `result` like an erase target's.
 

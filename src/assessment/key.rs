@@ -1,8 +1,8 @@
 //! the key facts of one target: a key whose destruction would make the target unreadable to
 //! anyone without a copy of it. on linux, a luks container file opened through a loop device and
-//! the fscrypt folder that shares one key. the windows detector of a bitlocker volume on a
-//! file-backed virtual disk (vhd or vhdx) is written but stays off until it is checked on a
-//! windows system, and macos reports none until apfs volumes and disk images are checked on a mac.
+//! the fscrypt folder that shares one key. on windows, a bitlocker volume on a file-backed
+//! virtual disk (vhd or vhdx). macos reports none until apfs volumes and disk images are checked
+//! on a mac.
 //! everything here only reads: two read-only ioctls, sysfs reads, and for a container file on
 //! btrfs or zfs the bounded snapshot probe the target's own copies use. nothing is written or
 //! destroyed, and the texts name destroying commands without running them.
@@ -74,8 +74,8 @@ impl ContainerKind {
         }
     }
 
-    /// how far the detector is trusted: the linux sysfs walk is exact, the windows one is not yet
-    /// checked on a windows system.
+    /// how far the detector is trusted: the linux sysfs walk names the container, the windows one
+    /// infers it from the disk's bus and cannot name the virtual disk file.
     pub(crate) fn confidence(self) -> &'static str {
         match self {
             Self::Luks { .. } => "high",
@@ -449,19 +449,10 @@ mod platform {
     use crate::assessment::target::TargetFacts;
     use crate::storage::{Protection, VolumeEncryption};
 
-    /// off until a mounted vhd and vhdx on a windows system confirm that their disks report the
-    /// file-backed virtual bus and nothing else does; until then no windows target gets a key
-    /// fact.
-    const BITLOCKER_VHDX: bool = false;
-
     pub(super) fn detect(path: &Path, facts: &TargetFacts) -> KeyFacts {
         KeyFacts {
             fscrypt: None,
-            container: if BITLOCKER_VHDX {
-                bitlocker_vhdx(path, facts)
-            } else {
-                None
-            },
+            container: bitlocker_vhdx(path, facts),
         }
     }
 

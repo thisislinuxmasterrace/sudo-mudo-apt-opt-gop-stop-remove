@@ -49,7 +49,15 @@ fn a_file_with_no_local_data_loses_only_its_name() {
     before.read_to_end(&mut read).unwrap();
     assert_eq!(read, data);
     assert_eq!(super::take_placeholders(), 1);
-    assert_eq!(text.lines().count(), 1, "{text}");
+    // the `started` line comes before it is known that the file has no local data.
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(
+        text.lines()
+            .next()
+            .unwrap()
+            .contains("\"type\":\"started\""),
+        "{text}"
+    );
     assert!(text.contains("\"kind\":\"file\""), "{text}");
     assert!(text.contains(NAME_ONLY), "{text}");
 

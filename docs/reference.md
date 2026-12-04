@@ -414,10 +414,10 @@ the log is json lines, one object per line, in log format version 2: every recor
 each record has a `type`:
 
 1. one `start` record.
-2. for each target, a `target` record, followed by one `entry` per object the erase handles, written after it is handled.
+2. for each target, a `target` record, followed by one `entry` per object the erase handles, written after it is handled. on linux and macos, a file's `entry` is preceded by a `started` record, written once the file is under its hidden name and before its first byte is overwritten.
 3. one `end` record, once the run has its exit code.
 
-a log without `end` belongs to a process that was killed (exit code 130 included) or crashed, or whose log could not be written to the end.
+a log without `end` belongs to a process that was killed (exit code 130 included) or crashed, or whose log could not be written to the end. a `started` record without an `entry` for its `path` names the file such a run left behind: it may be partly overwritten under the `hidden` path. check that the path still exists: a kill between the delete and the `entry` leaves a record for a file that is gone, and a kill between the rename and the record leaves a hidden file without one. windows writes no `started` records.
 
 ```json
 {"schema_version":2,"type":"start","time":"2026-12-01T10:00:00Z","run_id":"5f0c9a2e4b7d41c8a3e6f0b1d2c3e4f5","tool_version":"0.5.0","mode":"erase","read_back":true,"paths":["/home/ann/keys"]}
@@ -466,6 +466,16 @@ a log without `end` belongs to a process that was killed (exit code 130 included
 - `cloud_placeholder`: a macos file with no local data whose name was removed, or a refused windows placeholder.
 - `hard_link_allowed`: a hard-linked file erased under root because `--i-know-what-i-am-doing` allowed it.
 - the error code of a failure, as in the json `errors[]`: `interrupted`, `io`, `locked`, `read_back_mismatch`, `hard_link`, and so on. treat an unknown code like `io`.
+
+`started` (linux and macos):
+
+| field | values |
+| --- | --- |
+| `time` | as in every record but `target` |
+| `path`, `path_bytes` | the file, as in its `entry` |
+| `hidden`, `hidden_bytes` | the path the file is renamed to while it is overwritten: its directory and a random name such as `.34b8d0abee89a9e2` |
+
+when this record cannot be written, the file gets its name back and nothing of it is overwritten.
 
 `end`:
 

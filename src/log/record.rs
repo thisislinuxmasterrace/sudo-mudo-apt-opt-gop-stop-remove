@@ -185,6 +185,19 @@ pub(super) fn target(fields: &str) -> String {
     close(out)
 }
 
+/// the `started` record of a file about to be overwritten under its hidden name: if the run is
+/// killed during the write, this is the line that says where the partly overwritten file is.
+#[cfg(unix)]
+pub(super) fn started(path: &Path, hidden: &Path) -> String {
+    let mut out = open("started");
+    push_time(&mut out);
+    out.push(',');
+    json::push_path_fields(&mut out, path);
+    out.push(',');
+    json::push_named_path(&mut out, "hidden", hidden);
+    close(out)
+}
+
 pub(super) fn entry(entry: &Entry<'_>) -> String {
     let mut out = open("entry");
     push_time(&mut out);

@@ -2,9 +2,10 @@
 //! overwritten through the checked descriptor and read back with `--read-back`, then the hidden name
 //! is deleted. a macos dataless file loses only its name, and nothing is downloaded.
 
-use std::ffi::CStr;
+use std::ffi::{CStr, OsStr};
 use std::fs::File;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 #[cfg(target_os = "macos")]
@@ -21,7 +22,9 @@ use super::at::with_owner_access;
 use super::hard_link::check_hard_links;
 use super::hidden::{hide_entry, keep_partly_overwritten, remove_hidden};
 use super::overwrite::overwrite;
+use super::report::log_stopped;
 use super::unix::Handled;
+use crate::log::Log;
 
 /// overwrites the file's contents, then deletes it. the name is moved away first, so a file that
 /// cannot be deleted is refused before anything is overwritten. a file with no local data (a macos
@@ -32,6 +35,7 @@ pub(super) fn erase_file_at(
     st: &FileStat,
     shown: &Path,
     opts: &Options,
+    log: Option<&Log>,
 ) -> io::Result<Handled> {
     check_hard_links(shown, st.st_nlink > 1, opts)?;
     crate::progress::file(shown);
@@ -42,11 +46,17 @@ pub(super) fn erase_file_at(
         Mode::S_IWUSR
     };
     let hidden = hide_entry(parent, name, st, shown)?;
-    // a second signal or a kill from here on leaves the file under this name, so the quit line names
-    // it until the file has its name back or is gone.
-    let _named = crate::progress::hidden_name(&crate::ui::shown(&shown.with_file_name(
-        <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(hidden.to_bytes()),
-    )));
+    // a second signal or a kill from here on leaves the file under this name, so the quit line and
+    // the log name it, the line until the file has its name back or is gone.
+    let hidden_path = shown.with_file_name(OsStr::from_bytes(hidden.to_bytes()));
+    let _named = crate::progress::hidden_name(&crate::ui::shown(&hidden_path));
+    if let Some(log) = log {
+        log.started(shown, &hidden_path);
+    }
+    // nothing is overwritten without its record: a log that failed gets the file its name back.
+    if let Err(err) = log_stopped(log) {
+        return Err(keep_partly_overwritten(parent, name, &hidden, shown, err));
+    }
     let access = if opts.read_back {
         OFlag::O_RDWR
     } else {

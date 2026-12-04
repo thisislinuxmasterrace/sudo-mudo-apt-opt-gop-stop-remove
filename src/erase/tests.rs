@@ -54,8 +54,17 @@ fn erase_stops_after_a_log_line_cannot_be_written() {
 
     assert!(result.is_err());
     assert!(log.failed());
-    // the first object was erased before its line failed; the other two were not touched.
-    assert_eq!(fs::read_dir(&tree).unwrap().count(), 2);
+    // the first file's `started` line failed before its overwrite, so it got its name back and
+    // nothing was touched.
+    let mut names: Vec<_> = fs::read_dir(&tree)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a", "b", "c"]);
+    for name in ["a", "b", "c"] {
+        assert_eq!(fs::read(tree.join(name)).unwrap(), b"data");
+    }
 }
 
 #[test]

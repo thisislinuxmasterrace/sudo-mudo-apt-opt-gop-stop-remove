@@ -296,8 +296,9 @@ fn json_and_log_have_no_headings_or_ansi() {
     let out = run(&["-f", "--log", path_str(&log), path_str(&file)], "");
     assert_exit(&out, 0);
     let text = fs::read_to_string(log).unwrap();
-    // start, target, entry and end, each one json object on its own line.
-    assert_eq!(text.lines().count(), 4, "{text}");
+    // start, target, started, entry and end, each one json object on its own line.
+    let expected = if cfg!(unix) { 5 } else { 4 };
+    assert_eq!(text.lines().count(), expected, "{text}");
     assert!(text.lines().all(|line| line.starts_with('{')), "{text}");
     assert!(!text.contains('\x1b'));
 }

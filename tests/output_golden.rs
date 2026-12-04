@@ -105,6 +105,20 @@ fn normalize_log(text: &str) -> String {
                 1,
             );
         }
+        // a `started` record names the random hidden name the file is written under.
+        if value["type"] == "started" {
+            let hidden = value["hidden"].as_str().unwrap();
+            let name = hidden.rsplit_once('/').map_or(hidden, |(_, name)| name);
+            assert!(
+                name.len() == 17
+                    && name.starts_with('.')
+                    && name[1..]
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+                "{hidden}"
+            );
+            line = line.replacen(&format!("/{name}\""), "/.<hidden>\"", 1);
+        }
         if value["type"] == "start" {
             let run_id = value["run_id"].as_str().unwrap();
             assert!(

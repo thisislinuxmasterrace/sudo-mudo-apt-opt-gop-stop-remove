@@ -249,7 +249,7 @@ fn erase_entry(
             walk.tree_links.removed(st);
             return Ok(Handled::Erased);
         }
-        erase_file_at(parent, name, st, shown, opts)
+        erase_file_at(parent, name, st, shown, opts, walk.log)
     } else {
         Err(super::special_file())
     }

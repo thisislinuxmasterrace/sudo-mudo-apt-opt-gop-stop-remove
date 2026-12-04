@@ -210,12 +210,15 @@ fn interrupt_during_a_later_tree_inventory() {
     assert_eq!(entries[1]["kind"], "dir");
     assert_eq!(entries[1]["result"], "failed");
     assert_eq!(entries[1]["detail"], "interrupted");
-    // each target's record comes before its entries.
+    // each target's record comes before its entries, and a file's `started` before its entry.
     let types: Vec<_> = records(&log, "")
         .iter()
         .map(|record| record["type"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(types, ["start", "target", "entry", "target", "entry"]);
+    assert_eq!(
+        types,
+        ["start", "target", "started", "entry", "target", "entry"]
+    );
 }
 
 /// runs the inventory seam tests, each in a fresh process, when this one runs as root.

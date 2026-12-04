@@ -33,11 +33,33 @@ fn log_has_start_target_one_entry_per_object_and_end() {
         "{text}"
     );
     let records = log_records(&log);
-    assert_eq!(
-        types(&records),
-        ["start", "target", "entry", "entry", "entry", "entry", "end"],
-        "{text}"
-    );
+    // unix writes a `started` record before each file's overwrite, with the hidden name it is
+    // written under.
+    let expected: &[&str] = if cfg!(unix) {
+        &[
+            "start", "target", "started", "entry", "started", "entry", "started", "entry", "entry",
+            "end",
+        ]
+    } else {
+        &["start", "target", "entry", "entry", "entry", "entry", "end"]
+    };
+    assert_eq!(types(&records), expected, "{text}");
+    if cfg!(unix) {
+        let (started, entry) = (&records[2], &records[3]);
+        assert_eq!(started["path"], entry["path"], "{text}");
+        let hidden = PathBuf::from(started["hidden"].as_str().unwrap());
+        let path = PathBuf::from(entry["path"].as_str().unwrap());
+        assert_eq!(hidden.parent(), path.parent(), "{text}");
+        assert!(
+            hidden
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with('.'),
+            "{text}"
+        );
+        assert!(started["time"].is_string(), "{text}");
+    }
 
     let start = &records[0];
     let run_id = start["run_id"].as_str().unwrap();
@@ -64,7 +86,11 @@ fn log_has_start_target_one_entry_per_object_and_end() {
     assert!(target["could_not_check"].is_array(), "{target}");
     assert!(target.get("result").is_none(), "{target}");
 
-    let entries = &records[2..6];
+    let entries: Vec<_> = records
+        .iter()
+        .filter(|record| record["type"] == "entry")
+        .collect();
+    assert_eq!(entries.len(), 4);
     let files: Vec<_> = entries
         .iter()
         .filter(|entry| entry["kind"] == "file")
@@ -86,7 +112,7 @@ fn log_has_start_target_one_entry_per_object_and_end() {
     assert_eq!(last["result"], "removed");
     assert_eq!(last["overwritten"], false);
 
-    let end = &records[6];
+    let end = records.last().unwrap();
     assert_eq!(end["outcome"], "done");
     assert_eq!(end["exit_code"], 0);
     assert_eq!(
@@ -170,15 +196,23 @@ fn every_target_record_comes_before_its_entries() {
 
     assert_exit(&out, 0);
     let records = log_records(&log);
-    assert_eq!(
-        types(&records),
-        [
-            "start", "target", "entry", "target", "entry", "entry", "end"
+    let expected: &[&str] = if cfg!(unix) {
+        &[
+            "start", "target", "started", "entry", "target", "started", "entry", "entry", "end",
         ]
-    );
+    } else {
+        &[
+            "start", "target", "entry", "target", "entry", "entry", "end",
+        ]
+    };
+    assert_eq!(types(&records), expected);
     assert_eq!(records[1]["path"], path_str(&first));
     assert_eq!(records[1]["kind"], "file");
-    assert_eq!(records[3]["path"], path_str(&tree));
+    let targets: Vec<_> = records
+        .iter()
+        .filter(|record| record["type"] == "target")
+        .collect();
+    assert_eq!(targets[1]["path"], path_str(&tree));
     assert_eq!(
         records[0]["paths"],
         serde_json::json!([path_str(&first), path_str(&tree)])
@@ -294,7 +328,8 @@ fn log_escapes_quotes_and_backslashes_in_names() {
 
     assert_exit(&out, 0);
     let text = fs::read_to_string(&log).unwrap();
-    assert_eq!(text.lines().count(), 4, "{text}");
+    // start, target, started, entry and end.
+    assert_eq!(text.lines().count(), 5, "{text}");
     assert!(text.contains(r#"a\"b\\c.txt"#), "{text}");
     let entries = log_records_of(&log, "entry");
     assert_eq!(entries[0]["path"], path_str(&file));

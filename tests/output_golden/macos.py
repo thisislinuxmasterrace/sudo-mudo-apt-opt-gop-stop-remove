@@ -36,6 +36,7 @@ FREE_SPACE_QUESTION = re.compile(
 )
 TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 RUN_ID = re.compile(r"[0-9a-f]{32}")
+HIDDEN = re.compile(r"\.[0-9a-f]{16}")
 # the corpus keeps the program name as printed and drops the release number.
 VERSION = re.compile(r" [0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\n\Z")
 # the runner decides how many local snapshots its volume has: only known or null is recorded, and
@@ -132,6 +133,12 @@ def read_log(log, normalize, sudo, env):
             if not TIMESTAMP.fullmatch(timestamp):
                 raise ValueError(f"unexpected log timestamp: {timestamp}")
             line = line.replace(f'"time":"{timestamp}"', '"time":"<time>"', 1)
+        # a `started` record names the random hidden name the file is written under.
+        if record["type"] == "started":
+            name = record["hidden"].rsplit("/", 1)[-1]
+            if not HIDDEN.fullmatch(name):
+                raise ValueError(f"unexpected hidden name: {name}")
+            line = line.replace(f'/{name}"', '/.<hidden>"', 1)
         if record["type"] == "start":
             run_id = record["run_id"]
             if not RUN_ID.fullmatch(run_id):

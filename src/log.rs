@@ -193,6 +193,13 @@ impl Log {
         self.write_or_stop(&record::entry(entry));
     }
 
+    /// writes the `started` record of the file at `path`, renamed to `hidden` and about to be
+    /// overwritten. it is flushed before the first byte is written, like every record.
+    #[cfg(unix)]
+    pub(crate) fn started(&self, path: &Path, hidden: &Path) {
+        self.write_or_stop(&record::started(path, hidden));
+    }
+
     /// writes the entry of the object an interrupt stopped. only the first one is written: the
     /// directories above it are stopped by the same interrupt, and their lines would repeat it.
     pub(crate) fn interrupted_entry(&self, entry: &Entry<'_>) {

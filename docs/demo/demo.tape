@@ -8,13 +8,14 @@ Output docs/demo/demo.gif
 
 Set Shell "bash"
 Set FontFamily "JetBrains Mono"
-Set FontSize 14
+Set FontSize 18
 Set LineHeight 1.2
-Set Width 1080
-Set Height 940
+# 80 columns: the width the card is laid out for, and close to the width a readme shows it at
+Set Width 940
+Set Height 830
 Set Framerate 24
-Set Padding 20
-Set Margin 24
+Set Padding 16
+Set Margin 16
 Set MarginFill "#3B4252"
 Set WindowBar Colorful
 Set BorderRadius 10
@@ -30,7 +31,7 @@ Sleep 500ms
 Type "sudo mudo apt opt gop stop remove check proj/.env"
 Sleep 400ms
 Enter
-Sleep 3s
+Sleep 4s
 
 Hide
 Type "clear"
@@ -40,15 +41,15 @@ Show
 Type "sudo mudo apt opt gop stop remove proj/.env"
 Sleep 400ms
 Enter
-Sleep 3s
+Sleep 6s
 Type "?"
 Sleep 400ms
 Enter
-Sleep 5s
+Sleep 8s
 Type "y"
 Sleep 400ms
 Enter
-Sleep 4s
+Sleep 5s
 
 Hide
 Type "cd / && command sudo -n rm -rf /home/ann"

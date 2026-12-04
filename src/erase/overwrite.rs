@@ -134,7 +134,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn mismatch_after_the_pass_keeps_the_file_under_its_name() {
-        use crate::erase::at::{hide_entry, keep_partly_overwritten};
+        use crate::erase::hidden::{hide_entry, keep_partly_overwritten};
         use crate::verify::{self, SEED_LEN};
         use nix::fcntl::AtFlags;
         use nix::sys::stat::fstatat;

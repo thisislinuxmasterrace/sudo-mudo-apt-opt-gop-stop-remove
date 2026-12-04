@@ -1,3 +1,6 @@
+use std::fs;
+
+use super::restart::only_shown;
 use super::*;
 
 #[test]

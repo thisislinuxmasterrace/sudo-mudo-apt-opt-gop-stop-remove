@@ -6,7 +6,11 @@
 mod at;
 #[cfg(all(test, unix))]
 mod document_tests;
+#[cfg(all(test, unix))]
+mod failure_tests;
 mod hard_link;
+#[cfg(unix)]
+mod hidden;
 mod interrupt;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../tests/interrupts/seams.rs"]
@@ -16,6 +20,8 @@ mod mount;
 mod overlay_tests;
 mod overwrite;
 mod pattern;
+#[cfg(all(test, unix))]
+mod placeholder_tests;
 mod report;
 #[cfg(unix)]
 mod selected;
@@ -31,6 +37,8 @@ mod tests;
 mod tree_links;
 #[cfg(unix)]
 mod unix;
+#[cfg(unix)]
+mod unix_file;
 mod walk;
 #[cfg(windows)]
 mod win;

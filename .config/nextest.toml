@@ -19,7 +19,7 @@ priority = 50
 [profile.default-miri]
 default-filter = '''
 kind(bin)
-- test(/^(advisory|erase::(at|overlay_tests|swap_tests|tests|tree_links)|log::opened|safety|ui::terminal|wipe::(fill|temp|tests))::/)
+- test(/^(advisory|erase::(at|failure_tests|overlay_tests|placeholder_tests|swap_tests|tests|tree_links)|log::opened|safety|ui::terminal|wipe::(fill|temp|tests))::/)
 - test(/^erase::interrupt::tests::(guard_honors|verification_preserves|second_signal_under_the_guard)/)
 - test(/^invocation::unix::tests::/)
 - test(/^preview::tests::(command_line_argument_is_not_excluded|counts_files_links_and_bytes_in_a_tree|excluded_entries_are_counted_and_not_walked|hard_links_add_their_size_once|hard_links_are_reported|ordinary_files_are_not_counted_as_placeholders|without_exclusions_no_line_is_printed|without_recursive_only_the_top_level_is_counted)$/)

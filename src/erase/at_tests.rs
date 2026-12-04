@@ -1,4 +1,10 @@
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+
+use nix::errno::Errno;
+
 use super::*;
+use crate::erase::hidden::{hide_entry, remove_hidden_with, rename_noreplace};
 
 #[cfg(target_os = "linux")]
 proptest::proptest! {

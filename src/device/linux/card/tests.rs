@@ -74,7 +74,7 @@ fn a_hard_disk_card_has_its_facts_verdict_advice_and_not_checked() {
          \x20 · overwrite writes in place: reported rotational\n\
          \x20 to erase a whole disk, check the device name first, then:\n\
          \x20   → nwipe, or boot shredos (it runs nwipe) to erase the system disk\n\
-         \x20 none of these is run from here; each erases the whole drive for good.\n\
+         \x20 none of these is run from here; each destroys everything on the whole drive and cannot be undone.\n\
          \x20 blkdiscard and trim are not an erase.\n\
          \x20 not checked: spare and remapped blocks, hidden areas (hpa, dco), backup tools\n"
     );
@@ -211,7 +211,7 @@ fn a_partition_names_its_disk_and_the_question_names_a_partition() {
     // every way the advice names takes the whole drive, not only this partition.
     assert!(
         card.contains(
-            "  none of these is run from here; each erases the whole drive for good, other partitions included.\n"
+            "  none of these is run from here; each destroys everything on the whole drive, other partitions included, and cannot be undone.\n"
         ),
         "{card}"
     );

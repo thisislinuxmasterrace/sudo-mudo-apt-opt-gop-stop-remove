@@ -47,10 +47,11 @@ pub(crate) fn lines(platform: Platform, hints: &[Hints], indent: usize) -> Vec<L
         indent,
         "to erase a whole disk, check the device name first, then:",
     )];
-    if let Some(way) = platform_way(platform) {
+    if let Some((way, notes)) = platform_way(platform) {
         let mut spans = vec![glyph(Glyph::Action)];
         spans.extend(way);
         lines.push(Line::item(item, spans));
+        lines.extend(notes.iter().map(|note| Line::text(item + 2, *note)));
     }
     let mut named: Vec<&str> = Vec::new();
     for controller in hints.iter().filter_map(|hints| hints.nvme.as_deref()) {
@@ -97,9 +98,9 @@ pub(crate) fn lines(platform: Platform, hints: &[Hints], indent: usize) -> Vec<L
     lines.push(Line::text(
         indent,
         if hints.iter().any(|hints| hints.partition) {
-            "none of these is run from here; each erases the whole drive for good, other partitions included."
+            "none of these is run from here; each destroys everything on the whole drive, other partitions included, and cannot be undone."
         } else {
-            "none of these is run from here; each erases the whole drive for good."
+            "none of these is run from here; each destroys everything on the whole drive and cannot be undone."
         },
     ));
     lines.push(Line::text(
@@ -113,8 +114,10 @@ pub(crate) fn lines(platform: Platform, hints: &[Hints], indent: usize) -> Vec<L
     lines
 }
 
-/// the way that also erases the drive the system runs from, which no erase from inside it can.
-fn platform_way(platform: Platform) -> Option<Vec<Span>> {
+/// the way that also erases the drive the system runs from, which no erase from inside it can, and
+/// the lines under it: where the vendor's way does not apply, and what the vendor itself says it is
+/// not.
+fn platform_way(platform: Platform) -> Option<(Vec<Span>, &'static [&'static str])> {
     let menu = |steps: &[&str]| {
         let mut spans = Vec::new();
         for (index, step) in steps.iter().enumerate() {
@@ -131,19 +134,35 @@ fn platform_way(platform: Platform) -> Option<Vec<Span>> {
         spans
     };
     match platform {
-        Platform::Linux => Some(vec![words(
-            " nwipe, or boot shredos (it runs nwipe) to erase the system disk",
-        )]),
-        Platform::Mac => Some(vec![words(
-            " this mac: erase all content and settings; disk utility for external disks",
-        )]),
-        Platform::Windows => Some(menu(&[
-            "this pc: settings",
-            "system",
-            "recovery",
-            "reset this pc",
-            "remove everything, with clean data",
-        ])),
+        Platform::Linux => Some((
+            vec![words(
+                " nwipe, or boot shredos (it runs nwipe) to erase the system disk",
+            )],
+            &[],
+        )),
+        // apple offers erase all content and settings only on apple silicon or the t2 chip, from
+        // macos 12; older macs erase from recovery.
+        Platform::Mac => Some((
+            vec![words(
+                " this mac: erase all content and settings (apple silicon or t2, macos 12 or later)",
+            )],
+            &["older macs: disk utility in macos recovery; external disks: disk utility"],
+        )),
+        // microsoft's own words on the reset: its erasure is for consumers, and an encrypted
+        // drive may ask for its bitlocker recovery key on the way.
+        Platform::Windows => Some((
+            menu(&[
+                "this pc: settings",
+                "system",
+                "recovery",
+                "reset this pc",
+                "remove everything, with clean data",
+            ]),
+            &[
+                "keep the bitlocker recovery key at hand if the drive is encrypted",
+                "microsoft says this does not meet government and industry data erasure standards",
+            ],
+        )),
         Platform::Other => None,
     }
 }
@@ -211,7 +230,7 @@ mod tests {
             text(&lines, true, false),
             "to erase a whole disk, check the device name first, then:\n\
              \x20 → nwipe, or boot shredos (it runs nwipe) to erase the system disk\n\
-             none of these is run from here; each erases the whole drive for good.\n\
+             none of these is run from here; each destroys everything on the whole drive and cannot be undone.\n\
              blkdiscard and trim are not an erase.\n"
         );
     }
@@ -240,7 +259,7 @@ mod tests {
              \x20     sudo nvme id-ctrl /dev/nvme0\n\
              \x20   -> sata ssd: ata security erase, following the drive maker's procedure;\n\
              \x20     look first: sudo hdparm -I /dev/sdb\n\
-             \x20 none of these is run from here; each erases the whole drive for good.\n\
+             \x20 none of these is run from here; each destroys everything on the whole drive and cannot be undone.\n\
              \x20 blkdiscard and trim are not an erase.\n"
         );
     }
@@ -275,7 +294,7 @@ mod tests {
         let card = text(&lines(Platform::Linux, &hints, 0), true, false);
         assert!(
             card.contains(
-                "\nnone of these is run from here; each erases the whole drive for good, other partitions included.\n"
+                "\nnone of these is run from here; each destroys everything on the whole drive, other partitions included, and cannot be undone.\n"
             ),
             "{card}"
         );
@@ -292,13 +311,17 @@ mod tests {
     fn mac_and_windows_name_their_own_reset() {
         let mac = text(&lines(Platform::Mac, &[], 0), true, false);
         assert!(mac.contains(
-            "  → this mac: erase all content and settings; disk utility for external disks\n"
+            "  → this mac: erase all content and settings (apple silicon or t2, macos 12 or later)\n\
+             \x20   older macs: disk utility in macos recovery; external disks: disk utility\n"
         ));
         assert!(mac.ends_with("trim is not an erase.\n"), "{mac}");
         assert!(!mac.contains("blkdiscard"));
         let windows = lines(Platform::Windows, &[], 0);
         assert!(text(&windows, true, false).contains(
-            "  → this pc: settings › system › recovery › reset this pc › remove everything, with clean data\n"
+            "  → this pc: settings › system › recovery › reset this pc › remove everything, with clean data\n\
+             \x20   keep the bitlocker recovery key at hand if the drive is encrypted\n\
+             \x20   microsoft says this does not meet government and industry data erasure standards\n\
+             none of these is run from here; each destroys everything on the whole drive and cannot be undone.\n"
         ));
         assert!(text(&windows, false, false).contains(
             "  -> this pc: settings > system > recovery > reset this pc > remove everything, with clean data\n"

@@ -101,13 +101,13 @@
     "pipe": [
       1,
       "",
-      "error: /dev/disk0 is a whole disk\n  note: only files, trees and free space are erased here\nto erase a whole disk, check the device name first, then:\n  -> this mac: erase all content and settings; disk utility for external disks\nnone of these is run from here; each erases the whole drive for good.\ntrim is not an erase.\nnothing was erased\n",
+      "error: /dev/disk0 is a whole disk\n  note: only files, trees and free space are erased here\nto erase a whole disk, check the device name first, then:\n  -> this mac: erase all content and settings (apple silicon or t2, macos 12 or later)\n    older macs: disk utility in macos recovery; external disks: disk utility\nnone of these is run from here; each destroys everything on the whole drive and cannot be undone.\ntrim is not an erase.\nnothing was erased\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "error: /dev/disk0 is a whole disk\n  note: only files, trees and free space are erased here\nto erase a whole disk, check the device name first, then:\n  -> this mac: erase all content and settings; disk utility for external disks\nnone of these is run from here; each erases the whole drive for good.\ntrim is not an erase.\nnothing was erased\n",
+      "error: /dev/disk0 is a whole disk\n  note: only files, trees and free space are erased here\nto erase a whole disk, check the device name first, then:\n  -> this mac: erase all content and settings (apple silicon or t2, macos 12 or later)\n    older macs: disk utility in macos recovery; external disks: disk utility\nnone of these is run from here; each destroys everything on the whole drive and cannot be undone.\ntrim is not an erase.\nnothing was erased\n",
       null
     ]
   },
@@ -115,13 +115,13 @@
     "pipe": [
       1,
       "",
-      "error: devices cannot be mixed with files\n  help: erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> this mac: erase all content and settings; disk utility for external disks\nnone of these is run from here; each erases the whole drive for good.\ntrim is not an erase.\nnothing was erased\n",
+      "error: devices cannot be mixed with files\n  help: erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> this mac: erase all content and settings (apple silicon or t2, macos 12 or later)\n    older macs: disk utility in macos recovery; external disks: disk utility\nnone of these is run from here; each destroys everything on the whole drive and cannot be undone.\ntrim is not an erase.\nnothing was erased\n",
       null
     ],
     "quiet": [
       1,
       "",
-      "error: devices cannot be mixed with files\n  help: erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> this mac: erase all content and settings; disk utility for external disks\nnone of these is run from here; each erases the whole drive for good.\ntrim is not an erase.\nnothing was erased\n",
+      "error: devices cannot be mixed with files\n  help: erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> this mac: erase all content and settings (apple silicon or t2, macos 12 or later)\n    older macs: disk utility in macos recovery; external disks: disk utility\nnone of these is run from here; each destroys everything on the whole drive and cannot be undone.\ntrim is not an erase.\nnothing was erased\n",
       null
     ]
   },

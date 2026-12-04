@@ -30,7 +30,7 @@ the card is the preview screen (see [reading the screen](usage.md#reading-the-sc
   · overwrite writes in place: reported rotational
   to erase a whole disk, check the device name first, then:
     → nwipe, or boot shredos (it runs nwipe) to erase the system disk
-  none of these is run from here; each erases the whole drive for good.
+  none of these is run from here; each destroys everything on the whole drive and cannot be undone.
   blkdiscard and trim are not an erase.
   not checked: spare and remapped blocks, hidden areas (hpa, dco), backup tools
 
@@ -52,7 +52,7 @@ line by line:
   - a sata disk that reports no rotation and is not behind usb: `sata ssd: ata security erase, following the drive maker's procedure;` with `look first: sudo hdparm -I /dev/sdb`.
 
   only these read-only commands name the real device and are colored for copying. a command that destroys data is named only by its tool, or as a template such as `/dev/<namespace>` in the details, so that copying a command from the card cannot by itself destroy a real disk.
-- **a partition:** when a device of the run is a partition, the advice ends with `each erases the whole drive for good, other partitions included.`, and the details start with `a partition: firmware commands erase the whole drive, including other partitions; never put a partition path into one`.
+- **a partition:** when a device of the run is a partition, the advice ends with `each destroys everything on the whole drive, other partitions included, and cannot be undone.`, and the details start with `a partition: firmware commands erase the whole drive, including other partitions; never put a partition path into one`.
 - **`not checked:`** what an overwrite of a device never reaches or sees: spare and remapped blocks, the hidden areas, and copies in backup tools.
 - **notes:** a dry run with `--log` adds `--log is not written in a dry run`. `-y` adds `-y does not skip the question: a device is erased only after its path is typed`.
 - **the details:** `?` at the question and `-v` add the block size, the medium as the kernel reports it, each partition with its size and mount points, what the overwrite reaches, and how nvme sanitize and format, ata security erase and `cryptsetup luksErase` work and where they stop. commands there are printed, never run, and support is not assumed.
@@ -73,7 +73,7 @@ error: devices cannot be mixed with files
   help: erase the devices and the files in separate runs
 to erase a whole disk, check the device name first, then:
   → nwipe, or boot shredos (it runs nwipe) to erase the system disk
-none of these is run from here; each erases the whole drive for good.
+none of these is run from here; each destroys everything on the whole drive and cannot be undone.
 blkdiscard and trim are not an erase.
 nothing was erased
 ```
@@ -117,7 +117,7 @@ to erase a whole disk, check the device name first, then:
   → nwipe, or boot shredos (it runs nwipe) to erase the system disk
   → nvme ssd: the drive's sanitize or format (nvme-cli); check support:
     sudo nvme id-ctrl /dev/nvme0
-none of these is run from here; each erases the whole drive for good.
+none of these is run from here; each destroys everything on the whole drive and cannot be undone.
 blkdiscard and trim are not an erase.
 nothing was erased
 ```
@@ -138,13 +138,15 @@ a device is refused by its name alone, and nothing is opened:
 error: /dev/disk4 is a whole disk
   note: only files, trees and free space are erased here
 to erase a whole disk, check the device name first, then:
-  → this mac: erase all content and settings; disk utility for external disks
-none of these is run from here; each erases the whole drive for good.
+  → this mac: erase all content and settings (apple silicon or t2, macos 12 or later)
+    older macs: disk utility in macos recovery; external disks: disk utility
+none of these is run from here; each destroys everything on the whole drive and cannot be undone.
 trim is not an erase.
 nothing was erased
 ```
 
-- windows calls `\\.\PhysicalDrive1` a whole disk and points to `→ this pc: settings › system › recovery › reset this pc › remove everything, with clean data`.
+- apple offers erase all content and settings only on a mac with apple silicon or the t2 chip, from macos 12. an older mac is erased with disk utility from macos recovery.
+- windows calls `\\.\PhysicalDrive1` a whole disk and points to `→ this pc: settings › system › recovery › reset this pc › remove everything, with clean data`, then says to keep the bitlocker recovery key at hand (an encrypted drive may ask for it during the reset) and quotes microsoft: the reset does not meet government and industry data erasure standards.
 - a partition (`/dev/disk4s1`, `\\.\Harddisk1Partition2`) points to `mount it and erase its files, or erase its free space:` with the free-space command.
 - a windows volume (`\\.\D:`) points to its files and the free space of `D:\`.
 - any other device name, such as `/dev/null` on macos, is refused as `a device, not a file`.

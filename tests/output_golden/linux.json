@@ -230,7 +230,7 @@
   "device-mixed": {
     "exit": 1,
     "stdout": "",
-    "stderr": ["error: devices cannot be mixed with files\n  help: erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> nwipe, or boot shredos (it runs nwipe) to erase the system disk\nnone of these is run from here; each erases the whole drive for good.\nblkdiscard and trim are not an erase.\nnothing was erased\n","\u001b[1;31merror:\u001b[0m devices cannot be mixed with files\n  \u001b[36mhelp:\u001b[0m erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> nwipe, or boot shredos (it runs nwipe) to erase the system disk\nnone of these is run from here; each erases the whole drive for good.\nblkdiscard and trim are not an erase.\nnothing was erased\n"],
+    "stderr": ["error: devices cannot be mixed with files\n  help: erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> nwipe, or boot shredos (it runs nwipe) to erase the system disk\nnone of these is run from here; each destroys everything on the whole drive and cannot be undone.\nblkdiscard and trim are not an erase.\nnothing was erased\n","\u001b[1;31merror:\u001b[0m devices cannot be mixed with files\n  \u001b[36mhelp:\u001b[0m erase the devices and the files in separate runs\nto erase a whole disk, check the device name first, then:\n  -> nwipe, or boot shredos (it runs nwipe) to erase the system disk\nnone of these is run from here; each destroys everything on the whole drive and cannot be undone.\nblkdiscard and trim are not an erase.\nnothing was erased\n"],
     "log": null
   },
   "stdin-needs-force": {

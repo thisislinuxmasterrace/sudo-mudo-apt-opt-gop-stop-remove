@@ -21,7 +21,7 @@ fn document(out: &Output) -> Value {
 fn advice() -> String {
     let (way, trim) = if cfg!(target_os = "macos") {
         (
-            "this mac: erase all content and settings; disk utility for external disks",
+            "this mac: erase all content and settings (apple silicon or t2, macos 12 or later)\n    older macs: disk utility in macos recovery; external disks: disk utility",
             "trim is not an erase.",
         )
     } else {
@@ -31,7 +31,7 @@ fn advice() -> String {
         )
     };
     format!(
-        "to erase a whole disk, check the device name first, then:\n  -> {way}\nnone of these is run from here; each erases the whole drive for good.\n{trim}\n"
+        "to erase a whole disk, check the device name first, then:\n  -> {way}\nnone of these is run from here; each destroys everything on the whole drive and cannot be undone.\n{trim}\n"
     )
 }
 

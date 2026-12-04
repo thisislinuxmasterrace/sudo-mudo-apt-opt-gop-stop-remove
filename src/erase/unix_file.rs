@@ -92,16 +92,20 @@ fn without_materializing<T>(
     st: &FileStat,
     action: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<T> {
+    // `action` runs at most once: inside the policy when it was set, below otherwise.
+    let not_run = || io::Error::other("the erase step of this file did not run");
     let mut action = Some(action);
     if let Some(ran) = materialization_off(|| action.take().map(|action| action())) {
-        return ran.expect("the action runs once the policy is set");
+        return ran.unwrap_or_else(|| Err(not_run()));
     }
     if is_dataless_at(parent, hidden, st) {
         return Err(io::Error::other(
             "cloud placeholder with no local data, and its download could not be turned off",
         ));
     }
-    (action.take().expect("not run when the policy was not set"))()
+    action
+        .take()
+        .map_or_else(|| Err(not_run()), |action| action())
 }
 
 /// runs `f` with materialization off. `None` when the policy could not be set; `f` has not run then.

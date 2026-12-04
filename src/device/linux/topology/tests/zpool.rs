@@ -133,6 +133,8 @@ fn zfs_inventory_uses_the_bounded_probe_for_each_independent_signal() {
         use std::process::Command;
 
         let bin = tempfile::tempdir().unwrap();
+        // the tool is used only from a directory that nobody else can write to.
+        fs::set_permissions(bin.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let zpool = bin.path().join("zpool");
         let script = r#"#!/bin/sh
 test "$#" = 2 && test "$1" = status && test "$2" = -P || exit 90
@@ -148,7 +150,7 @@ printf '%s\n' 'pool: tank' 'config:' 'NAME STATE READ WRITE CKSUM' \
                 "device::linux::topology::tests::zpool::zfs_inventory_uses_the_bounded_probe_for_each_independent_signal",
             ])
             .env(CHILD, "1")
-            .env("PATH", bin.path())
+            .env("MUDO_TEST_TOOL_DIR", bin.path())
             .env("LC_ALL", "en_US.UTF-8")
             .env("ZPOOL_VDEV_NAME_GUID", "1")
             .output()

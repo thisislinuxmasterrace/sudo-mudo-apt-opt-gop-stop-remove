@@ -104,8 +104,9 @@ pub(super) fn is_uuid(uuid: &str) -> bool {
 }
 
 fn read_zfs() -> Option<BTreeMap<String, Vec<Vdev>>> {
+    let zpool = crate::advisory::system_tool("zpool")?;
     let (status, bytes) = crate::advisory::checked_output(
-        Command::new("zpool")
+        Command::new(zpool)
             .args(["status", "-P"])
             .env("LC_ALL", "C")
             .env_remove("ZPOOL_VDEV_NAME_GUID"),

@@ -64,9 +64,15 @@ pub(crate) type Probe = Result<Count, Failure>;
 /// counts the snapshots of the subvolume or dataset that holds `path`.
 pub(crate) fn probe(tool: Tool, path: &Path) -> Probe {
     match tool {
-        Tool::Btrfs => btrfs_using(path, std::ffi::OsStr::new("btrfs")),
-        Tool::Zfs => zfs(path),
+        Tool::Btrfs => btrfs_using(path, system_tool("btrfs")?.as_os_str()),
+        Tool::Zfs => zfs(path, &system_tool("zfs")?),
     }
+}
+
+/// the tool from the system directories only (`advisory::system_tool`); a missing or untrusted one
+/// is unavailable.
+fn system_tool(name: &str) -> Result<std::path::PathBuf, Failure> {
+    crate::advisory::system_tool(name).ok_or(Failure::Unavailable)
 }
 
 fn read(command: &mut Command) -> Result<String, Failure> {
@@ -131,19 +137,13 @@ fn btrfs_count(id: u64, output: &str) -> Option<usize> {
     )
 }
 
-fn zfs(path: &Path) -> Probe {
+fn zfs(path: &Path, tool: &Path) -> Probe {
     let path = std::fs::canonicalize(path).map_err(|_| Failure::Unavailable)?;
-    let mounts = read(Command::new("zfs").args([
-        "list",
-        "-H",
-        "-o",
-        "name,mountpoint",
-        "-t",
-        "filesystem",
-    ]))?;
+    let mounts =
+        read(Command::new(tool).args(["list", "-H", "-o", "name,mountpoint", "-t", "filesystem"]))?;
     let dataset = zfs_dataset(&path, &mounts).ok_or(Failure::Unavailable)?;
     let snapshots = read(
-        Command::new("zfs").args(["list", "-H", "-t", "snapshot", "-o", "name", "-r", dataset]),
+        Command::new(tool).args(["list", "-H", "-t", "snapshot", "-o", "name", "-r", dataset]),
     )?;
     Ok(Count::Zfs {
         count: zfs_count(dataset, &snapshots),

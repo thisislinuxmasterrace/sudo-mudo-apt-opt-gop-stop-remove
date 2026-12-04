@@ -5,6 +5,12 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+mod tool;
+
+#[cfg(target_os = "linux")]
+pub(crate) use tool::system_tool;
+
 const OUTPUT_LIMIT: u64 = 64 * 1024;
 
 /// why a lookup supplied nothing.

@@ -306,7 +306,13 @@ fn conclude(card: &Card<'_>, outcome: &Outcome, elapsed: Duration, cli: &Cli) ->
         }
         End::Finished { failed: false } => {
             if !cli.quiet {
-                let lines = summary::erased(&card.action(), elapsed, entries, &outcome.tally);
+                let mut lines = summary::erased(&card.action(), elapsed, entries, &outcome.tally);
+                if cli.read_back && outcome.tally.erased > 0 {
+                    lines.push(summary::read_back(
+                        outcome.tally.erased,
+                        crate::verify::DROPS_CACHE,
+                    ));
+                }
                 print_lines(Stream::Stderr, &lines);
             }
             leftovers(card, cli.quiet && cli.yes);

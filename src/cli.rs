@@ -115,7 +115,8 @@ pub struct Cli {
     /// read each file back after writing; keep it if the bytes differ
     ///
     /// a match shows what the filesystem returns now, not that old copies are gone. linux drops the file's
-    /// cache first. not for devices or free space.
+    /// cache first; on macos and windows the bytes most likely come from the cache. not for devices
+    /// or free space.
     #[arg(long, help_heading = "how")]
     pub read_back: bool,
 

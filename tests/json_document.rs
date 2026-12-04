@@ -118,7 +118,7 @@ fn a_real_run_adds_what_happened_to_each_target() {
             "kept": 2,
             "failed": 0,
             "names_at_reboot": 0,
-            "read_back": {"match": 2, "mismatch": 0}
+            "read_back": {"match": 2, "mismatch": 0, "cache_dropped": cfg!(target_os = "linux")}
         })
     );
     // with -f, the notes, the result line and the progress are the document's.

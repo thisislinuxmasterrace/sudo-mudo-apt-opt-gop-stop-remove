@@ -145,7 +145,7 @@ the details list every one, and the places no run ever looks at: renames, reflog
 
 ## what `--read-back` proves
 
-`--read-back` reads each file back after its synced pass and compares it with the new bytes. a match proves only that the filesystem returned those bytes at that moment, possibly from a cache. it does not inspect remapped blocks, snapshots or backups, and it is not the verification step of a sanitization standard. a log is not an erasure certificate either.
+`--read-back` reads each file back after its synced pass and compares it with the new bytes. a match proves only that the filesystem returned those bytes at that moment, possibly from a cache: linux asks the kernel to drop the file's cached pages first, but macos and windows most likely return the bytes the overwrite left in the cache (`cache_dropped: false` in the json), so there a match shows little more than that the writes were accepted. it does not inspect remapped blocks, snapshots or backups, and it is not the verification step of a sanitization standard. a log is not an erasure certificate either.
 
 - with `--read-back`, the bytes come from a random seed per file, held in memory and never written anywhere, so they can be produced again for the comparison without keeping a copy. the generator that expands the seed is not cryptographic, and does not need to be: the bytes only have to differ from the old contents, not stay secret.
 - a sparse file is read back over its whole logical length, holes included.

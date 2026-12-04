@@ -180,9 +180,10 @@ fn a_target_has_every_field_of_the_schema_in_order() {
     out.clear();
     target.write(&mut out);
     assert!(
-        out.ends_with(
-            ",\"result\":{\"erased\":3,\"removed\":1,\"kept\":0,\"failed\":0,\"names_at_reboot\":0,\"read_back\":{\"match\":3,\"mismatch\":0}}}"
-        ),
+        out.ends_with(&format!(
+            ",\"result\":{{\"erased\":3,\"removed\":1,\"kept\":0,\"failed\":0,\"names_at_reboot\":0,\"read_back\":{{\"match\":3,\"mismatch\":0,\"cache_dropped\":{}}}}}}}",
+            cfg!(target_os = "linux")
+        )),
         "{out}"
     );
 }

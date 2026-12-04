@@ -186,6 +186,11 @@ fn read_up_to(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
     Ok(filled)
 }
 
+/// whether the read-back asks to drop the file's cached pages first. without it, macos and windows
+/// most likely serve the read from the page cache the overwrite just filled, and the summary and the
+/// json say so.
+pub(crate) const DROPS_CACHE: bool = cfg!(target_os = "linux");
+
 /// asks the kernel to drop the cached pages of `file`, so the read-back comes from the disk. a hint only:
 /// its failure is ignored. elsewhere the read may still be served from the cache, so the check is weaker.
 #[cfg(target_os = "linux")]

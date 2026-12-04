@@ -195,7 +195,11 @@ impl RunResult {
             Some((matched, mismatched)) => {
                 out.push('{');
                 push_counts(out, &[("match", matched), ("mismatch", mismatched)]);
-                out.push('}');
+                out.push_str(if crate::verify::DROPS_CACHE {
+                    ",\"cache_dropped\":true}"
+                } else {
+                    ",\"cache_dropped\":false}"
+                });
             }
             None => out.push_str("null"),
         }

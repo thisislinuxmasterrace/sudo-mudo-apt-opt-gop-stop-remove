@@ -65,7 +65,7 @@ fn a_named_file_whose_read_back_differs_counts_as_a_mismatch() {
     assert_eq!(result["failed"], 1, "{document}");
     assert_eq!(
         result["read_back"],
-        serde_json::json!({"match": 0, "mismatch": 1}),
+        serde_json::json!({"match": 0, "mismatch": 1, "cache_dropped": crate::verify::DROPS_CACHE}),
         "{document}"
     );
     let errors = document["errors"].as_array().unwrap();
@@ -93,7 +93,7 @@ fn an_entry_whose_read_back_differs_counts_as_a_mismatch() {
     assert_eq!(result["kept"], 1, "{document}");
     assert_eq!(
         result["read_back"],
-        serde_json::json!({"match": 0, "mismatch": 1}),
+        serde_json::json!({"match": 0, "mismatch": 1, "cache_dropped": crate::verify::DROPS_CACHE}),
         "{document}"
     );
     let errors = document["errors"].as_array().unwrap();

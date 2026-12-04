@@ -69,6 +69,20 @@ pub(super) fn erased(action: &str, elapsed: Duration, entries: u64, tally: &Tall
     )]
 }
 
+/// `read back: 3 files matched` under the result of a `--read-back` run. where the file's cache was
+/// not dropped first (macos, windows), the bytes most likely came from the cache that the overwrite
+/// filled, not from the disk, and the line says so.
+pub(super) fn read_back(matched: u64, cache_dropped: bool) -> Line {
+    let mut text = format!(
+        "read back: {} matched",
+        count_grouped(matched, "file", "files")
+    );
+    if !cache_dropped {
+        text.push_str(", most likely from the cache, not the disk");
+    }
+    Line::text(2, text)
+}
+
 /// `not finished: erased 1,286 of 1,291 entries; kept 1 file and the 4 directories that hold it`,
 /// with the advice for a disk that reported an i/o error.
 pub(super) fn not_finished(entries: u64, tally: &Tally, disk_error: bool) -> Vec<Line> {
@@ -210,6 +224,18 @@ mod tests {
                 false
             ),
             "erased 1 file (2.1 mib)\n"
+        );
+    }
+
+    #[test]
+    fn the_read_back_line_says_when_the_cache_was_not_dropped() {
+        assert_eq!(
+            text(&[read_back(3, true)], None, false),
+            "  read back: 3 files matched\n"
+        );
+        assert_eq!(
+            text(&[read_back(1, false)], None, false),
+            "  read back: 1 file matched, most likely from the cache, not the disk\n"
         );
     }
 

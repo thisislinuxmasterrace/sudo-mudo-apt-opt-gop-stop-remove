@@ -2,7 +2,7 @@
 //! exact command. the snapshot commands follow the target's own filesystem.
 
 use super::entry::{Action, Entry};
-use super::{cloud_text, from_current_dir, git_card, in_repository, staged_only, sync_entry};
+use super::{cloud_text, git_card, in_repository, staged_only, sync_entry, written_like};
 use crate::assessment::known_copies::{GitCopy, GitScope, KnownCopy};
 use crate::assessment::target::TargetVolume;
 use crate::card::Target;
@@ -26,7 +26,7 @@ pub(in crate::card) fn depth_lines(target: &Target<'_>, indent: usize) -> Vec<Li
                     format!(
                         "{NAME} {} {}",
                         shell_word(&shown(target.path)),
-                        shell_word(&shown(&from_current_dir(path)))
+                        shell_word(&shown(&written_like(target.path, path)))
                     ),
                 ))
             }

@@ -295,7 +295,7 @@ fn backups_entry(targets: &[Target<'_>], with_targets: bool) -> Option<Entry> {
             command_paths.push(shell_word(&shown(target.path)));
         }
         for backup in own {
-            command_paths.push(shell_word(&shown(&from_current_dir(backup))));
+            command_paths.push(shell_word(&shown(&written_like(target.path, backup))));
             backups.push(backup);
         }
     }
@@ -327,8 +327,12 @@ fn backups_entry(targets: &[Target<'_>], with_targets: bool) -> Option<Entry> {
     )))
 }
 
-/// a path inside the current directory is written from there, like the targets on the command line.
-fn from_current_dir(path: &Path) -> PathBuf {
+/// a path written like the target it belongs to: from the current directory when the target was
+/// given relative and the path is inside it, otherwise in full.
+fn written_like(target: &Path, path: &Path) -> PathBuf {
+    if target.is_absolute() {
+        return path.to_path_buf();
+    }
     let Ok(current) = std::env::current_dir() else {
         return path.to_path_buf();
     };

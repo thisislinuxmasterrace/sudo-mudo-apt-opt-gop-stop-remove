@@ -61,10 +61,10 @@ pub(super) struct Facts {
     pub(super) swap: Vec<String>,
     /// (name of the device or partition, name of the holder, such as `dm-0`).
     pub(super) holders: Vec<(String, String)>,
-    /// true when btrfs, bcachefs or zfs is mounted anywhere on the system: a multi-device filesystem may
-    /// use this device, and its other members are not all in the mount table (a bcachefs source lists
-    /// its members joined by `:`).
-    pub(super) multi_device_fs: bool,
+    /// the type and mount point of the first btrfs, bcachefs or zfs mount on the system: a
+    /// multi-device filesystem may use this device, and its other members are not all in the mount
+    /// table (a bcachefs source lists its members joined by `:`).
+    pub(super) multi_device_fs: Option<(String, PathBuf)>,
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,11 +97,17 @@ impl Facts {
                 .iter()
                 .map(|(name, holder)| Problem::Holder(name.clone(), holder.clone())),
         );
-        if self.multi_device_fs {
-            problems.push(Problem::MultiDeviceFs);
+        if let Some((fstype, point)) = &self.multi_device_fs {
+            problems.push(Problem::MultiDeviceFs(fstype.clone(), point.clone()));
         }
         if let (Rotational::Reported, Some(reason)) = (&self.rotational, self.untrusted) {
             problems.push(Problem::Untrusted(reason));
+        } else if self.rotational != Rotational::Reported
+            && matches!(self.untrusted, Some("usb transport" | "removable media"))
+        {
+            problems.push(Problem::RemovableFlash(
+                self.rotational.as_text().to_owned(),
+            ));
         } else if !self.reported_rotating() {
             problems.push(Problem::NotRotational(self.rotational.as_text().to_owned()));
         }
@@ -119,10 +125,14 @@ pub(super) enum Problem {
     Swap(String),
     /// a name and the device that holds it, such as `dm-0`.
     Holder(String, String),
-    /// btrfs, bcachefs or zfs is mounted somewhere: its members are not all in the mount table.
-    MultiDeviceFs,
+    /// btrfs, bcachefs or zfs is mounted somewhere, here its type and mount point: its members are
+    /// not all in the mount table.
+    MultiDeviceFs(String, PathBuf),
     /// a report of rotational that a usb bridge, removable media or a hypervisor may have made up.
     Untrusted(&'static str),
+    /// a usb or removable device that does not report rotating, such as a usb stick or a memory
+    /// card: `queue/rotational` as read.
+    RemovableFlash(String),
     /// `queue/rotational` as read, when it is not 1.
     NotRotational(String),
 }
@@ -181,7 +191,8 @@ pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
     let table = read_mounts()?;
     let multi_device_fs = table
         .iter()
-        .any(|mount| matches!(mount.fstype.as_str(), "btrfs" | "zfs" | "bcachefs"));
+        .find(|mount| matches!(mount.fstype.as_str(), "btrfs" | "zfs" | "bcachefs"))
+        .map(|mount| (mount.fstype.clone(), mount.point.clone()));
     let swaps = read_swaps()?;
     let mut mounts = Vec::new();
     let mut swap = Vec::new();
@@ -274,7 +285,7 @@ impl Facts {
             mounts: Vec::new(),
             swap: Vec::new(),
             holders: Vec::new(),
-            multi_device_fs: false,
+            multi_device_fs: None,
         }
     }
 }
@@ -350,11 +361,35 @@ mod tests {
     #[test]
     fn btrfs_bcachefs_or_zfs_on_the_system_is_a_refusal() {
         let shared = Facts {
-            multi_device_fs: true,
+            multi_device_fs: Some(("zfs".to_owned(), PathBuf::from("/tank"))),
             ..facts()
         };
 
-        assert_eq!(shared.problems(), [Problem::MultiDeviceFs]);
+        assert_eq!(
+            shared.problems(),
+            [Problem::MultiDeviceFs(
+                "zfs".to_owned(),
+                PathBuf::from("/tank")
+            )]
+        );
+    }
+
+    #[test]
+    fn a_usb_stick_or_memory_card_is_removable_flash() {
+        for reason in ["usb transport", "removable media"] {
+            let stick = Facts {
+                rotational: Rotational::No,
+                untrusted: Some(reason),
+                ..facts()
+            };
+            assert_eq!(stick.problems(), [Problem::RemovableFlash("0".to_owned())]);
+        }
+        // an internal ssd and a virtual disk stay what they were.
+        let ssd = Facts {
+            rotational: Rotational::No,
+            ..facts()
+        };
+        assert_eq!(ssd.problems(), [Problem::NotRotational("0".to_owned())]);
     }
 
     #[test]

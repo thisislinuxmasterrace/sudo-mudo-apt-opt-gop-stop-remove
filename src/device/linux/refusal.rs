@@ -43,11 +43,16 @@ fn what(target: &Target, problem: &Problem) -> Message {
             .and_path(point),
         Problem::Swap(name) => member(name, "is in use as swap".to_owned()),
         Problem::Holder(name, holder) => member(name, format!("is in use by {holder}")),
-        Problem::MultiDeviceFs => {
-            start.and_text(": btrfs, bcachefs or zfs is mounted on this system")
-        }
+        Problem::MultiDeviceFs(fstype, point) => start
+            .and_text(format!(": {fstype} is mounted at "))
+            .and_path(point)
+            .and_text(format!(", and {fstype} can span several devices")),
         Problem::Untrusted(reason) => start.and_text(format!(
             " is not known to be a hard disk ({reason}; the reported type cannot be trusted)"
+        )),
+        Problem::RemovableFlash(text) => start.and_text(format!(
+            " is a usb stick, memory card or other removable flash drive (queue/rotational is {})",
+            crate::ui::shown_str(text)
         )),
         Problem::NotRotational(text) => start.and_text(format!(
             " is not known to be a hard disk (queue/rotational is {})",
@@ -72,11 +77,31 @@ pub(super) fn problem(target: &Target, problem: &Problem) -> Error {
                     .then_command(free_space_command(&shown(point))),
             )
         }
-        Problem::MultiDeviceFs => error
+        Problem::MultiDeviceFs(fstype, point) => {
+            // the filesystem's own tool lists its devices; it is named, never run.
+            let lists = match fstype.as_str() {
+                "btrfs" => format!(
+                    "; sudo btrfs filesystem show {} lists its devices",
+                    crate::explain::shell_word(&shown(point))
+                ),
+                "zfs" => "; zpool status lists the devices of every pool".to_owned(),
+                _ => String::new(),
+            };
+            error
+                .with_note(Message::text(format!(
+                    "a filesystem of several devices may use this one, and the mount table does not show all of them{lists}"
+                )))
+                .with_help(Help::fix(Message::text(BYPASS)))
+        }
+        // no drive-level erase to point to, and an overwrite misses the spare blocks: what is left
+        // is the medium itself, so there is no bypass hint either.
+        Problem::RemovableFlash(_) => error
             .with_note(Message::text(
-                "a filesystem of several devices may use this one, and the mount table does not show all of them",
+                "an overwrite does not reach its spare blocks, and such drives rarely have an erase of their own",
             ))
-            .with_help(Help::fix(Message::text(BYPASS))),
+            .with_help(Help::fix(Message::text(
+                "if the data is sensitive, destroy the drive, and encrypt the next one before use",
+            ))),
         // the drive's own erase is no way to erase a partition, so a partition is told what it takes.
         Problem::Untrusted(_) | Problem::NotRotational(_) => error
             .with_note(Message::text(if target.partition {
@@ -206,11 +231,35 @@ mod tests {
         assert!(usb.starts_with(
             "error: /dev/sdb is not known to be a hard disk (usb transport; the reported type cannot be trusted)\n"
         ));
-        let shared = lines(&problem(&disk, &Problem::MultiDeviceFs));
-        assert!(shared.starts_with(
-            "error: /dev/sdb: btrfs, bcachefs or zfs is mounted on this system\n  note: "
+        let shared = lines(&problem(
+            &disk,
+            &Problem::MultiDeviceFs("btrfs".to_owned(), PathBuf::from("/home")),
         ));
+        assert!(shared.starts_with(
+            "error: /dev/sdb: btrfs is mounted at /home, and btrfs can span several devices\n  note: "
+        ));
+        assert!(
+            shared.contains("; sudo btrfs filesystem show /home lists its devices\n"),
+            "{shared}"
+        );
         assert!(shared.ends_with(&format!("  help: {BYPASS}\n")));
+        let pool = lines(&problem(
+            &disk,
+            &Problem::MultiDeviceFs("zfs".to_owned(), PathBuf::from("/tank")),
+        ));
+        assert!(
+            pool.contains("; zpool status lists the devices of every pool\n"),
+            "{pool}"
+        );
+    }
+
+    #[test]
+    fn a_usb_stick_is_told_what_works_and_gets_no_bypass_hint() {
+        let disk = target("/dev/sdc", "sdc", false);
+        assert_eq!(
+            lines(&problem(&disk, &Problem::RemovableFlash("0".to_owned()))),
+            "error: /dev/sdc is a usb stick, memory card or other removable flash drive (queue/rotational is 0)\n  note: an overwrite does not reach its spare blocks, and such drives rarely have an erase of their own\n  help: if the data is sensitive, destroy the drive, and encrypt the next one before use\n"
+        );
     }
 
     #[test]

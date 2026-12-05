@@ -101,11 +101,19 @@ a device in use, or one an overwrite cannot fully reach, is refused before anyth
     note: an overwrite does not reach the spare blocks of a flash drive; the drive's own erase can
     help: add --i-know-what-i-am-doing to erase it anyway
   ```
+
+  a usb or removable drive that reports no rotation, such as a usb stick or a memory card, gets no hint to override the refusal, since nothing this tool does reaches all of it:
+
+  ```
+  error: /dev/sdc is a usb stick, memory card or other removable flash drive (queue/rotational is 0)
+    note: an overwrite does not reach its spare blocks, and such drives rarely have an erase of their own
+    help: if the data is sensitive, destroy the drive, and encrypt the next one before use
+  ```
 - **has zero size** (no medium), a logical block size that is not a power of two from 512 b to 1 mib, or a size that is not a multiple of that block size.
 - **is a virtual device:** device-mapper, md or loop (`/sys/devices/virtual/`). erase the disk or partition under it instead.
-- **may be part of a multi-device filesystem.** while a btrfs, zfs or bcachefs filesystem is mounted anywhere on the system, every device is refused. these filesystems can span several devices, and the mount table shows only one of them, so the tool cannot tell which disks they use.
+- **may be part of a multi-device filesystem.** while a btrfs, zfs or bcachefs filesystem is mounted anywhere on the system, every device is refused, and the error names the first such mount: `error: /dev/sdb: btrfs is mounted at /home, and btrfs can span several devices`. these filesystems can span several devices, and the mount table shows only one of them, so the tool cannot tell which disks they use.
 
-when the problem is a partition of the named disk, or the disk of the named partition, the error names it after the device: `error: /dev/sdb: /dev/sdb1 is mounted at /mnt`. every refusal that `--i-know-what-i-am-doing` lifts ends with `help: add --i-know-what-i-am-doing to erase it anyway`, except a mounted device named itself.
+when the problem is a partition of the named disk, or the disk of the named partition, the error names it after the device: `error: /dev/sdb: /dev/sdb1 is mounted at /mnt`. every refusal that `--i-know-what-i-am-doing` lifts ends with `help: add --i-know-what-i-am-doing to erase it anyway`, except a device that is itself mounted and a removable flash drive, though the flag lifts those two as well. for btrfs and zfs the note names the command that lists the filesystem's devices (`sudo btrfs filesystem show <mount>`, `zpool status`), so you can check whether the device is one of them first.
 
 after the refusals of a whole disk for something in use, a shared filesystem or the medium, the other ways to erase the refused disks follow, as on the card:
 

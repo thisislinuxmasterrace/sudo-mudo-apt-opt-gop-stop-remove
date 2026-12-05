@@ -265,6 +265,9 @@ fn reason(cause: Cause, target: &TargetFacts, files: &FileFacts) -> String {
         Cause::CopyOnWrite => format!("{fs} is copy-on-write"),
         Cause::Overlay => "overlay copies the file up; the lower layer is never written".to_owned(),
         Cause::Compression => format!("{fs} compresses {}", compressed_subject(target, files)),
+        Cause::Network if volume.filesystem.as_deref() == Some("drvfs") => {
+            "a windows drive seen through wsl; run mudo on windows for its facts".to_owned()
+        }
         Cause::Network => format!("{fs} is a network filesystem; the server writes"),
         Cause::RemoteDrive => {
             format!("{} is a remote drive; the server writes", volume.label())

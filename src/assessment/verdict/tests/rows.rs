@@ -142,6 +142,11 @@ fn row_4_network_fuse_remote_and_unreadable_cannot_tell() {
             "cannot tell if overwrite reaches old blocks: nfs is a network filesystem; the server writes",
         ),
         (
+            Some("drvfs"),
+            Cause::Network,
+            "cannot tell if overwrite reaches old blocks: a windows drive seen through wsl; run mudo on windows for its facts",
+        ),
+        (
             Some("fuse.sshfs"),
             Cause::FuseOrUnknown,
             "cannot tell if overwrite reaches old blocks: fuse.sshfs is fuse or unrecognized",

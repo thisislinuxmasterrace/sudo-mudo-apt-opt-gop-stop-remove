@@ -288,6 +288,7 @@ fn volume_of(path: &Path, meta: &Metadata) -> TargetVolume {
     let filesystem = crate::wipe::facts::linux_filesystem_name(
         storage::assessment_filesystem(&descriptor),
         mount.as_ref().map(|entry| entry.fs_type.as_str()),
+        mount.as_ref().map(|entry| entry.options.as_str()),
     );
     let name = filesystem.as_deref();
     let mut encryption = storage::assessment_encryption(&descriptor, name);

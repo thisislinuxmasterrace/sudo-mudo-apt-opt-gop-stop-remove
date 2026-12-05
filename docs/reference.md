@@ -249,7 +249,7 @@ the causes are checked in groups, from the top of this table down, and the first
 | `copy_on_write` | `will_not_reach` | `<fs> is copy-on-write`, or `<fs> is log-structured` for f2fs, nilfs2 and ubifs |
 | `overlay` | `will_not_reach` | `overlay copies the file up; the lower layer is never written` |
 | `compression` | `will_not_reach` | `<fs> compresses this file` (or `these files`) |
-| `network` | `unknown` | `<fs> is a network filesystem; the server writes` |
+| `network` | `unknown` | `<fs> is a network filesystem; the server writes`; for a windows drive under wsl (`facts.filesystem: "drvfs"`: wsl 1 drvfs, or a wsl 2 9p mount with `aname=drvfs`) `a windows drive seen through wsl; run mudo on windows for its facts` |
 | `remote_drive` | `unknown` | `<drive> is a remote drive; the server writes` |
 | `fuse_or_unknown` | `unknown` | `<fs> is fuse or unrecognized` |
 | `fs_unreadable` | `unknown` | `the filesystem type could not be read` |

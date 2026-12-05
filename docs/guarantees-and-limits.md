@@ -79,7 +79,7 @@ each reason has a json cause code in `verdict.causes`. when several apply, the o
 | `<fs> is copy-on-write`, `<fs> is log-structured` | `copy_on_write` | `will_not_reach` |
 | `overlay copies the file up; the lower layer is never written` | `overlay` | `will_not_reach` |
 | `<fs> compresses this file` (or `these files`, `2 of these files`) | `compression` | `will_not_reach` |
-| `<fs> is a network filesystem; the server writes` | `network` | `unknown` |
+| `<fs> is a network filesystem; the server writes`, or `a windows drive seen through wsl; run mudo on windows for its facts` (`/mnt/c` and the like, filesystem `drvfs`) | `network` | `unknown` |
 | `<drive> is a remote drive; the server writes` | `remote_drive` | `unknown` |
 | `<fs> is fuse or unrecognized` | `fuse_or_unknown` | `unknown` |
 | `the filesystem type could not be read` | `fs_unreadable` | `unknown` |

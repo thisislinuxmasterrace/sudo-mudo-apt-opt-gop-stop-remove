@@ -239,6 +239,10 @@ fn reach(target: &Target<'_>) -> Vec<Line> {
             "only erasing the lower layer itself, the image or directory it comes from; an image's layers also sit in every registry it was pushed to"
                 .to_owned(),
         ),
+        Cause::Network if volume.filesystem.as_deref() == Some("drvfs") => Some(
+            "mudo run on windows, which reads the drive's own facts and erases through ntfs"
+                .to_owned(),
+        ),
         Cause::Network | Cause::RemoteDrive => Some(
             "only the server: erase there, or ask its administrator; it may keep snapshots too"
                 .to_owned(),

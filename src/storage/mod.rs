@@ -88,6 +88,8 @@ const NETWORK: &[&str] = &[
     "ceph",
     "glusterfs",
     "9p",
+    // a windows drive under wsl: windows writes it, as a server writes a share.
+    "drvfs",
     "afs",
     "coda",
     "lustre",
@@ -268,6 +270,7 @@ mod tests {
             "ceph",
             "glusterfs",
             "9p",
+            "drvfs",
             "afs",
             "coda",
             "lustre",

@@ -25,6 +25,12 @@ pub(crate) enum CloudState {
     NoLocalData,
     /// windows offline or recall-on-access files: they may be downloaded first.
     MayRecall,
+    /// windows cloud files shown as reparse points: the erase refuses them.
+    #[cfg_attr(
+        not(any(windows, test)),
+        allow(dead_code, reason = "only windows refuses placeholders")
+    )]
+    Refused,
 }
 
 impl CloudState {
@@ -32,6 +38,7 @@ impl CloudState {
         match self {
             Self::NoLocalData => "no_local_data",
             Self::MayRecall => "may_recall",
+            Self::Refused => "refused",
         }
     }
 }
@@ -310,6 +317,12 @@ impl Pass {
                     PlaceholderKind::NoLocalData => CloudState::NoLocalData,
                     PlaceholderKind::MayRecall => CloudState::MayRecall,
                 },
+            });
+        }
+        if summary.refused_placeholders > 0 {
+            known.copies.push(KnownCopy::Cloud {
+                count: summary.refused_placeholders,
+                state: CloudState::Refused,
             });
         }
         known.ran.placeholders = cfg!(any(target_os = "macos", windows));

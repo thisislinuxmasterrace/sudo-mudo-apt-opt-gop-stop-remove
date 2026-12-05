@@ -41,6 +41,20 @@ const PATH_ATTEMPTS: usize = 3;
 pub(crate) const PLACEHOLDER_REFUSAL: &str =
     "cloud or offline placeholder, refusing to erase it; delete it through its service";
 
+/// shows cloud placeholders to this process as what they are: reparse points with their placeholder
+/// attributes. windows may disguise a placeholder as a plain file to some processes, and such a
+/// file would be overwritten instead of refused, and its sync service could upload the result. set
+/// once, before any path is looked at; the threads of the process start in this mode. returns false
+/// when windows refused the mode.
+pub(crate) fn expose_placeholders() -> bool {
+    use windows_sys::Wdk::Storage::FileSystem::RtlSetProcessPlaceholderCompatibilityMode;
+
+    /// `PHCM_EXPOSE_PLACEHOLDERS` of ntifs.h; a negative return is one of its errors.
+    const EXPOSE: i8 = 2;
+    // safety: the call takes the mode by value and changes only this process's placeholder mode.
+    unsafe { RtlSetProcessPlaceholderCompatibilityMode(EXPOSE) >= 0 }
+}
+
 /// opens `path` for overwriting, with read, write and delete access.
 pub fn open_for_erase(path: &Path) -> io::Result<File> {
     // open the entry itself, not a link it may have been replaced with since the check

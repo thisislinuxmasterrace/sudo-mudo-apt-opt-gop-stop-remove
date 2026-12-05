@@ -4,6 +4,13 @@ use super::restart::only_shown;
 use super::*;
 
 #[test]
+fn windows_accepts_the_mode_that_exposes_placeholders() {
+    assert!(expose_placeholders());
+    // setting it again is the same mode.
+    assert!(expose_placeholders());
+}
+
+#[test]
 fn failed_handle_calls_preserve_the_entry() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data");

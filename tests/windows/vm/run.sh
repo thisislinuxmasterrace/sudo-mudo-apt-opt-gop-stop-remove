@@ -77,7 +77,8 @@ else
     cp "$debug" "$job/mudo-debug.exe"
     cp "$unit" "$job/unit.exe"
     cp "$invocation" "$job/invocation.exe"
-    cp tests/windows/locks.ps1 tests/windows/fat32.ps1 tests/windows/bitlocker.ps1 "$job/"
+    cp tests/windows/locks.ps1 tests/windows/fat32.ps1 tests/windows/bitlocker.ps1 \
+        tests/windows/placeholders.ps1 "$job/"
     cp tests/output_golden/{windows.json,windows.ps1} "$job/"
     printf '%s\n' "$debug" >"$job/debug-path.txt"
     if [[ $bless == 1 ]]; then

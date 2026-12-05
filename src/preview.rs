@@ -165,6 +165,11 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) -> O
         summary.links += 1;
     } else if crate::entry::is_unsupported_reparse(&meta) {
         summary.other += 1;
+        // windows shows this process a cloud placeholder as the reparse point it is: the erase
+        // refuses it, and its flags still make it a cloud copy.
+        if !crate::storage::placeholder_of(&meta).is_empty() {
+            summary.refused_placeholders += 1;
+        }
     } else if file_type.is_dir() {
         summary.dirs += 1;
         if walk.recursive && add_children(walk, summary, path, &meta, rel) {

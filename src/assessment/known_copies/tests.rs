@@ -430,4 +430,20 @@ fn counted_placeholders_are_a_cloud_copy_and_links_get_nothing() {
         find(dir.path(), TargetKind::Link, &summary),
         KnownCopies::default()
     );
+    // a placeholder shown as a reparse point is refused: a cloud copy of its own state.
+    let refused = Summary {
+        refused_placeholders: 1,
+        ..summary
+    };
+    let known = find(dir.path(), TargetKind::Dir, &refused);
+    let states: Vec<_> = known
+        .copies
+        .iter()
+        .filter_map(|copy| match copy {
+            KnownCopy::Cloud { count, state } => Some((*count, state.code())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states.last(), Some(&(1, "refused")));
+    assert_eq!(states.len(), 2);
 }

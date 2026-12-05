@@ -66,6 +66,9 @@ Invoke-Step 'locked file scenarios' {
 Invoke-Step 'fat32 volumes' {
     & $shell -NoProfile -File (Join-Path $here 'fat32.ps1') -Binary $release -ScratchRoot $env:TEMP
 }
+Invoke-Step 'cloud placeholders' {
+    & $shell -NoProfile -File (Join-Path $here 'placeholders.ps1') -Binary $release -ScratchRoot $env:TEMP
+}
 Invoke-Step 'bitlocker states' {
     & $shell -NoProfile -File (Join-Path $here 'bitlocker.ps1') -Binary $release -ScratchRoot $env:TEMP
 }

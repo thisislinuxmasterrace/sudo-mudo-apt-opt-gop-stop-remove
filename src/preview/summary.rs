@@ -42,6 +42,9 @@ pub struct Summary {
     /// regular files that report a cloud or offline placeholder flag, for the warning and the
     /// json `cloud` copy.
     pub placeholders: u64,
+    /// reparse points that report a placeholder flag (windows cloud files): the erase refuses
+    /// them, and they are a `cloud` copy too.
+    pub refused_placeholders: u64,
     /// regular files with no local data (macos dataless), for the verdict.
     pub dataless: u64,
     /// regular files whose metadata marks them compressed (the ntfs attribute, macos
@@ -95,6 +98,7 @@ pub fn total(parts: &[Summary]) -> Summary {
         total.unreadable += part.unreadable;
         total.other += part.other;
         total.placeholders += part.placeholders;
+        total.refused_placeholders += part.refused_placeholders;
         total.dataless += part.dataless;
         total.compressed += part.compressed;
         total.shared += part.shared;

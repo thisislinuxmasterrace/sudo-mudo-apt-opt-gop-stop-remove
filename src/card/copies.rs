@@ -119,25 +119,24 @@ fn card_entries(card: &Card<'_>) -> Vec<Entry> {
             }
         }
     }
-    let placeholders: u64 = card
-        .targets
-        .iter()
-        .flat_map(|target| &target.copies.copies)
-        .map(|copy| match copy {
-            KnownCopy::Cloud { count, .. } => *count,
-            _ => 0,
-        })
-        .sum();
-    let state = card
-        .targets
-        .iter()
-        .flat_map(|target| &target.copies.copies)
-        .find_map(|copy| match copy {
-            KnownCopy::Cloud { state, .. } => Some(*state),
-            _ => None,
-        });
-    if let Some(state) = state {
-        add(Entry::new(vec![words(cloud_text(placeholders, state))]));
+    // one line per state: a refused placeholder is not downloaded, an offline file may be.
+    for state in [
+        CloudState::NoLocalData,
+        CloudState::MayRecall,
+        CloudState::Refused,
+    ] {
+        let placeholders: u64 = card
+            .targets
+            .iter()
+            .flat_map(|target| &target.copies.copies)
+            .map(|copy| match copy {
+                KnownCopy::Cloud { count, state: kind } if *kind == state => *count,
+                _ => 0,
+            })
+            .sum();
+        if placeholders > 0 {
+            add(Entry::new(vec![words(cloud_text(placeholders, state))]));
+        }
     }
     let shared: u64 = card
         .targets
@@ -388,6 +387,14 @@ fn cloud_text(placeholders: u64, state: CloudState) -> String {
         }
         (CloudState::MayRecall, n) => format!(
             "cloud: {} files are offline or recall on access; they may be downloaded first",
+            crate::ui::grouped(n)
+        ),
+        (CloudState::Refused, 1) => {
+            "cloud: 1 file is a cloud placeholder, which is not erased; delete it through its service"
+                .to_owned()
+        }
+        (CloudState::Refused, n) => format!(
+            "cloud: {} files are cloud placeholders, which are not erased; delete them through their service",
             crate::ui::grouped(n)
         ),
     }

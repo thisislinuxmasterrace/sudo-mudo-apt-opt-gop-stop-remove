@@ -37,7 +37,7 @@ a file erase continues on any of these; the card only warns. [free-space wiping]
 a cloud placeholder is a file whose contents live only with a cloud provider, such as icloud with "optimize storage" or onedrive files on demand. only the name and metadata exist locally. the tool recognizes them from metadata, without reading the file's data, and prints one warning per run.
 
 - on macos such a file has no local data (apple calls it dataless), so only its name is removed. downloads are turned off while it is opened, so nothing is downloaded; when they cannot be turned off, the file is kept with an error.
-- on windows a file marked offline or recall on access (fetched from the provider when opened) is overwritten, and opening it may download it first. files that a cloud provider manages as reparse points stay refused.
+- on windows a file that onedrive or another provider manages is refused, downloaded or not; the tool asks windows to show it cloud files as what they are, which windows may otherwise hide from a program. the card names the ones that are not downloaded as a cloud copy. delete such files through their service, then from its recycle bin and version history. a plain file marked offline or recall on access (fetched when opened), with no provider behind it, is overwritten, and opening it may download it first.
 - the provider keeps its copy either way. a missing flag does not prove the data is local.
 
 ### what one pass does
@@ -126,7 +126,7 @@ the card before an erase names the copies it found next to each target, with one
 | git | tracked, in the history, on a fetched remote branch, or only staged in the index; a tree counts its files; a repository erased with the tree says so and is not a copy | yes, unless erased with the tree |
 | editor backup | the non-empty backup, swap and auto-save files next to a named file (`name~`, `.name.swp`, ...), with the command that erases them too | yes |
 | sync | the provider whose folder holds the target (dropbox, onedrive, icloud drive, syncthing, ...) | yes |
-| cloud | placeholders with no local data (macos), or files offline or recalled on access (windows) | yes |
+| cloud | placeholders with no local data (macos), cloud placeholders that are refused, or files offline or recalled on access (windows) | yes |
 | shared blocks | linux, on xfs and ocfs2: files that share blocks with another file, such as a copy made with `cp --reflink`; the other file keeps the old bytes until it is erased too | yes |
 | snapshots | the btrfs subvolume, zfs dataset, apfs volume or windows drive count | no |
 | trash | only in the details: the target is inside a trash folder | no |
@@ -185,7 +185,7 @@ the drive's own erase is built into the drive and can also wipe spare and remapp
 
 the tests run in ci on linux, macos and windows, and some also in virtual machines. these parts have not been verified:
 
-- **windows:** checked in hosted ci and in an isolated windows 11 virtual machine: locked files, read-back and logging, reparse points, cancellation, disposable fat32 volumes and the bitlocker states of a disposable virtual disk. the locked-file runs through native sudo happen only in the virtual machine, because hosted runners have no native sudo; they include the rename and delete through the open handle while another program holds the file. deletion at reboot was seen to remove a test file after a reboot, but the complete interactive reboot fallback is unverified. none of this is a hardware test.
+- **windows:** checked in hosted ci and in an isolated windows 11 virtual machine: locked files, read-back and logging, reparse points, cancellation, disposable fat32 volumes, the placeholders of a sync root registered for the test (not a real onedrive account) and the bitlocker states of a disposable virtual disk. the locked-file runs through native sudo happen only in the virtual machine, because hosted runners have no native sudo; they include the rename and delete through the open handle while another program holds the file. deletion at reboot was seen to remove a test file after a reboot, but the complete interactive reboot fallback is unverified. none of this is a hardware test.
 - **block devices:** real device erasure is unverified.
 - **antivirus and cloud providers:** how they react is unverified.
 - **windows storage:** refs, compressed ntfs, the identity of the log file, and volume mount points are unverified.

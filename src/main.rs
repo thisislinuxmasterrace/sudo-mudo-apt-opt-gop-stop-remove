@@ -88,6 +88,11 @@ const EXIT_SECOND_SIGNAL: u8 = 130;
 
 // `--json` is looked for before anything else, so even the sudo refusal is a document.
 fn main() -> ExitCode {
+    // before any path is looked at: a placeholder windows disguised as a plain file would be
+    // overwritten instead of refused. a refused mode leaves the default, which the placeholder
+    // attributes still catch where windows shows them.
+    #[cfg(windows)]
+    platform::windows::expose_placeholders();
     document::start(document::asked(std::env::args_os()));
     let code = run();
     // the log's `end` record carries the same outcome and exit code as the document; an `end` that

@@ -115,6 +115,7 @@ hosted windows runners have no native sudo, so the windows checks that need it r
 - the unit and invocation tests that windows ci runs,
 - the locked-file scenarios (`tests/windows/locks.ps1`),
 - the fat32 volume checks (`tests/windows/fat32.ps1`),
+- the cloud placeholders of a sync root registered with the cloud filter api (`tests/windows/placeholders.ps1`),
 - the bitlocker states on a virtual disk (`tests/windows/bitlocker.ps1`),
 - the [golden output](#golden-output) corpus (`tests/output_golden/windows.ps1`).
 
@@ -148,6 +149,7 @@ these run by hand or in a ci job, outside `cargo test`:
 | `npm/tests.mjs` | offline release archive, package and launcher checks (needs node, python 3, tar and unzip) | `node --test npm/tests.mjs` |
 | `tests/windows/locks.ps1` | locked-file scenarios on windows, including unicode paths, json logging, a holder that shares delete and read-only files (needs pwsh 7+ and native sudo; touches only a fresh temp directory) | `tests/windows/vm/run.sh`, the `windows locks` workflow when the runner has native sudo, or `pwsh -File tests/windows/locks.ps1 -Binary <path>` |
 | `tests/windows/fat32.ps1` | free-space wipe on disposable 128 mib and 5 gib fat32 virtual disks (administrator, vm only) | `tests/windows/vm/run.sh` |
+| `tests/windows/placeholders.ps1` | in-sync, pinned and dehydrated placeholders of a sync root registered for the test are refused and keep their bytes, and a plain file there is erased (administrator, vm only) | `tests/windows/vm/run.sh` |
 | `tests/windows/bitlocker.ps1` | the json `facts.protection` of a file on a disposable 2 gib bitlocker virtual disk: off, used space only, suspended, converting and on (administrator, vm only; skipped where windows has no bitlocker) | `tests/windows/vm/run.sh` |
 | `tests/output_golden/macos.py capture\|check [--actual <path>] <binary> <corpus>` | exact macos pipe output through sudo, with and without `-q`, and the questions on a terminal | the macos ci job |
 | `tests/output_golden/windows.ps1` | exact windows pipe output through native sudo, with and without `-q` (vm only) | `tests/windows/vm/run.sh` |

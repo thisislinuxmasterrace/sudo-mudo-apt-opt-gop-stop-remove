@@ -289,7 +289,11 @@ fn volume_of(path: &Path, meta: &Metadata) -> TargetVolume {
         encryption = encryption.with_fscrypt(storage::encrypted_file(&file));
     }
     let block = storage::block_dir(&descriptor);
-    TargetVolume {
+    let lower = mount
+        .as_ref()
+        .filter(|entry| entry.fs_type == "ecryptfs" && entry.source.is_absolute())
+        .map(|entry| entry.source.clone());
+    let volume = TargetVolume {
         os: Os::Linux,
         compression: storage::assessment_compression(&descriptor, name),
         encryption,
@@ -299,6 +303,35 @@ fn volume_of(path: &Path, meta: &Metadata) -> TargetVolume {
         mount: mount.map(|entry| entry.point),
         filesystem,
         ..TargetVolume::unread(Os::Linux)
+    };
+    match lower {
+        Some(lower) if volume.filesystem.as_deref() == Some("ecryptfs") => {
+            below_ecryptfs(volume, &lower)
+        }
+        _ => volume,
+    }
+}
+
+/// ecryptfs keeps each file encrypted in a file of the filesystem below it, the source of its
+/// mount, so that filesystem and its device decide where an overwrite lands. the target keeps its
+/// own mount point and the ecryptfs encryption. a lower directory that cannot be read, or another
+/// ecryptfs, leaves the ecryptfs facts, which cannot tell.
+#[cfg(target_os = "linux")]
+fn below_ecryptfs(upper: TargetVolume, lower: &Path) -> TargetVolume {
+    let Ok(meta) = std::fs::symlink_metadata(lower) else {
+        return upper;
+    };
+    if !meta.is_dir() {
+        return upper;
+    }
+    let below = volume_of(lower, &meta);
+    if matches!(below.filesystem.as_deref(), None | Some("ecryptfs")) {
+        return upper;
+    }
+    TargetVolume {
+        encryption: Encryption::Ecryptfs,
+        mount: upper.mount,
+        ..below
     }
 }
 

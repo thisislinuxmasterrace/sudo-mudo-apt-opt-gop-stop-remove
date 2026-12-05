@@ -205,6 +205,33 @@ fn protection_is_null_on_linux_and_unknown_when_not_read_elsewhere() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn ecryptfs_takes_the_facts_of_the_filesystem_below_it() {
+    let lower = tempfile::tempdir().unwrap();
+    let upper = TargetVolume {
+        filesystem: Some("ecryptfs".to_owned()),
+        mount: Some(PathBuf::from("/home/user")),
+        encryption: Encryption::Ecryptfs,
+        ..TargetVolume::unread(Os::Linux)
+    };
+    let below = observe(lower.path()).volume;
+    assert_eq!(
+        below_ecryptfs(upper.clone(), lower.path()),
+        TargetVolume {
+            encryption: Encryption::Ecryptfs,
+            mount: Some(PathBuf::from("/home/user")),
+            ..below
+        }
+    );
+    // a lower directory that cannot be read leaves the ecryptfs facts.
+    let missing = lower.path().join("missing");
+    assert_eq!(below_ecryptfs(upper.clone(), &missing), upper);
+    let file = lower.path().join("file");
+    std::fs::write(&file, b"x").unwrap();
+    assert_eq!(below_ecryptfs(upper.clone(), &file), upper);
+}
+
 #[test]
 fn the_volume_label_prefers_the_drive_then_the_mount() {
     let mut volume = TargetVolume::unread(Os::Windows);

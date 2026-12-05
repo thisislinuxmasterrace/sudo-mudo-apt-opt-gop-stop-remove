@@ -190,10 +190,13 @@ pub(crate) fn depth_lines(indent: usize, partition: bool) -> Vec<Line> {
     }
     lines.extend([
         item(
-            "nvme: nvme sanitize /dev/<controller> --sanact=2 asks for a block erase, nvme format /dev/<namespace> --ses=1 for a user-data erase; which ones work and which namespaces they reach depend on the controller, and both can destroy data beyond the target",
+            "nvme: nvme sanitize /dev/<controller> --sanact=2 asks for a block erase, nvme format /dev/<namespace> --ses=1 for a user-data erase; which ones work and which namespaces they reach depend on the controller, and both can destroy data beyond the target. nvme sanitize-log /dev/<controller> shows how a sanitize went",
         ),
         item(
-            "ata: a security erase needs a password set first, and an interruption can leave the drive locked; a frozen drive refuses it until it is power cycled",
+            "ata: a security erase needs a password set first, and an interruption can leave the drive locked; a frozen drive refuses it until it is power cycled, and hdparm -I shows whether it is frozen. hdparm -N with no value shows a hidden area at the end of the disk that an overwrite of the visible size misses; given a value, it changes the size the drive shows and can lose data",
+        ),
+        item(
+            "a self-encrypting (opal) drive can be reset with the psid printed on its label, which destroys its key and with it everything on the drive; that is the drive maker's tool, never run from here",
         ),
         item(
             "luks: cryptsetup luksErase /dev/<luks-volume> removes the keyslots and leaves the data area; access is gone only when no key, header backup or open mapping remains",
@@ -283,6 +286,13 @@ mod tests {
         assert!(depth.contains("/dev/<controller>") && depth.contains("/dev/<namespace>"));
         assert!(depth.contains("both can destroy data beyond the target"));
         assert!(depth.contains("header backup"));
+        // the read-only looks are named; hdparm -N is warned about when given a value.
+        assert!(depth.contains("nvme sanitize-log /dev/<controller> shows how a sanitize went"));
+        assert!(depth.contains("hdparm -I shows whether it is frozen"));
+        assert!(
+            depth.contains("given a value, it changes the size the drive shows and can lose data")
+        );
+        assert!(depth.contains("psid printed on its label"));
         assert!(!depth.contains("partition"), "{depth}");
     }
 

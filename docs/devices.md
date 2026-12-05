@@ -55,7 +55,7 @@ line by line:
 - **a partition:** when a device of the run is a partition, the advice ends with `each destroys everything on the whole drive, other partitions included, and cannot be undone.`, and the details start with `a partition: firmware commands erase the whole drive, including other partitions; never put a partition path into one`.
 - **`not checked:`** what an overwrite of a device never reaches or sees: spare and remapped blocks, the hidden areas, and copies in backup tools.
 - **notes:** a dry run with `--log` adds `--log is not written in a dry run`. `-y` adds `-y does not skip the question: a device is erased only after its path is typed`.
-- **the details:** `?` at the question and `-v` add the block size, the medium as the kernel reports it, each partition with its size and mount points, what the overwrite reaches, and how nvme sanitize and format, ata security erase and `cryptsetup luksErase` work and where they stop. commands there are printed, never run, and support is not assumed.
+- **the details:** `?` at the question and `-v` add the block size, the medium as the kernel reports it, each partition with its size and mount points, what the overwrite reaches, and how nvme sanitize and format, ata security erase, the psid reset of a self-encrypting drive and `cryptsetup luksErase` work and where they stop, with the read-only looks that go with them: `nvme sanitize-log`, `hdparm -I` for a frozen drive and `hdparm -N` with no value for a hidden area at the end of the disk (with a value it changes the size the drive shows and can lose data). commands there are printed, never run, and support is not assumed.
 
 ## targets
 

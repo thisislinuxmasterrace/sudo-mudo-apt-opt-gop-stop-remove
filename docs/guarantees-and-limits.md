@@ -185,7 +185,7 @@ the drive's own erase is built into the drive and can also wipe spare and remapp
 
 the tests run in ci on linux, macos and windows, and some also in virtual machines. these parts have not been verified:
 
-- **windows:** checked in hosted ci and in an isolated windows 11 virtual machine: locked files, read-back and logging, reparse points, cancellation and disposable fat32 volumes. the locked-file runs through native sudo happen only in the virtual machine, because hosted runners have no native sudo; they include the rename and delete through the open handle while another program holds the file. deletion at reboot was seen to remove a test file after a reboot, but the complete interactive reboot fallback is unverified. none of this is a hardware test.
+- **windows:** checked in hosted ci and in an isolated windows 11 virtual machine: locked files, read-back and logging, reparse points, cancellation, disposable fat32 volumes and the bitlocker states of a disposable virtual disk. the locked-file runs through native sudo happen only in the virtual machine, because hosted runners have no native sudo; they include the rename and delete through the open handle while another program holds the file. deletion at reboot was seen to remove a test file after a reboot, but the complete interactive reboot fallback is unverified. none of this is a hardware test.
 - **block devices:** real device erasure is unverified.
 - **antivirus and cloud providers:** how they react is unverified.
 - **windows storage:** refs, compressed ntfs, the identity of the log file, and volume mount points are unverified.

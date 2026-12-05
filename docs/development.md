@@ -115,6 +115,7 @@ hosted windows runners have no native sudo, so the windows checks that need it r
 - the unit and invocation tests that windows ci runs,
 - the locked-file scenarios (`tests/windows/locks.ps1`),
 - the fat32 volume checks (`tests/windows/fat32.ps1`),
+- the bitlocker states on a virtual disk (`tests/windows/bitlocker.ps1`),
 - the [golden output](#golden-output) corpus (`tests/output_golden/windows.ps1`).
 
 it cross-builds with the `x86_64-pc-windows-gnu` target (needs mingw-w64 and `jq`), copies the binaries into the vm's shared folder and prints the vm's output. it exits with 0 when every check passed. results are kept in `<shared>/results/`.
@@ -136,7 +137,7 @@ then:
 
 the install script installs pwsh 7, turns on native sudo in inline mode and registers a logon task that starts the runner with the highest privileges. the runner watches `\\host.lan\Data\jobs` and runs one job at a time in the logged-on console. `MUDO_WIN_CONTAINER`, `MUDO_WIN_SHARED`, `MUDO_WIN_TARGET_DIR` and `MUDO_WIN_TIMEOUT` change the defaults of `run.sh`.
 
-the checks run the gnu build, while the release archives use msvc. the fat32 checks create, fill and delete two virtual disks inside the vm.
+the checks run the gnu build, while the release archives use msvc. the fat32 checks create, fill and delete two virtual disks inside the vm; the bitlocker checks encrypt, suspend, decrypt and encrypt again one more.
 
 ## scripts
 
@@ -147,6 +148,7 @@ these run by hand or in a ci job, outside `cargo test`:
 | `npm/tests.mjs` | offline release archive, package and launcher checks (needs node, python 3, tar and unzip) | `node --test npm/tests.mjs` |
 | `tests/windows/locks.ps1` | locked-file scenarios on windows, including unicode paths, json logging, a holder that shares delete and read-only files (needs pwsh 7+ and native sudo; touches only a fresh temp directory) | `tests/windows/vm/run.sh`, the `windows locks` workflow when the runner has native sudo, or `pwsh -File tests/windows/locks.ps1 -Binary <path>` |
 | `tests/windows/fat32.ps1` | free-space wipe on disposable 128 mib and 5 gib fat32 virtual disks (administrator, vm only) | `tests/windows/vm/run.sh` |
+| `tests/windows/bitlocker.ps1` | the json `facts.protection` of a file on a disposable 2 gib bitlocker virtual disk: off, used space only, suspended, converting and on (administrator, vm only; skipped where windows has no bitlocker) | `tests/windows/vm/run.sh` |
 | `tests/output_golden/macos.py capture\|check [--actual <path>] <binary> <corpus>` | exact macos pipe output through sudo, with and without `-q`, and the questions on a terminal | the macos ci job |
 | `tests/output_golden/windows.ps1` | exact windows pipe output through native sudo, with and without `-q` (vm only) | `tests/windows/vm/run.sh` |
 | `tests/windows/vm/run.sh` | every windows check above plus the windows unit tests, in a local windows vm; `MUDO_GOLDEN_BLESS=1` rewrites `windows.json` | see [windows vm](#windows-vm) |

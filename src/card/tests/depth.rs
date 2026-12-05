@@ -18,7 +18,7 @@ fn the_depth_view_gives_every_command_and_everything_not_checked() {
         "  details\n",
         "    git: /home/ann/proj\n",
         "      tracked: yes · in history: yes · on a fetched remote branch: yes\n",
-        "      → rotate a secret first: forks, clones and ci caches keep it\n",
+        "      → rotate a secret first: forks, clones, ci caches and the hosting service's cached views and pull request refs keep it\n",
         "      → find which remote branch: git log --remotes --oneline -1 -- .env\n",
         "      → look for other leaks: gitleaks git /home/ann/proj\n",
         "        git filter-repo --path .env --invert-paths\n",

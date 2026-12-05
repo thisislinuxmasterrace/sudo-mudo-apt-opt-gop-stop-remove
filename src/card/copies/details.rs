@@ -113,7 +113,7 @@ fn git_depth(git: &GitCopy, target: &Target<'_>) -> Entry {
         ));
     }
     entry = entry.with(Action::text(
-        "rotate a secret first: forks, clones and ci caches keep it",
+        "rotate a secret first: forks, clones, ci caches and the hosting service's cached views and pull request refs keep it",
     ));
     if git.remote == Remote::Seen && git.scope == GitScope::File {
         entry = entry.with(Action::inline(

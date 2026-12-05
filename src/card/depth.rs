@@ -15,11 +15,12 @@ use crate::ui::paint::Paint;
 use crate::ui::{count, shown, shown_str};
 
 /// what no run looks at, for any target. the docs list the same places.
-const NEVER_CHECKED: [&str; 8] = [
+const NEVER_CHECKED: [&str; 9] = [
     "renames and unreachable objects in git",
     "editor history elsewhere",
     "application caches and thumbnails",
-    "shell history",
+    "desktop search indexes",
+    "sudo's log and shell history (the names you typed)",
     "attachments in mail and chat",
     "the filesystem journal",
     "the page cache",
@@ -235,7 +236,8 @@ fn reach(target: &Target<'_>) -> Vec<Line> {
             Some(format!("erasing free space after the erase, or {key}"))
         }
         Cause::Overlay => Some(
-            "only erasing the lower layer itself, the image or directory it comes from".to_owned(),
+            "only erasing the lower layer itself, the image or directory it comes from; an image's layers also sit in every registry it was pushed to"
+                .to_owned(),
         ),
         Cause::Network | Cause::RemoteDrive => Some(
             "only the server: erase there, or ask its administrator; it may keep snapshots too"

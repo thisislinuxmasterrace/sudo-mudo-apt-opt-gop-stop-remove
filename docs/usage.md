@@ -136,8 +136,8 @@ the card is kept short so that it and the question fit on an 80 by 24 terminal. 
     → earlier versions: sudo mudo apt opt gop stop remove free-space /
     not checked: other clones and forks; earlier versions in free space; backup tools; swap;
       renames and unreachable objects in git; editor history elsewhere; application caches and
-      thumbnails; shell history; attachments in mail and chat; the filesystem journal; the page
-      cache; hibernation
+      thumbnails; desktop search indexes; sudo's log and shell history (the names you typed);
+      attachments in mail and chat; the filesystem journal; the page cache; hibernation
 ```
 
 the details list:

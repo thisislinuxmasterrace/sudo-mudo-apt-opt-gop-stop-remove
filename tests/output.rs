@@ -123,7 +123,9 @@ fn verbose_adds_the_details_to_the_dry_run() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("\n  details\n"), "{text}");
     assert!(
-        text.contains("shell history; attachments in mail and chat"),
+        text.contains(
+            "sudo's log and shell history (the names you typed); attachments in mail and chat"
+        ),
         "{text}"
     );
     assert!(text.ends_with("\ndry run: nothing was erased\n"), "{text}");

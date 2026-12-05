@@ -260,7 +260,7 @@ impl FreeSpace {
                 "deleting the snapshots and clones first, of every subvolume or dataset that shares the space, then the fill; or {key}"
             ))],
             Cause::Overlay => vec![reaches(
-                "only erasing the lower layer itself, the image or directory it comes from"
+                "only erasing the lower layer itself, the image or directory it comes from; an image's layers also sit in every registry it was pushed to"
                     .to_owned(),
             )],
             Cause::DataJournal => vec![reaches(

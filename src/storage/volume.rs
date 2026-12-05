@@ -33,10 +33,7 @@ pub(crate) enum Protection {
 /// which volume encryption a protection report names. each platform reports at most one of them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum VolumeEncryption {
-    #[cfg_attr(
-        not(any(target_os = "macos", test)),
-        expect(dead_code, reason = "only macos reports filevault")
-    )]
+    /// only macos reports it; the details of every platform know what it means.
     FileVault,
     #[cfg_attr(
         not(any(windows, test)),

@@ -312,7 +312,7 @@ when not `null` it has two members, either of which can be `null`:
 | `sync` | `root` and `provider`: a folder of a sync client above the target, or a syncthing folder (one that holds `.stfolder`) above or inside a tree. see [sync folders](#sync-folders) |
 | `trash` | `root`: the target is inside a trash folder |
 | `cloud` | `count` of cloud placeholder files and `state`: `no_local_data` (macos: nothing is local, only the names go) or `may_recall` (windows: the file may be downloaded first) |
-| `snapshots` | only with a count above 0: `scope` `volume` with `tool` `tmutil` (macos) or `vss` (windows), `scope` `subvolume` with `btrfs` (the direct snapshots of the target's subvolume) or `scope` `dataset` with `zfs` (linux), and `count` |
+| `snapshots` | only with a count above 0: `scope` `volume` with `tool` `tmutil` (macos) or `vss` (windows), `scope` `subvolume` with `btrfs` (the direct snapshots of the target's subvolume) or `scope` `dataset` with `zfs` (linux: the snapshots of the dataset that holds the target, as the mount table names it), and `count` |
 
 #### git copies
 

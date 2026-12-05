@@ -137,27 +137,42 @@ fn btrfs_count(id: u64, output: &str) -> Option<usize> {
     )
 }
 
+/// counts the snapshots of the dataset mounted where `path` is. `-d 1` lists only that dataset's
+/// own snapshots, so those of its children never fill the output cap.
 fn zfs(path: &Path, tool: &Path) -> Probe {
-    let path = std::fs::canonicalize(path).map_err(|_| Failure::Unavailable)?;
-    let mounts =
-        read(Command::new(tool).args(["list", "-H", "-o", "name,mountpoint", "-t", "filesystem"]))?;
-    let dataset = zfs_dataset(&path, &mounts).ok_or(Failure::Unavailable)?;
+    let dataset = mounted_dataset(path).ok_or(Failure::Unavailable)?;
     let snapshots = read(
-        Command::new(tool).args(["list", "-H", "-t", "snapshot", "-o", "name", "-r", dataset]),
+        Command::new(tool)
+            .args(["list", "-H", "-t", "snapshot", "-o", "name", "-d", "1"])
+            .arg(&dataset),
     )?;
     Ok(Count::Zfs {
-        count: zfs_count(dataset, &snapshots),
-        dataset: dataset.to_owned(),
+        count: zfs_count(&dataset, &snapshots),
+        dataset,
     })
 }
 
-fn zfs_dataset<'a>(path: &Path, mounts: &'a str) -> Option<&'a str> {
-    mounts
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .filter(|(_, mount)| Path::new(mount).is_absolute() && path.starts_with(mount))
-        .max_by_key(|(_, mount)| mount.len())
-        .map(|(dataset, _)| dataset)
+/// the dataset of the mount that holds `path`, named by the source of its mountinfo line. `zfs
+/// list` would also offer datasets that are not mounted, such as other boot environments with the
+/// same mountpoint.
+fn mounted_dataset(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+
+    let path = std::fs::canonicalize(path).ok()?;
+    let dev = std::fs::symlink_metadata(&path).ok()?.dev();
+    let table = crate::storage::mountinfo::read_table().ok()?;
+    zfs_dataset(&crate::storage::mountinfo::entry_for(&table, &path)?, dev)
+}
+
+/// the dataset a mountinfo line names, when it is the zfs mount with the path's own device: the
+/// line found by the path could be another mount, such as one stacked over it. a snapshot mounted
+/// under `.zfs` has no snapshots of its own.
+fn zfs_dataset(entry: &crate::storage::mountinfo::Entry, dev: u64) -> Option<String> {
+    if entry.fs_type != "zfs" || entry.dev != format!("{}:{}", libc::major(dev), libc::minor(dev)) {
+        return None;
+    }
+    let name = entry.source.to_str()?;
+    (!name.is_empty() && !name.starts_with('-') && !name.contains('@')).then(|| name.to_owned())
 }
 
 fn zfs_count(dataset: &str, snapshots: &str) -> usize {
@@ -217,28 +232,24 @@ mod tests {
         }
 
         #[test]
-        fn zfs_uses_the_deepest_mount_and_counts_only_its_snapshots(
+        fn zfs_takes_the_mounted_dataset_and_counts_only_its_snapshots(
             pool in "[a-z]{1,12}",
             component in "[a-z0-9]{1,12}",
+            minor in 1_u32..4096,
             count in 0_usize..10,
-            reversed in any::<bool>(),
+            other_environment_first in any::<bool>(),
         ) {
-            let root = if cfg!(windows) { "C:/volumes" } else { "/volumes" };
-            let mount = format!("{root}/{pool}/{component}");
             let dataset = format!("{pool}/{component}");
-            let mut rows = [
-                format!("{pool}\t{root}/{pool}\n"),
-                format!("{dataset}\t{mount}\n"),
-                format!("{dataset}-other\t{mount}/fi\n"),
-                format!("{pool}/unmounted\tlegacy\n"),
-                format!("{pool}/truncated\n"),
-            ];
-            if reversed {
-                rows.reverse();
+            // two boot environments share the mountpoint `/`; only the mounted one is in the table.
+            let mut table = format!("30 1 0:{minor} / / rw - zfs {dataset} rw\n");
+            if other_environment_first {
+                table = format!("29 1 0:{} / / rw - ext4 /dev/sda1 rw\n{table}", minor + 1);
             }
-            let path = Path::new(&mount).join("file");
-            let mounts = rows.concat();
-            prop_assert_eq!(zfs_dataset(&path, &mounts), Some(dataset.as_str()));
+            let entry = crate::storage::mountinfo::entry_for(table.as_bytes(), Path::new("/home/file")).unwrap();
+            let dev = libc::makedev(0, minor);
+            prop_assert_eq!(zfs_dataset(&entry, dev), Some(dataset.clone()));
+            // another device is another mount, so the line does not name the path's dataset.
+            prop_assert_eq!(zfs_dataset(&entry, libc::makedev(0, minor + 1)), None);
 
             let mut snapshots = format!("{dataset}/child@backup\n{dataset}-other@backup\n{dataset}\n");
             for index in 0..count {
@@ -246,16 +257,27 @@ mod tests {
             }
             prop_assert_eq!(zfs_count(&dataset, &snapshots), count);
         }
+    }
 
-        #[test]
-        fn zfs_rejects_mount_rows_without_an_absolute_mount(
-            dataset in "[a-z]{1,12}",
-            mount in "[a-z0-9 /]{0,32}",
-        ) {
-            let output = format!("{dataset}\tinvalid{mount}\n{dataset} /mnt");
-            let target = if cfg!(windows) { "C:/mnt/file" } else { "/mnt/file" };
-            prop_assert_eq!(zfs_dataset(Path::new(target), &output), None);
+    #[test]
+    fn zfs_names_no_dataset_for_another_filesystem_or_a_mounted_snapshot() {
+        let entry = |line: &str| crate::storage::mountinfo::parse_line(line.as_bytes()).unwrap();
+        let dev = libc::makedev(0, 50);
+        for line in [
+            "40 1 0:50 / /tank rw - ext4 tank rw",
+            "40 1 0:50 / /tank/.zfs/snapshot/daily rw - zfs tank@daily rw",
+            "40 1 0:50 / /tank rw - zfs -tank rw",
+        ] {
+            assert_eq!(zfs_dataset(&entry(line), dev), None, "{line}");
         }
+        // a space in a dataset name is escaped in the table.
+        assert_eq!(
+            zfs_dataset(
+                &entry("40 1 0:50 / /tank rw - zfs tank/my\\040data rw"),
+                dev
+            ),
+            Some("tank/my data".to_owned())
+        );
     }
 
     /// a fake `btrfs` in a private directory, written before any test of this process forks.

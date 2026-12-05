@@ -164,7 +164,13 @@ impl TargetVolume {
             Some((VolumeEncryption::FileVault, Protection::Disabled)) => "filevault_off",
             Some((VolumeEncryption::BitLocker, Protection::Enabled)) => "bitlocker_on",
             Some((VolumeEncryption::BitLocker, Protection::Disabled)) => "bitlocker_off",
-            None => "unknown",
+            Some((VolumeEncryption::BitLocker, Protection::Suspended)) => "bitlocker_suspended",
+            Some((VolumeEncryption::BitLocker, Protection::Converting)) => "bitlocker_converting",
+            Some((VolumeEncryption::BitLocker, Protection::UsedSpaceOnly)) => {
+                "bitlocker_used_space_only"
+            }
+            // filevault is only ever reported on or off.
+            Some((VolumeEncryption::FileVault, _)) | None => "unknown",
         })
     }
 

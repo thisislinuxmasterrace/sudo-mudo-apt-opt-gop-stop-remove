@@ -94,7 +94,7 @@ the details show:
   - on copy-on-write: deleting the snapshots first, then the fill.
   - under lvm: `sudo lvs`, which lists the lvm snapshots.
   - when the disk type is unknown: the command that shows what the disk reports.
-- what filevault or bitlocker, turned on later, leaves in free blocks.
+- what filevault, turned on later, leaves in free blocks, or bitlocker that encrypted only the space in use and never wiped the free space since.
 - everything not checked, including what a fill never reaches: names and metadata of deleted files, the filesystem journal, spare blocks inside the drive and hibernation.
 
 the tool only prints these commands and never runs them. the facts come from read-only lookups: sysfs and the mount table on linux, with `btrfs` or `zfs` for their snapshots; `diskutil` and `tmutil` on macos; one powershell process for shadow copies and bitlocker on windows. what they cannot tell stays unknown.

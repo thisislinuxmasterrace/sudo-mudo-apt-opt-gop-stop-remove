@@ -457,8 +457,13 @@ mod platform {
     }
 
     fn bitlocker_vhdx(path: &Path, facts: &TargetFacts) -> Option<Container> {
-        let bitlocker =
-            facts.volume.protection == Some((VolumeEncryption::BitLocker, Protection::Enabled));
+        let bitlocker = matches!(
+            facts.volume.protection,
+            Some((
+                VolumeEncryption::BitLocker,
+                Protection::Enabled | Protection::UsedSpaceOnly
+            ))
+        );
         (bitlocker && crate::storage::facts::file_backed_virtual_at(path)).then(|| Container {
             kind: ContainerKind::BitlockerVhdx,
             path: None,

@@ -48,8 +48,13 @@ foreach ($volume in $volumes) {
             $found = @($encryptable | Where-Object { $_.DeviceID -and $_.DeviceID.TrimEnd('\') -ieq $volume })
             if ($found.Count -eq 1) {
                 $status = Invoke-CimMethod -InputObject $found[0] -MethodName GetProtectionStatus
-                if ($status.ReturnValue -eq 0 -and $null -ne $status.ProtectionStatus) {
-                    $state = $status.ProtectionStatus.ToString([Globalization.CultureInfo]::InvariantCulture)
+                $conversion = Invoke-CimMethod -InputObject $found[0] -MethodName GetConversionStatus -Arguments @{ PrecisionFactor = [uint32]0 }
+                if ($status.ReturnValue -eq 0 -and $null -ne $status.ProtectionStatus -and
+                    $conversion.ReturnValue -eq 0 -and $null -ne $conversion.ConversionStatus -and
+                    $null -ne $conversion.EncryptionFlags -and $null -ne $conversion.WipingStatus) {
+                    $state = (@($status.ProtectionStatus, $conversion.ConversionStatus,
+                        $conversion.EncryptionFlags, $conversion.WipingStatus) |
+                        ForEach-Object { $_.ToString([Globalization.CultureInfo]::InvariantCulture) }) -join ' '
                 }
             }
         } catch {
@@ -91,12 +96,7 @@ pub(super) fn parse(volumes: &[String], bytes: &[u8]) -> Vec<Answer> {
                 .then(|| count.parse().ok())
                 .flatten();
             record(&guids, volume, count, &mut shadows);
-        } else if let Some((volume, state)) = per_volume(line, "bitlocker ") {
-            let state = match state {
-                "0" => Some(Protection::Disabled),
-                "1" => Some(Protection::Enabled),
-                _ => None,
-            };
+        } else if let Some((volume, state)) = bitlocker_line(line) {
             record(&guids, volume, state, &mut protection);
         }
     }
@@ -106,6 +106,57 @@ pub(super) fn parse(volumes: &[String], bytes: &[u8]) -> Vec<Answer> {
         answer.protection = protection[index].flatten();
     }
     answers
+}
+
+/// the volume and the state of a `bitlocker <volume> <protection> <conversion> <flags> <wiping>`
+/// line: the protection status, the conversion status, the encryption flags and the free-space
+/// wiping status, each a decimal number. a state the four do not name for sure is unknown.
+fn bitlocker_line(line: &str) -> Option<(&str, Option<Protection>)> {
+    let rest = line.strip_prefix("bitlocker ")?;
+    let mut fields = rest.rsplitn(5, ' ');
+    let numbers: Vec<Option<u32>> = (0..4)
+        .map(|_| {
+            fields
+                .next()
+                .filter(|field| {
+                    !field.is_empty() && field.bytes().all(|byte| byte.is_ascii_digit())
+                })
+                .and_then(|field| field.parse().ok())
+        })
+        .collect();
+    let volume = fields.next()?;
+    let [
+        Some(wiping),
+        Some(flags),
+        Some(conversion),
+        Some(protection),
+    ] = numbers[..]
+    else {
+        return Some((volume, None));
+    };
+    Some((
+        volume,
+        bitlocker_state(protection, conversion, flags, wiping),
+    ))
+}
+
+/// `GetProtectionStatus` 0 is off, 1 on; `GetConversionStatus` 0 is fully decrypted, 1 fully
+/// encrypted, 2 to 5 encrypting, decrypting or paused in either; encryption flag 1 is data-only
+/// (used space only) encryption, and wiping status 1 says the free space was wiped since.
+fn bitlocker_state(
+    protection: u32,
+    conversion: u32,
+    flags: u32,
+    wiping: u32,
+) -> Option<Protection> {
+    match (protection, conversion) {
+        (0, 0) => Some(Protection::Disabled),
+        (0 | 1, 2..=5) => Some(Protection::Converting),
+        (0, 1) => Some(Protection::Suspended),
+        (1, 1) if flags & 1 != 0 && wiping != 1 => Some(Protection::UsedSpaceOnly),
+        (1, 1) => Some(Protection::Enabled),
+        _ => None,
+    }
 }
 
 /// the volume and the value of a `<prefix><volume> <value>` line.
@@ -165,7 +216,7 @@ mod tests {
     #[test]
     fn one_query_counts_each_volume_and_names_its_bitlocker_state() {
         let text = format!(
-            "shadows {C} 2\r\nshadows {D} 0\r\nshadows listed\r\nbitlocker {C} 1\r\nbitlocker {D} 0\r\n"
+            "shadows {C} 2\r\nshadows {D} 0\r\nshadows listed\r\nbitlocker {C} 1 1 0 0\r\nbitlocker {D} 0 0 0 0\r\n"
         );
         assert_eq!(
             parse(&volumes(), text.as_bytes()),
@@ -211,7 +262,7 @@ mod tests {
             format!("shadows {C} 1\n"),
             format!("shadows {C} 1\nshadows listed\nshadows failed\n"),
         ] {
-            let text = format!("{listing}bitlocker {D} 1\n");
+            let text = format!("{listing}bitlocker {D} 1 1 0 0\n");
             assert_eq!(
                 parse(&volumes(), text.as_bytes()),
                 [
@@ -250,21 +301,65 @@ mod tests {
     }
 
     #[test]
-    fn bitlocker_states_other_than_off_and_on_or_in_conflict_are_unknown() {
-        for state in ["2", "unknown", "", " 1", "01"] {
+    fn bitlocker_protection_and_conversion_name_the_state() {
+        for (state, expected) in [
+            ("0 0 0 0", Some(Protection::Disabled)),
+            ("1 1 0 0", Some(Protection::Enabled)),
+            // data-only encryption whose free space was wiped since leaves no plain free blocks.
+            ("1 1 1 1", Some(Protection::Enabled)),
+            ("1 1 1 0", Some(Protection::UsedSpaceOnly)),
+            ("1 1 65537 2", Some(Protection::UsedSpaceOnly)),
+            ("0 1 0 0", Some(Protection::Suspended)),
+            ("0 1 1 0", Some(Protection::Suspended)),
+            ("1 2 0 0", Some(Protection::Converting)),
+            ("0 3 0 0", Some(Protection::Converting)),
+            ("1 4 1 0", Some(Protection::Converting)),
+            ("0 5 0 0", Some(Protection::Converting)),
+            // a locked volume, a state that is not defined, or a decrypted volume that says it
+            // is protected, is not known.
+            ("2 1 0 0", None),
+            ("1 6 0 0", None),
+            ("1 0 0 0", None),
+        ] {
             let text = format!("bitlocker {C} {state}\n");
-            assert_eq!(parse(&volumes(), text.as_bytes())[0].protection, None);
+            assert_eq!(
+                parse(&volumes(), text.as_bytes())[0].protection,
+                expected,
+                "{state}"
+            );
         }
-        let conflict = format!("bitlocker {C} 1\nbitlocker {C} 0\n");
+    }
+
+    #[test]
+    fn bitlocker_lines_that_are_not_four_numbers_or_in_conflict_are_unknown() {
+        for state in [
+            "unknown",
+            "",
+            "1",
+            "1 1 0",
+            "1 1 0 x",
+            "1 1 0 -1",
+            "1 1 0 +0",
+            " 1 1 0 0",
+            "1 1 0 99999999999",
+        ] {
+            let text = format!("bitlocker {C} {state}\n");
+            assert_eq!(
+                parse(&volumes(), text.as_bytes())[0].protection,
+                None,
+                "{state:?}"
+            );
+        }
+        let conflict = format!("bitlocker {C} 1 1 0 0\nbitlocker {C} 0 0 0 0\n");
         assert_eq!(parse(&volumes(), conflict.as_bytes())[0].protection, None);
-        let repeated = format!("bitlocker {C} 1\nbitlocker {C} 1\n");
+        let repeated = format!("bitlocker {C} 1 1 0 0\nbitlocker {C} 1 1 0 0\n");
         assert_eq!(
             parse(&volumes(), repeated.as_bytes())[0].protection,
             Some(Protection::Enabled)
         );
         // a line for a volume that was not asked about changes nothing.
         let other = r"\\?\Volume{00000000-0000-0000-0000-000000000000}";
-        let text = format!("bitlocker {other} 1\nshadows {other} 4\nshadows listed\n");
+        let text = format!("bitlocker {other} 1 1 0 0\nshadows {other} 4\nshadows listed\n");
         assert_eq!(parse(&volumes(), text.as_bytes()), [Answer::default(); 2]);
     }
 

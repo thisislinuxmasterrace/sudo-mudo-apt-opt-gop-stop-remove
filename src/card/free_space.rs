@@ -212,11 +212,14 @@ impl FreeSpace {
                 "filevault: the internal disk of a mac with apple silicon or a t2 chip was encrypted before filevault was turned on; on other disks, free blocks written before then may hold plain data, and the fill reaches them"
                     .to_owned(),
             ),
-            (VolumeEncryption::BitLocker, Protection::Enabled) => Some(format!(
-                "bitlocker: with used-space-only encryption, free space written before it was turned on may hold plain data, and the fill reaches it; manage-bde -status {}: shows the mode",
-                volume.drive.map_or_else(|| "<letter>".to_owned(), String::from)
-            )),
-            (_, Protection::Disabled) => None,
+            (VolumeEncryption::BitLocker, Protection::UsedSpaceOnly) => Some(
+                "bitlocker encrypted only the space in use: free space written before it was turned on may hold plain data, and the fill reaches it"
+                    .to_owned(),
+            ),
+            // a whole-volume encryption, or a used-space one whose free space was wiped, left no
+            // plain free blocks; the other states are named by the verdict.
+            (VolumeEncryption::BitLocker, _) | (_, Protection::Disabled) => None,
+            (VolumeEncryption::FileVault, _) => None,
         }
     }
 

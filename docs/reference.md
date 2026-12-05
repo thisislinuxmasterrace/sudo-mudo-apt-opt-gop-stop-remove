@@ -271,7 +271,7 @@ the causes are checked in groups, from the top of this table down, and the first
 | `medium` | `rotational` (the disk reports that it spins), `flash` or `unknown` |
 | `compression` | `enabled`, `not_supported` (the filesystem has no transparent compression) or `unknown` |
 | `encryption` | `dm_crypt`, `ecryptfs`, `fscrypt`, `fscrypt_dm_crypt` (both), `luks_container` (a luks mapping over a loop device, so a container file), `none_detected` or `not_checked` |
-| `protection` | macos and windows: `filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off` or `unknown`. `off` means the system reports key protection off, not that the data is plaintext. `null` on linux |
+| `protection` | macos and windows: `filevault_on`, `filevault_off`, `bitlocker_on`, `bitlocker_off`, `bitlocker_suspended`, `bitlocker_converting`, `bitlocker_used_space_only` or `unknown`. `off` means the system reports key protection off, not that the data is plaintext. `bitlocker_suspended`: the volume is encrypted, but its key is stored unprotected on it until protection is resumed, so anyone with the disk can read it. `bitlocker_converting`: encryption or decryption is running or paused, and part of the volume is plain. `bitlocker_used_space_only`: only the space in use was encrypted and the free space was not wiped since, so blocks freed before encryption may hold plain data. `null` on linux |
 | `trim` | linux block filesystems: whether freed blocks can be discarded ([trim](guarantees-and-limits.md#by-kind-of-storage)). `plain` (every layer below accepts discard), `online` (the mount discards freed blocks as they are released), `may_fail` (a layer could not be read or does not pass discard) or `refused` (no layer accepts discard). `null` elsewhere |
 | `journal` | the data journal mode of ext3 or ext4: `ordered`, `writeback`, `journal` (file data goes through the journal too) or `unknown`. `null` for a filesystem without this mode |
 | `lvm` | `true` when an lvm logical volume is under the filesystem |
@@ -293,7 +293,7 @@ when not `null` it has two members, either of which can be `null`:
   - `key`: `present` (the container is open), and `confidence`: `high`.
   - `place`: what was found where the container file lives. `sync` is the sync folder above it, or `null`. `snapshots` is `{"tool", "scope", "count"}` like a snapshot copy, or `null`. `could_not_check` lists `btrfs_snapshots` or `zfs_snapshots`.
 - `container` (windows):
-  - `kind`: `bitlocker_vhdx` (bitlocker protection is on for the target's volume, and every disk under it is a mounted virtual disk file, vhd or vhdx).
+  - `kind`: `bitlocker_vhdx` (bitlocker protection is on for the target's volume, `bitlocker_on` or `bitlocker_used_space_only`, and every disk under it is a mounted virtual disk file, vhd or vhdx).
   - `path`, `mapping` and `mount`: `null`, since the virtual disk file is not named.
   - `key`: `present` (the volume is unlocked), and `confidence`: `medium`.
   - `place`: empty.

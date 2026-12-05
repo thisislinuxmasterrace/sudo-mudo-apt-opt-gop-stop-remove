@@ -304,7 +304,16 @@ fn protection_reason(protection: (VolumeEncryption, Protection)) -> &'static str
         (VolumeEncryption::BitLocker, Protection::Enabled) => {
             "the volume is encrypted with bitlocker: what makes it unreadable is destroying every copy of the key, and an overwrite only reaches the encrypted blocks"
         }
-        (VolumeEncryption::FileVault, Protection::Disabled) => {
+        (VolumeEncryption::BitLocker, Protection::UsedSpaceOnly) => {
+            "the volume is encrypted with bitlocker, used space only: an overwrite only reaches the encrypted blocks, and blocks freed before encryption may still hold plain data"
+        }
+        (VolumeEncryption::BitLocker, Protection::Suspended) => {
+            "bitlocker is suspended for the volume: its key is stored unprotected on the drive, so anyone with the disk can read the data until protection is resumed"
+        }
+        (VolumeEncryption::BitLocker, Protection::Converting) => {
+            "bitlocker is encrypting or decrypting the volume, or paused while doing so: part of it is plain"
+        }
+        (VolumeEncryption::FileVault, _) => {
             "filevault is reported off for the volume; other encryption is not checked"
         }
         (VolumeEncryption::BitLocker, Protection::Disabled) => {

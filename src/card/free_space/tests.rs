@@ -187,18 +187,28 @@ fn the_depth_view_names_what_reaches_old_blocks_and_never_promises_more() {
             "{text}"
         );
     }
-    let unknown = card(TargetVolume {
+    let volume = |protection| TargetVolume {
         filesystem: Some("ntfs".to_owned()),
         drive: Some('D'),
-        protection: Some((VolumeEncryption::BitLocker, Protection::Enabled)),
+        protection: Some((VolumeEncryption::BitLocker, protection)),
         ..TargetVolume::unread(Os::Windows)
-    });
-    let depth = text(&unknown.depth());
-    assert!(depth.contains("Get-PhysicalDisk"), "{depth}");
+    };
+    let used_space = text(&card(volume(Protection::UsedSpaceOnly)).depth());
+    assert!(used_space.contains("Get-PhysicalDisk"), "{used_space}");
     assert!(
-        depth.contains("manage-bde -status D: shows the mode"),
-        "{depth}"
+        used_space.contains("bitlocker encrypted only the space in use"),
+        "{used_space}"
     );
+    // a whole-volume encryption left no plain free blocks, and the other states are the
+    // verdict's to name.
+    for protection in [
+        Protection::Enabled,
+        Protection::Suspended,
+        Protection::Converting,
+    ] {
+        let depth = text(&card(volume(protection)).depth());
+        assert!(!depth.contains("bitlocker encrypted only"), "{depth}");
+    }
 }
 
 #[test]

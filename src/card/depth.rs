@@ -179,7 +179,12 @@ fn encryption(volume: &TargetVolume) -> String {
         Some((VolumeEncryption::FileVault, Protection::Disabled)) => Some("filevault off"),
         Some((VolumeEncryption::BitLocker, Protection::Enabled)) => Some("bitlocker on"),
         Some((VolumeEncryption::BitLocker, Protection::Disabled)) => Some("bitlocker off"),
-        None => None,
+        Some((VolumeEncryption::BitLocker, Protection::Suspended)) => Some("bitlocker suspended"),
+        Some((VolumeEncryption::BitLocker, Protection::Converting)) => Some("bitlocker converting"),
+        Some((VolumeEncryption::BitLocker, Protection::UsedSpaceOnly)) => {
+            Some("bitlocker on, used space only")
+        }
+        Some((VolumeEncryption::FileVault, _)) | None => None,
     };
     if let Some(protection) = protection {
         return protection.to_owned();

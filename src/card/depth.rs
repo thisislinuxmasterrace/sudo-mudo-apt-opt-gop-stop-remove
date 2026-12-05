@@ -80,6 +80,11 @@ pub(super) fn lines(card: &Card<'_>) -> Vec<Line> {
         lines.extend(reach(target));
         lines.push(Line::text(4, full_not_checked(target)));
     }
+    // where the system pages memory out, once for the run: the swap is still not checked.
+    if let Some(swap) = crate::storage::swap::report() {
+        lines.push(Line::Blank);
+        lines.push(Line::text(4, swap));
+    }
     lines
 }
 

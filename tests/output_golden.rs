@@ -189,6 +189,20 @@ fn free_space_card(text: &str) -> String {
     out
 }
 
+/// the details end with the swap and hibernation of the machine that runs them; the corpus keeps
+/// a placeholder, checked to be that line.
+fn without_swap(text: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| match line.strip_prefix("    swap: ") {
+            Some(rest) => {
+                assert!(rest.contains("hibernation"), "{line}");
+                "    swap: <swap>\n".to_owned()
+            }
+            None => line.to_owned(),
+        })
+        .collect()
+}
+
 /// the live lines a slow run draws on a terminal: frames written over each other with `\r` and the
 /// blank line that clears them, `\r` + spaces + `\r`. a run that takes longer than half a second
 /// on a busy machine draws them, a quick one does not, so they are left out.
@@ -391,12 +405,14 @@ fn invocation(
     let fixture = path_str(Path::new(dir).parent().unwrap());
     // the release number of a json document changes with every version, like `--version`.
     let tool_version = format!("\"tool_version\":\"{}\"", env!("CARGO_PKG_VERSION"));
-    let mut stdout = normalize(out.stdout)
-        .replace(fixture, "<fixture>")
-        .replace(&tool_version, "\"tool_version\":\"<version>\"");
-    let mut stderr = without_times(&without_animation(
+    let mut stdout = without_swap(
+        &normalize(out.stdout)
+            .replace(fixture, "<fixture>")
+            .replace(&tool_version, "\"tool_version\":\"<version>\""),
+    );
+    let mut stderr = without_swap(&without_times(&without_animation(
         &normalize(out.stderr).replace(fixture, "<fixture>"),
-    ));
+    )));
     if matches!(scenario, "wipe-dry" | "wipe-decline") {
         stdout = free_space_card(&stdout);
         stderr = free_space_card(&stderr);

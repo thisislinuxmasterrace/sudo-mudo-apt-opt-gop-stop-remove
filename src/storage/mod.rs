@@ -19,6 +19,7 @@ mod placeholder;
 pub(crate) mod shared;
 #[cfg(unix)]
 mod space;
+pub(crate) mod swap;
 mod volume;
 
 use crate::document::Code;

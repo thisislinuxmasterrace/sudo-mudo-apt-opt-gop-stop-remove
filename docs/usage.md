@@ -138,6 +138,9 @@ the card is kept short so that it and the question fit on an 80 by 24 terminal. 
       renames and unreachable objects in git; editor history elsewhere; application caches and
       thumbnails; desktop search indexes; sudo's log and shell history (the names you typed);
       attachments in mail and chat; the filesystem journal; the page cache; hibernation
+
+    swap: memory, an open file's contents included, may be paged out to /swap.img (a file),
+      /dev/zram0 (compressed in ram); no hibernation device set
 ```
 
 the details list:
@@ -147,6 +150,7 @@ the details list:
 - a dim line per target with its filesystem, mount point, medium, compression and encryption.
 - its verdict, and what can reach the old blocks there: trim, a [free-space](free-space.md) erase of the volume, or what the disk reports about itself.
 - everything not checked.
+- once for the run, where the system pages memory out, as it reports it: on linux each swap area from `/proc/swaps` (a file, a device, on dm-crypt, or zram in ram, which may write pages back to a disk) and the hibernation device in `/sys/power/resume`; on macos the swap in use and whether it is encrypted (`vm.swapusage`). this is a fact, not a check: an encrypted or in-ram swap can still hold the data while the system runs, so swap stays under not checked.
 
 commands are printed, never run.
 

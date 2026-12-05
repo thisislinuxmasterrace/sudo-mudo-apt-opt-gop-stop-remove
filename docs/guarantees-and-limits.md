@@ -142,7 +142,7 @@ the verdict, snapshots and checks that gave no answer never make the question sa
 3. what a finding implies: other clones and forks of a repository, other devices of a sync account, earlier versions in free space when the overwrite may reach the current blocks.
 4. backup tools and swap, the trash or the recycle bin.
 
-the details list every one, and the places no run ever looks at: renames, reflogs and stashes in git, editor history elsewhere, application caches and thumbnails, shell history, attachments in mail and chat, the filesystem journal, the page cache and hibernation.
+the details list every one, and the places no run ever looks at: renames and unreachable objects in git, editor history elsewhere, application caches and thumbnails, shell history, attachments in mail and chat, the filesystem journal, the page cache and hibernation.
 
 ## what `--read-back` proves
 

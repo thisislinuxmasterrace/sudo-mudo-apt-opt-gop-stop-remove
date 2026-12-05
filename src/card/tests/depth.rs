@@ -26,7 +26,7 @@ fn the_depth_view_gives_every_command_and_everything_not_checked() {
         "      → list them: sudo btrfs subvolume list -s /home\n",
         "    btrfs at /home · ssd (nvme0n1) · encryption: not checked\n",
         "    → what reaches old blocks: deleting the snapshots and then erasing free space",
-        "    not checked: other clones and forks; backup tools; swap; renames, reflogs and stashes in git;",
+        "    not checked: other clones and forks; backup tools; swap; renames and unreachable objects in git;",
     ] {
         assert!(depth.contains(expected), "{expected:?} in\n{depth}");
     }

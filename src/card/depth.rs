@@ -16,7 +16,7 @@ use crate::ui::{count, shown, shown_str};
 
 /// what no run looks at, for any target. the docs list the same places.
 const NEVER_CHECKED: [&str; 8] = [
-    "renames, reflogs and stashes in git",
+    "renames and unreachable objects in git",
     "editor history elsewhere",
     "application caches and thumbnails",
     "shell history",

@@ -135,7 +135,7 @@ the card is kept short so that it and the question fit on an 80 by 24 terminal. 
     → what the disk reports: lsblk -d -o NAME,ROTA,TRAN,MODEL
     → earlier versions: sudo mudo apt opt gop stop remove free-space /
     not checked: other clones and forks; earlier versions in free space; backup tools; swap;
-      renames, reflogs and stashes in git; editor history elsewhere; application caches and
+      renames and unreachable objects in git; editor history elsewhere; application caches and
       thumbnails; shell history; attachments in mail and chat; the filesystem journal; the page
       cache; hibernation
 ```
@@ -150,7 +150,7 @@ the details list:
 
 commands are printed, never run.
 
-what git cannot see: git is asked about the index (staged files), the history that its branches, tags and other refs reach, and the remote branches as of the last fetch. it does not see a file under an earlier name, reflogs (git's own record of where branches pointed), objects that no branch or tag reaches any more, or other clones. for snapshots, btrfs checks the direct snapshots of the subvolume, and zfs the snapshots of the dataset that holds the target.
+what git cannot see: git is asked about the index (staged files), the history that its branches, tags, other refs and reflogs reach (git's own record of where branches pointed, which still holds an amended commit or an older stash), and the remote branches as of the last fetch. it does not see a file under an earlier name, objects that nothing reaches any more (such as an amended commit once its reflog entry expires, after 30 days by default, though `git gc` removes the object later), or other clones. for snapshots, btrfs checks the direct snapshots of the subvolume, and zfs the snapshots of the dataset that holds the target.
 
 ## before anything is erased
 

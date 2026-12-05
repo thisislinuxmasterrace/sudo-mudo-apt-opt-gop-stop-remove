@@ -338,7 +338,7 @@ how git is asked:
 
 - `git ls-files` and `git log` with literal pathspecs, read as they stream.
 - all the queries of one repository share five seconds in a run, and a tree's distinct paths are held in bounded memory. past either limit the answer is `could_not_check: git`, never a guessed count.
-- the history is searched in full, side branches that were merged included. renames, reflogs, unreachable objects and changes made in merge commits are not looked at.
+- the history is every ref and every reflog entry (`git log --all --reflog`), so an amended or reset commit and an older stash entry count, side branches that were merged included. renames, objects that nothing reaches any more and changes made in merge commits are not looked at.
 - git never fetches: the missing objects of a partial clone make the answer `git_unavailable`.
 - on unix git runs as the invoking user, so a repository owned by someone else gives no answer, and neither does a missing git: both are `could_not_check: git_unavailable`.
 - on unix the ancestors are read at their real place, so a target reached through a linked directory or `..` is found in its work tree.

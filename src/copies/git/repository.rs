@@ -116,7 +116,10 @@ impl Repository {
             files: None,
             stopped: None,
         };
-        match self.any_output(&history_args(&["--all", "-1", "--format=%H"]), relative) {
+        // every ref and every reflog entry: the reflogs keep what no ref reaches any more, such as
+        // an amended or reset commit and an older stash entry.
+        let args = history_args(&["--all", "--reflog", "-1", "--format=%H"]);
+        match self.any_output(&args, relative) {
             Ok(found) => answer.in_history = self.history(found),
             Err(failure) => {
                 answer.stopped = Some(failure);
@@ -150,7 +153,7 @@ impl Repository {
                 Err(failure)
             };
         }
-        let args = history_args(&["--all", "-z", "--format=", "--name-only"]);
+        let args = history_args(&["--all", "--reflog", "-z", "--format=", "--name-only"]);
         if let Err(failure) = self.list(&args, relative, &mut set, HISTORY) {
             answer.in_history = set.seen(HISTORY).then_some(true);
             answer.stopped = Some(failure);

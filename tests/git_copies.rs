@@ -262,6 +262,38 @@ fn a_file_added_and_removed_on_a_merged_branch_is_in_the_history() {
 }
 
 #[test]
+fn an_amended_commit_and_an_older_stash_entry_are_in_the_history() {
+    let repos = repositories();
+    let clone = &repos.clone;
+    // committed, then taken out by an amend: only the reflog of main still reaches it.
+    write_file(clone, "amended.txt");
+    git(clone, &["add", "amended.txt"]);
+    git(clone, &["commit", "-q", "-m", "add"]);
+    git(clone, &["rm", "-q", "--cached", "amended.txt"]);
+    git(
+        clone,
+        &["commit", "-q", "--amend", "--allow-empty", "-m", "without"],
+    );
+    // stashed under a newer stash: only the stash reflog reaches the older entry.
+    write_file(clone, "stashed.txt");
+    git(clone, &["add", "stashed.txt"]);
+    git(clone, &["stash", "push", "-q"]);
+    write_file(clone, "newer.txt");
+    git(clone, &["add", "newer.txt"]);
+    git(clone, &["stash", "push", "-q"]);
+    for name in ["amended.txt", "stashed.txt"] {
+        let path = clone.join(name);
+        if !path.exists() {
+            write_file(clone, name);
+        }
+        let file = file_target(&path);
+        let copies = git_copies(&file);
+        assert_eq!(copies[0]["in_history"], true, "{name}: {file}");
+        assert_eq!(copies[0]["tracked"], false, "{name}: {file}");
+    }
+}
+
+#[test]
 fn a_linked_work_tree_inside_the_tree_goes_with_its_repository() {
     let repos = repositories();
     let clone = &repos.clone;

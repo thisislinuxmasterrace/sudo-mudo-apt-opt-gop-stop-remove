@@ -240,7 +240,7 @@ fn reach(target: &Target<'_>) -> Vec<Line> {
                 .to_owned(),
         ),
         Cause::Network if volume.filesystem.as_deref() == Some("drvfs") => Some(
-            "mudo run on windows, which reads the drive's own facts and erases through ntfs"
+            "running the same erase on windows instead, where the drive's own facts are read"
                 .to_owned(),
         ),
         Cause::Network | Cause::RemoteDrive => Some(

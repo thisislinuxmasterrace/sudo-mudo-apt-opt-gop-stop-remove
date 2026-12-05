@@ -289,9 +289,7 @@ mod tests {
         // the read-only looks are named; hdparm -N is warned about when given a value.
         assert!(depth.contains("nvme sanitize-log /dev/<controller> shows how a sanitize went"));
         assert!(depth.contains("hdparm -I shows whether it is frozen"));
-        assert!(
-            depth.contains("given a value, it changes the size the drive shows and can lose data")
-        );
+        assert!(depth.contains("do not give it a value, which changes the size the drive shows"));
         assert!(depth.contains("psid printed on its label"));
         assert!(!depth.contains("partition"), "{depth}");
     }

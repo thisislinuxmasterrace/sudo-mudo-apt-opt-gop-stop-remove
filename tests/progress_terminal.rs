@@ -111,12 +111,17 @@ fn quiet_and_a_dumb_terminal_draw_nothing() {
     assert!(!text.contains("erasing"), "{text:?}");
     assert!(!text.contains("erased 1 file"), "{text:?}");
 
-    // without animation and under ten seconds, no progress line either; the result stays.
+    // without animation and under ten seconds, no progress line either; the result stays. a slow
+    // machine can take longer than ten seconds, and then progress lines may appear.
+    let started = std::time::Instant::now();
     let (code, text) = erase_on_terminal(&["TERM=dumb"], &["-y", path_str(&dumb)]);
+    let quick = started.elapsed() < std::time::Duration::from_secs(10);
     assert_eq!(code, Some(0), "{text}");
     assert!(!dumb.exists());
     assert!(!text.contains('\r'), "{text:?}");
-    assert!(!text.contains("progress:"), "{text:?}");
+    if quick {
+        assert!(!text.contains("progress:"), "{text:?}");
+    }
     assert!(text.contains("\nerased 1 file (128.0 mib)"), "{text:?}");
 }
 

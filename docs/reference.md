@@ -312,6 +312,7 @@ when not `null` it has two members, either of which can be `null`:
 | `sync` | `root` and `provider`: a folder of a sync client above the target, or a syncthing folder (one that holds `.stfolder`) above or inside a tree. see [sync folders](#sync-folders) |
 | `trash` | `root`: the target is inside a trash folder |
 | `cloud` | `count` of cloud placeholder files and `state`: `no_local_data` (macos: nothing is local, only the names go) or `may_recall` (windows: the file may be downloaded first) |
+| `shared_blocks` | linux, on xfs and ocfs2: `count` of files that share blocks with another file, such as a reflink copy (`cp --reflink`, the default of `cp` since coreutils 9.0). the overwrite writes new blocks, and the other file keeps the old ones, with the same bytes. read with the fiemap ioctl through a read-only descriptor of the file the walk counted, which never reads its contents |
 | `snapshots` | only with a count above 0: `scope` `volume` with `tool` `tmutil` (macos) or `vss` (windows), `scope` `subvolume` with `btrfs` (the direct snapshots of the target's subvolume) or `scope` `dataset` with `zfs` (linux: the snapshots of the dataset that holds the target, as the mount table names it), and `count` |
 
 #### git copies
@@ -378,6 +379,7 @@ a `CloudStorage` or `Mobile Documents` folder counts only inside a folder named 
 | `git` | `git (timed out)` | git ran out of its time or printed more than its limits |
 | `git_unavailable` | `git (no answer)` | a work tree is there, but git is missing or failed, or the invoking user may not read its repository |
 | `git_history_shallow` | `git history (shallow clone)` | a shallow clone, whose older history is not there to look in |
+| `shared_blocks` | `shared blocks (could not read)` | the block map of some files on xfs or ocfs2 could not be read |
 
 ### error codes
 

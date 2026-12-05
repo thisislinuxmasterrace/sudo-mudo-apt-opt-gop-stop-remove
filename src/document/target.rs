@@ -356,6 +356,10 @@ fn push_copy_failing(out: &mut String, copy: &KnownCopy, fails: bool) {
             out.push_str(",\"state\":");
             json::push_str(out, state.code());
         }
+        KnownCopy::SharedBlocks { count } => {
+            out.push(',');
+            json::push_u64_field(out, "count", *count);
+        }
         KnownCopy::Snapshots { tool, scope, count } => {
             out.push_str(",\"scope\":");
             json::push_str(out, scope.code());

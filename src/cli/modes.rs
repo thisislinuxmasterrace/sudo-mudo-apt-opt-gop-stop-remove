@@ -73,6 +73,8 @@ pub enum CopyKind {
     EditorBackup,
     Sync,
     Cloud,
+    #[value(name = "shared_blocks")]
+    SharedBlocks,
     Snapshots,
 }
 
@@ -84,6 +86,7 @@ impl CopyKind {
             Self::EditorBackup => "editor_backup",
             Self::Sync => "sync",
             Self::Cloud => "cloud",
+            Self::SharedBlocks => "shared_blocks",
             Self::Snapshots => "snapshots",
         }
     }
@@ -130,7 +133,8 @@ pub struct Check {
     )]
     pub null: bool,
 
-    /// what makes check exit 5, comma-separated: git, editor_backup, sync, cloud, snapshots
+    /// what makes check exit 5, comma-separated: git, editor_backup, sync, cloud, shared_blocks,
+    /// snapshots
     ///
     /// snapshots belong to a whole volume or subvolume, not to one file, so they count only when
     /// named. a probe for a kind that is not named does not make check exit 6 either.
@@ -138,7 +142,7 @@ pub struct Check {
         long,
         value_name = "KINDS",
         value_delimiter = ',',
-        default_value = "git,editor_backup,sync,cloud",
+        default_value = "git,editor_backup,sync,cloud,shared_blocks",
         hide_possible_values = true,
         help_heading = "what to check"
     )]

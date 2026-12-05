@@ -150,7 +150,8 @@ fn check_is_a_mode_with_its_own_options_and_kinds() {
             CopyKind::Git,
             CopyKind::EditorBackup,
             CopyKind::Sync,
-            CopyKind::Cloud
+            CopyKind::Cloud,
+            CopyKind::SharedBlocks
         ]
     );
     let named = parse(&["check", "--fail-on", "snapshots,editor_backup", "-r", "a"]).unwrap();

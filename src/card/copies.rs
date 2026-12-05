@@ -139,6 +139,18 @@ fn card_entries(card: &Card<'_>) -> Vec<Entry> {
     if let Some(state) = state {
         add(Entry::new(vec![words(cloud_text(placeholders, state))]));
     }
+    let shared: u64 = card
+        .targets
+        .iter()
+        .flat_map(|target| &target.copies.copies)
+        .map(|copy| match copy {
+            KnownCopy::SharedBlocks { count } => *count,
+            _ => 0,
+        })
+        .sum();
+    if shared > 0 {
+        add(Entry::new(vec![words(shared_text(shared))]));
+    }
     for target in &card.targets {
         for copy in &target.copies.copies {
             if let KnownCopy::Snapshots { tool, count, .. } = copy {
@@ -381,6 +393,19 @@ fn cloud_text(placeholders: u64, state: CloudState) -> String {
     }
 }
 
+/// a reflink copy is as visible as any other file: the overwrite writes new blocks, and the other
+/// file keeps the old ones with the same bytes.
+fn shared_text(files: u64) -> String {
+    if files == 1 {
+        "shared blocks: 1 file shares its blocks with another file (a reflink copy), which keeps the same bytes".to_owned()
+    } else {
+        format!(
+            "shared blocks: {} files share blocks with other files (reflink copies), which keep the same bytes",
+            crate::ui::grouped(files)
+        )
+    }
+}
+
 fn snapshots_text(target: &Target<'_>, tool: &str, n: usize) -> String {
     let n = n as u64;
     match tool {
@@ -429,6 +454,7 @@ pub(super) fn still_there(target: &Target<'_>) -> Vec<String> {
             }
             KnownCopy::Sync { provider, .. } => format!("{} copies", provider.name()),
             KnownCopy::Cloud { .. } => "cloud copies".to_owned(),
+            KnownCopy::SharedBlocks { .. } => "reflink copies".to_owned(),
             KnownCopy::Snapshots { tool, count: n, .. } => {
                 let n = *n as u64;
                 match *tool {

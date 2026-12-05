@@ -379,6 +379,39 @@ fn a_snapshot_probe_that_times_out_or_overflows_could_not_check() {
 }
 
 #[test]
+fn shared_blocks_are_a_copy_tied_to_the_target_and_unread_ones_could_not_be_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let read = Summary {
+        files: 3,
+        shared_checked: true,
+        shared: 2,
+        ..Summary::default()
+    };
+    let known = find(dir.path(), TargetKind::Dir, &read);
+    let shared = known
+        .copies
+        .iter()
+        .find(|copy| matches!(copy, KnownCopy::SharedBlocks { count: 2 }))
+        .unwrap();
+    assert!(shared.fails());
+    assert_eq!(shared.kind(), "shared_blocks");
+    assert!(known.ran.shared_blocks);
+    assert!(known.ran.names().contains(&"shared blocks"));
+    assert!(!known.could_not_check.contains(&CouldNotCheck::SharedBlocks));
+
+    let unread = Summary {
+        shared_unknown: 1,
+        ..read
+    };
+    let known = find(dir.path(), TargetKind::Dir, &unread);
+    assert!(!known.ran.shared_blocks);
+    assert!(known.could_not_check.contains(&CouldNotCheck::SharedBlocks));
+    // a filesystem without reflinks is not asked, so the detector does not claim an answer.
+    let known = find(dir.path(), TargetKind::Dir, &Summary::default());
+    assert!(!known.ran.names().contains(&"shared blocks"));
+}
+
+#[test]
 fn counted_placeholders_are_a_cloud_copy_and_links_get_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let summary = Summary {

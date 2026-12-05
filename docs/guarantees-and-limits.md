@@ -6,7 +6,7 @@
 
 an overwrite helps only if the new bytes land where the old ones are. whether they do depends on the storage:
 
-- a filesystem **writes in place** when a file's new bytes go into the same disk blocks that held the old bytes. ext4 or xfs on a hard disk do this, so the overwrite replaces the data in those blocks.
+- a filesystem **writes in place** when a file's new bytes go into the same disk blocks that held the old bytes. ext4 or xfs on a hard disk do this, so the overwrite replaces the data in those blocks. blocks that xfs shares between a file and its reflink copy are the exception: the overwrite gets new blocks, and the copy keeps the old ones, which the card names as [shared blocks](#copies-of-known-kinds).
 - a **copy-on-write** filesystem (apfs, btrfs, zfs, refs, bcachefs) and a **log-structured** one (f2fs, nilfs2, ubifs) write new data to fresh blocks instead of over the old ones, and the **old blocks**, where the earlier contents physically sit, stay until they happen to be reused.
 - an **ssd** (and any flash drive) remaps writes inside the drive to spread wear. the system asks for a block and the drive picks where to put it, so the old physical block can survive even under an in-place filesystem.
 - **trim** tells an ssd which blocks are no longer used (`fstrim`, `Optimize-Volume -ReTrim`), so the drive may discard them. it is not an erase and proves nothing.
@@ -117,7 +117,7 @@ see the [reference](reference.md#json-document) for every field.
 
 ## copies of known kinds
 
-copies of known kinds are other places the same data may still exist, which the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders, snapshots and the trash. they are hints: the tool never erases them, and finding none does not prove there are no other copies.
+copies of known kinds are other places the same data may still exist, which the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders, blocks shared with another file, snapshots and the trash. they are hints: the tool never erases them, and finding none does not prove there are no other copies.
 
 the card before an erase names the copies it found next to each target, with one suggested action each; `-v` and `?` give every copy and every command.
 
@@ -127,6 +127,7 @@ the card before an erase names the copies it found next to each target, with one
 | editor backup | the non-empty backup, swap and auto-save files next to a named file (`name~`, `.name.swp`, ...), with the command that erases them too | yes |
 | sync | the provider whose folder holds the target (dropbox, onedrive, icloud drive, syncthing, ...) | yes |
 | cloud | placeholders with no local data (macos), or files offline or recalled on access (windows) | yes |
+| shared blocks | linux, on xfs and ocfs2: files that share blocks with another file, such as a copy made with `cp --reflink`; the other file keeps the old bytes until it is erased too | yes |
 | snapshots | the btrfs subvolume, zfs dataset, apfs volume or windows drive count | no |
 | trash | only in the details: the target is inside a trash folder | no |
 

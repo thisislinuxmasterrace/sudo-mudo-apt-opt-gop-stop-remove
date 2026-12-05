@@ -2,7 +2,8 @@
 //! copy or kind of copy, each marked with whether it counts for the exit code.
 
 use super::{
-    Entry, Target, backups_entry, cloud_text, git_card, git_unanswered, snapshots_text, sync_entry,
+    Entry, Target, backups_entry, cloud_text, git_card, git_unanswered, shared_text,
+    snapshots_text, sync_entry,
 };
 use crate::assessment::known_copies::KnownCopy;
 use crate::card::layout::{Line, Span, whole, words};
@@ -72,6 +73,7 @@ pub(in crate::card) fn findings(
             KnownCopy::Cloud { count, state } => {
                 Entry::new(vec![words(cloud_text(*count, *state))])
             }
+            KnownCopy::SharedBlocks { count } => Entry::new(vec![words(shared_text(*count))]),
             KnownCopy::Snapshots { tool, count, .. } => {
                 Entry::new(vec![words(snapshots_text(target, tool, *count))])
             }

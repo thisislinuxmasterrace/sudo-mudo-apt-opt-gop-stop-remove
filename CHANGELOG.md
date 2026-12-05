@@ -34,6 +34,7 @@ all notable changes are listed here. the format follows [keep a changelog](https
 - macos and windows: the card and the json document name the local snapshots or shadow copies of the target's volume, and the verdict names filevault or bitlocker when it is reported on (json `facts.protection`).
 - the details give trim advice for flash storage: `fstrim -v <mount>` on linux, chosen from the mount's discard option and the device's discard support, and the macos and windows equivalents.
 - cloud placeholders (macos dataless files, windows files marked offline or recall on access) are a `cloud` copy in the card and the json document.
+- linux, on xfs and ocfs2: a file that shares blocks with another file, such as a copy made with `cp --reflink` (the default of `cp` since coreutils 9.0), is a `shared_blocks` copy in the card, `check` and the json document: the overwrite writes new blocks, and the other file keeps the old bytes until it is erased too. the walk reads each file's block map, read-only, never its contents. `shared_blocks` is in the default `check --fail-on` set.
 - aur package `sudo-mudo-apt-opt-gop-stop-remove-bin` and a winget manifest, for stable versions.
 
 ### changed

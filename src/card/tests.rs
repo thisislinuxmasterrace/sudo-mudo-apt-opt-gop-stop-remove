@@ -60,6 +60,7 @@ fn ran_for_a_file() -> Detectors {
         editor_backups: true,
         sync: true,
         placeholders: false,
+        shared_blocks: false,
     }
 }
 

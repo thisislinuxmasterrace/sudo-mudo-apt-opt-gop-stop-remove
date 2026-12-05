@@ -2,7 +2,9 @@
 //! exact command. the snapshot commands follow the target's own filesystem.
 
 use super::entry::{Action, Entry};
-use super::{cloud_text, git_card, in_repository, staged_only, sync_entry, written_like};
+use super::{
+    cloud_text, git_card, in_repository, shared_text, staged_only, sync_entry, written_like,
+};
 use crate::assessment::known_copies::{GitCopy, GitScope, KnownCopy};
 use crate::assessment::target::TargetVolume;
 use crate::card::Target;
@@ -49,6 +51,7 @@ pub(in crate::card) fn depth_lines(target: &Target<'_>, indent: usize) -> Vec<Li
             KnownCopy::Cloud { count, state } => {
                 Entry::new(vec![words(cloud_text(*count, *state))])
             }
+            KnownCopy::SharedBlocks { count } => Entry::new(vec![words(shared_text(*count))]),
             KnownCopy::Snapshots { tool, count, .. } => snapshots_depth(target, tool, *count),
         };
         lines.extend(entry.lines(indent));

@@ -15,6 +15,8 @@ pub(crate) mod loop_device;
 #[cfg(target_os = "linux")]
 pub(crate) mod mountinfo;
 mod placeholder;
+#[cfg(target_os = "linux")]
+pub(crate) mod shared;
 #[cfg(unix)]
 mod space;
 mod volume;

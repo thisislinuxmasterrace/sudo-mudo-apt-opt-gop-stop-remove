@@ -41,7 +41,7 @@ the result line is one of:
 | `none found: no copies of known kinds for 2 paths` | every check answered, and none found a copy that counts | 0 |
 | `not fully checked: git history (shallow clone); nothing else found` | nothing was found, but some check gave no full answer | 6 |
 
-which copies count is set by [`--fail-on`](#what-counts). a copy of a kind left out of `--fail-on` is still listed under its path, but it does not count. when `--fail-on` leaves out any of `git`, `editor_backup`, `sync` or `cloud`, the result line speaks of `the kinds in --fail-on` instead of `known kinds`. the same two paths with `--fail-on sync`:
+which copies count is set by [`--fail-on`](#what-counts). a copy of a kind left out of `--fail-on` is still listed under its path, but it does not count. when `--fail-on` leaves out any of `git`, `editor_backup`, `sync`, `cloud` or `shared_blocks`, the result line speaks of `the kinds in --fail-on` instead of `known kinds`. the same two paths with `--fail-on sync`:
 
 ```
 /home/ann/proj/.env
@@ -107,12 +107,13 @@ this is handy for `grep`. scripts should read [`--json`](#json) instead.
 
 ## what counts
 
-`--fail-on <kinds>` names the kinds of copies that make `check` exit 5, separated by commas. the default is `git,editor_backup,sync,cloud`. the kinds, named as in `copies[].kind` of the [json](#json), are:
+`--fail-on <kinds>` names the kinds of copies that make `check` exit 5, separated by commas. the default is `git,editor_backup,sync,cloud,shared_blocks`. the kinds, named as in `copies[].kind` of the [json](#json), are:
 
 - `git`: the file is tracked, staged or in the history of its repository, or a tree you named has files that are. merely being inside a work tree is not a finding.
 - `editor_backup`: a non-empty backup, swap or auto-save file that an editor left next to a file you named (`name~`, `.name.swp`, `name.bak`, `#name#`, ...), or next to a file inside a tree you named. inside a tree, backups are found from the directory listings that the walk already reads, with no further lookup, so a backup whose file is not in the same directory is not reported.
 - `sync`: the path is in a sync folder. a sync folder is one that a client such as dropbox, onedrive, google drive, icloud drive, nextcloud or syncthing keeps in step with a server or with other devices. the provider keeps its own copies, old versions and trash.
 - `cloud` (macos and windows): the path holds [cloud placeholders](guarantees-and-limits.md#by-kind-of-storage), files whose contents live only with a cloud provider.
+- `shared_blocks` (linux, on xfs and ocfs2): a file shares its blocks with another file, such as a copy made with `cp --reflink` (what `cp` does by default since coreutils 9.0). the overwrite writes new blocks, and the other file keeps the old ones, with the same bytes, until it is erased too. the filesystem does not say which file that is: look for the copies you made. this is the one check that opens a file: read-only, to read its block map, never its contents.
 - `snapshots`: counts only when you name it. [snapshots](guarantees-and-limits.md#by-kind-of-storage) belong to a whole volume or subvolume, not to one file, so they would count on almost every mac.
 
 finding no copies does not prove there are no others. the `not checked:` line names places that `check` did not look at.
@@ -135,6 +136,7 @@ a check gives no full answer, and the result is 6, when:
 - the repository is a shallow clone, so its older history is missing. this also counts only with `git`.
 - some entries could not be read. this counts whatever `--fail-on` names, since an unreadable entry may hide a copy of any kind.
 - a snapshot tool failed or gave no answer. this counts only when `snapshots` is in `--fail-on`.
+- the block map of some files could not be read. this counts only when `shared_blocks` is in `--fail-on`.
 
 in the `--json` output these gaps are listed under `could_not_check`, for example `git_unavailable` for a git that gave no answer. the other exit codes are described in [reference](reference.md#exit-codes).
 

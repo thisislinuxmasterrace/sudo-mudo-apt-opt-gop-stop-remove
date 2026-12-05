@@ -55,6 +55,15 @@ pub(crate) enum KnownCopy {
         count: u64,
         state: CloudState,
     },
+    /// files that share blocks with another file (a reflink copy, on xfs and ocfs2): the other
+    /// file keeps the same bytes after the overwrite.
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "read on linux only")
+    )]
+    SharedBlocks {
+        count: u64,
+    },
     /// snapshots of the volume, the btrfs subvolume or the zfs dataset; whether they hold this
     /// target is not known.
     Snapshots {
@@ -158,6 +167,7 @@ impl KnownCopy {
             Self::Sync { .. } => "sync",
             Self::Trash { .. } => "trash",
             Self::Cloud { .. } => "cloud",
+            Self::SharedBlocks { .. } => "shared_blocks",
             Self::Snapshots { .. } => "snapshots",
         }
     }
@@ -167,7 +177,10 @@ impl KnownCopy {
     pub(crate) fn fails(&self) -> bool {
         match self {
             Self::Git(git) => git.fails(),
-            Self::EditorBackup { .. } | Self::Sync { .. } | Self::Cloud { .. } => true,
+            Self::EditorBackup { .. }
+            | Self::Sync { .. }
+            | Self::Cloud { .. }
+            | Self::SharedBlocks { .. } => true,
             Self::Trash { .. } | Self::Snapshots { .. } => false,
         }
     }
@@ -184,6 +197,8 @@ pub(crate) struct Detectors {
     pub(crate) sync: bool,
     /// the walk reads placeholder flags (macos and windows).
     pub(crate) placeholders: bool,
+    /// the walk read the shared blocks of every file (linux, on xfs and ocfs2).
+    pub(crate) shared_blocks: bool,
 }
 
 impl Detectors {
@@ -194,6 +209,7 @@ impl Detectors {
             (self.editor_backups, "editor backups"),
             (self.sync, "sync"),
             (self.placeholders, "placeholders"),
+            (self.shared_blocks, "shared blocks"),
         ]
         .into_iter()
         .filter_map(|(ran, name)| ran.then_some(name))
@@ -297,6 +313,15 @@ impl Pass {
             });
         }
         known.ran.placeholders = cfg!(any(target_os = "macos", windows));
+        if summary.shared > 0 {
+            known.copies.push(KnownCopy::SharedBlocks {
+                count: summary.shared,
+            });
+        }
+        if summary.shared_unknown > 0 {
+            known.could_not(CouldNotCheck::SharedBlocks);
+        }
+        known.ran.shared_blocks = summary.shared_checked && summary.shared_unknown == 0;
         add_volume_snapshots(path, &mut known);
         known
     }

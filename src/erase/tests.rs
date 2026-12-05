@@ -54,15 +54,21 @@ fn erase_stops_after_a_log_line_cannot_be_written() {
 
     assert!(result.is_err());
     assert!(log.failed());
-    // the first file's `started` line failed before its overwrite, so it got its name back and
-    // nothing was touched.
+    // on unix the first file's `started` line failed before its overwrite, so it got its name back
+    // and nothing was touched. windows writes no `started` line: the first file was erased before
+    // its line failed, and the other two were not touched.
+    let kept: &[&str] = if cfg!(unix) {
+        &["a", "b", "c"]
+    } else {
+        &["b", "c"]
+    };
     let mut names: Vec<_> = fs::read_dir(&tree)
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();
     names.sort();
-    assert_eq!(names, ["a", "b", "c"]);
-    for name in ["a", "b", "c"] {
+    assert_eq!(names, kept);
+    for name in kept {
         assert_eq!(fs::read(tree.join(name)).unwrap(), b"data");
     }
 }

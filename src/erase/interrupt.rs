@@ -77,7 +77,7 @@ impl InterruptGuard {
 
 /// true when `signal` is currently ignored. a null action only reads the disposition, so nothing changes.
 #[cfg(unix)]
-fn ignores(signal: Signal) -> io::Result<bool> {
+pub(crate) fn ignores(signal: Signal) -> io::Result<bool> {
     let mut current = std::mem::MaybeUninit::<libc::sigaction>::uninit();
     // safety: with a null new action, sigaction only writes the current action into `current`.
     let ret = unsafe {

@@ -1,10 +1,12 @@
 //! bounded read-only tool output. unavailable or incomplete output supplies no advisory fact.
 
 use std::io::Read;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+mod group;
 #[cfg(target_os = "linux")]
 mod tool;
 
@@ -35,15 +37,9 @@ pub(crate) fn output_with_timeout(
     command: &mut Command,
     timeout: Duration,
 ) -> Result<(ExitStatus, Vec<u8>), Failure> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| Failure::Unavailable)?;
+    let (mut child, listed) = spawn(command)?;
     let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
+        reap(child, listed);
         return Err(Failure::Unavailable);
     };
     let (sender, receiver) = mpsc::channel();
@@ -87,9 +83,9 @@ pub(crate) fn output_with_timeout(
         }
         std::thread::sleep(Duration::from_millis(10));
     };
-    // reap even on timeout or output overflow; never leave the tool running after this lookup.
-    let _ = child.kill();
-    let _ = child.wait();
+    // reap even on timeout or output overflow; never leave the tool, or what it started, running
+    // after this lookup.
+    reap(child, listed);
     result
 }
 
@@ -115,18 +111,9 @@ pub(crate) fn stream(
     if Instant::now() >= deadline {
         return Err(Failure::Timeout);
     }
-    // the tool leads a process group of its own, so whatever it starts is stopped with it.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| Failure::Unavailable)?;
+    let (mut child, listed) = spawn(command)?;
     let Some(mut stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
+        reap(child, listed);
         return Err(Failure::Unavailable);
     };
     // a small bounded queue: the reader waits for the sink instead of buffering the whole output.
@@ -168,26 +155,56 @@ pub(crate) fn stream(
         }
     };
     drop(receiver);
-    stop_group(&child);
-    let _ = child.kill();
-    let _ = child.wait();
+    reap(child, listed);
     result
 }
 
-/// stops the processes the tool started, which may still hold its output pipe open. this runs
-/// before the tool is reaped: until then its pid, and so the group id, cannot be reused.
-#[cfg(unix)]
-fn stop_group(child: &std::process::Child) {
-    use nix::sys::signal::{Signal, killpg};
-    use nix::unistd::Pid;
-
-    if let Ok(pid) = i32::try_from(child.id()) {
-        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
-    }
+/// starts a read-only tool. on unix it leads a process group of its own, listed while it runs, so
+/// whatever it starts is stopped with it: at its limit, and when a signal ends the run before the
+/// question.
+fn spawn(command: &mut Command) -> Result<(Child, Listed), Failure> {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Failure::Unavailable)?;
+    #[cfg(unix)]
+    let listed = group::list(child.id());
+    #[cfg(not(unix))]
+    let listed = Listed;
+    Ok((child, listed))
 }
 
+#[cfg(unix)]
+use group::Listed;
+
+/// windows starts no group: a console ctrl+c reaches every process attached to the console.
 #[cfg(not(unix))]
-fn stop_group(_child: &std::process::Child) {}
+struct Listed;
+
+/// stops the tool and the processes it started, which may still hold its output pipe open, then
+/// reaps it. the group is stopped and forgotten before the tool is reaped: until then its pid, and
+/// so the group id, cannot be reused.
+fn reap(mut child: Child, listed: Listed) {
+    #[cfg(unix)]
+    {
+        use nix::sys::signal::{Signal, killpg};
+        use nix::unistd::Pid;
+
+        if let Ok(pid) = i32::try_from(child.id()) {
+            let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+    #[cfg(unix)]
+    drop(listed);
+    #[cfg(not(unix))]
+    let Listed = listed;
+    let _ = child.wait();
+}
 
 /// the exit status of a tool whose output has ended, or a timeout.
 fn wait_until(child: &mut std::process::Child, deadline: Instant) -> Result<ExitStatus, Failure> {
@@ -341,9 +358,6 @@ mod tests {
 
     #[test]
     fn a_stream_that_runs_out_of_time_also_stops_what_the_tool_started() {
-        use nix::sys::signal::kill;
-        use nix::unistd::Pid;
-
         let mut printed = Vec::new();
         assert_eq!(
             stream(
@@ -359,6 +373,72 @@ mod tests {
             Failure::Timeout
         );
         let pid: i32 = String::from_utf8(printed).unwrap().trim().parse().unwrap();
+        assert_stops(pid);
+    }
+
+    #[test]
+    fn a_lookup_that_runs_out_of_time_also_stops_what_the_tool_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pid");
+        let script = format!("sleep 30 & printf '%s' \"$!\" > '{}'; wait", file.display());
+        assert_eq!(
+            output_with_timeout(
+                Command::new("sh").args(["-c", &script]),
+                Duration::from_millis(500)
+            )
+            .unwrap_err(),
+            Failure::Timeout
+        );
+        assert_stops(std::fs::read_to_string(&file).unwrap().parse().unwrap());
+    }
+
+    #[test]
+    fn a_signal_before_the_question_stops_what_the_tools_started() {
+        use std::os::unix::process::ExitStatusExt;
+
+        const CHILD: &str = "MUDO_TEST_ADVISORY_SIGNAL_PID_FILE";
+        if let Some(file) = std::env::var_os(CHILD) {
+            // a test runner may start this process with ctrl+c ignored, which would stay ignored.
+            // safety: setting the default action of a signal is always valid.
+            unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+            let _ = stream(
+                Command::new("sh").args(["-c", "sleep 30 & printf '%s\\n' \"$!\"; wait"]),
+                Instant::now() + Duration::from_secs(20),
+                u64::MAX,
+                |bytes| {
+                    std::fs::write(&file, bytes.trim_ascii()).unwrap();
+                    // safety: raise only sends the signal to this thread.
+                    unsafe { libc::raise(libc::SIGINT) };
+                    true
+                },
+            );
+            unreachable!("ctrl+c did not end the process");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pid");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "advisory::tests::a_signal_before_the_question_stops_what_the_tools_started",
+            ])
+            .env(CHILD, &file)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.signal(),
+            Some(libc::SIGINT),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_stops(std::fs::read_to_string(&file).unwrap().parse().unwrap());
+    }
+
+    /// waits until the process `pid` is gone, for at most five seconds.
+    fn assert_stops(pid: i32) {
+        use nix::sys::signal::kill;
+        use nix::unistd::Pid;
+
         let started = Instant::now();
         while kill(Pid::from_raw(pid), None).is_ok() {
             assert!(

@@ -605,7 +605,7 @@ before it prints the card, every erase and `check` runs a few read-only system t
 | `btrfs`, `zfs` | linux, on a btrfs subvolume or zfs dataset | two seconds and 64 kib of output each |
 | `git` | a target inside a work tree | five seconds shared by all the queries of one repository in a run ([git copies](#git-copies)) |
 
-a query that fails, times out or prints too much leaves its answer unknown. the card names it under `not checked:`, and the json output lists it under [`could_not_check`](#not-checked-and-could-not-check).
+on linux and macos a tool is stopped together with the processes it started, both at its limit and when ctrl+c ends the run while the targets are checked, before anything is erased. a query that fails, times out or prints too much leaves its answer unknown. the card names it under `not checked:`, and the json output lists it under [`could_not_check`](#not-checked-and-could-not-check).
 
 `btrfs`, `zfs` and the `zpool` query of a device run are not looked up in `PATH`, which sudo may keep from the caller. they are taken only from `/usr/sbin`, `/usr/bin`, `/sbin`, `/bin`, `/usr/local/sbin`, `/usr/local/bin` and `/run/current-system/sw/bin` (nixos), and only when root owns the file and its directory and neither is writable by group or others. a tool found nowhere else counts as missing, so its answer is unknown and the run goes on without it. a tool installed elsewhere, such as under `/opt`, is used once root links it into one of these directories: `sudo ln -s /opt/zfs/bin/zfs /usr/local/sbin/zfs`.
 

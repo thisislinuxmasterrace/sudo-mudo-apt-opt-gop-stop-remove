@@ -47,6 +47,8 @@ mod win;
 pub(crate) use at::mount_id;
 pub(crate) use hard_link::{running_as_root, validate_hard_link};
 pub use interrupt::InterruptGuard;
+#[cfg(unix)]
+pub(crate) use interrupt::ignores;
 #[cfg(windows)]
 pub(crate) use interrupt::raise_interrupt;
 pub(crate) use interrupt::{check_interrupted, interrupted};

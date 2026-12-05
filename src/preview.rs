@@ -94,7 +94,7 @@ fn summarize_paths(
                 shared_checked: walk.shared,
                 ..Summary::default()
             };
-            match is_target_boundary(path) {
+            match is_target_boundary_in(path, &walk.mounts) {
                 Ok(true) if !walk_mount_points => summary.refused += 1,
                 Ok(_) => {
                     add(&mut walk, &mut summary, path, Path::new(""));
@@ -116,12 +116,23 @@ fn summarize_paths(
 /// same check is made here. the parent is followed like the erase follows it.
 #[cfg(unix)]
 pub(crate) fn is_target_boundary(path: &Path) -> io::Result<bool> {
+    is_target_boundary_in(path, &MountTable::read())
+}
+
+/// `is_target_boundary` with a mount table already read for this target.
+#[cfg(unix)]
+fn is_target_boundary_in(path: &Path, mounts: &MountTable) -> io::Result<bool> {
     let parent = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
     let parent_dev = erase::device(&File::open(parent)?.metadata()?);
-    erase::is_mount_boundary_in(path, parent_dev, &MountTable::read())
+    erase::is_mount_boundary_in(path, parent_dev, mounts)
+}
+
+#[cfg(not(unix))]
+fn is_target_boundary_in(path: &Path, _mounts: &MountTable) -> io::Result<bool> {
+    is_target_boundary(path)
 }
 
 /// windows cannot open a directory as a file, and its erase never refuses a target as a mount
@@ -263,6 +274,12 @@ fn add_children(
 ) -> bool {
     let excluded_before = summary.excluded;
     let parent_dev = erase::device(dir_meta);
+    // resolved once for the whole directory: each entry that is no link resolves under it.
+    let real_dir = if cfg!(windows) {
+        None
+    } else {
+        fs::canonicalize(dir).ok()
+    };
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => {
@@ -286,7 +303,12 @@ fn add_children(
         let child_rel = rel.join(&name);
         let excluded = erase::is_excluded(walk.excludes, &child_rel);
         let walked = !excluded
-            && match erase::is_mount_boundary_in(&child, parent_dev, &walk.mounts) {
+            && match erase::is_mount_boundary_under(
+                &child,
+                parent_dev,
+                real_dir.as_deref(),
+                &walk.mounts,
+            ) {
                 Ok(true) => {
                     summary.skipped += 1;
                     false

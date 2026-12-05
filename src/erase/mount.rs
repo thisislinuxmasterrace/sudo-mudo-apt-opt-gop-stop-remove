@@ -50,6 +50,18 @@ pub(crate) fn is_mount_boundary_in(
     parent_dev: u64,
     mounts: &MountTable,
 ) -> io::Result<bool> {
+    is_mount_boundary_under(entry, parent_dev, None, mounts)
+}
+
+/// `is_mount_boundary_in` for an entry of a directory whose resolved path is `real_parent`: an
+/// entry that is not a link resolves to that path and its own name, so a walk resolves each
+/// directory once instead of every entry in it.
+pub(crate) fn is_mount_boundary_under(
+    entry: &Path,
+    parent_dev: u64,
+    real_parent: Option<&Path>,
+    mounts: &MountTable,
+) -> io::Result<bool> {
     let meta = fs::symlink_metadata(entry)?;
     if meta.file_type().is_symlink() || crate::entry::is_unsupported_reparse(&meta) {
         return Ok(false);
@@ -62,7 +74,11 @@ pub(crate) fn is_mount_boundary_in(
         return Ok(false);
     }
     // bind mounts share the device id of their parent, so the mount table is needed as well.
-    mounts.contains(&fs::canonicalize(entry)?)
+    let real = match (real_parent, entry.file_name()) {
+        (Some(parent), Some(name)) => parent.join(name),
+        _ => fs::canonicalize(entry)?,
+    };
+    mounts.contains(&real)
 }
 
 /// `is_mount_boundary_in` with a table read for this entry. windows has no table, so it is empty.
@@ -241,6 +257,13 @@ mod tests {
 
         assert!(!is_mount_boundary_in(&entry, parent_dev, &empty).unwrap());
         assert!(is_mount_boundary_in(&entry, parent_dev, &listed).unwrap());
+        // the resolved parent and the entry's name give the same answer without resolving it.
+        let real_parent = fs::canonicalize(parent.path()).unwrap();
+        assert!(is_mount_boundary_under(&entry, parent_dev, Some(&real_parent), &listed).unwrap());
+        assert!(!is_mount_boundary_under(&entry, parent_dev, Some(&real_parent), &empty).unwrap());
+        assert!(
+            !is_mount_boundary_under(&link, parent_dev ^ 1, Some(&real_parent), &listed).unwrap()
+        );
         assert!(is_mount_boundary_in(&entry, parent_dev ^ 1, &empty).unwrap());
         assert!(!is_mount_boundary_in(&link, parent_dev ^ 1, &listed).unwrap());
     }

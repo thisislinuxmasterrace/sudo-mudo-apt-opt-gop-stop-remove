@@ -29,7 +29,7 @@ const NEVER_CHECKED: [&str; 9] = [
 
 /// what filevault off means on a mac whose internal disk the hardware encrypts anyway. the verdict
 /// stays as it is: the key that protects the data is the one the mac unlocks at every start.
-const FILEVAULT_OFF: &str = "filevault off: a mac with apple silicon or a t2 chip still encrypts its internal disk in hardware, so erase all content and settings destroys that key, but until then anyone who starts this mac can read the disk";
+const FILEVAULT_OFF: &str = "filevault off: a mac with apple silicon or a t2 chip still encrypts its internal disk in hardware, so the system's erase all content and settings destroys that key; until then anyone who starts this mac can read the disk, and filevault would make a start need your password";
 
 /// the free-space erase of the volume that holds `dir`, the command for the earlier versions of a
 /// file that the overwrite cannot reach.

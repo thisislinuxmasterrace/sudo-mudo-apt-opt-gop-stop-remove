@@ -74,8 +74,14 @@ impl Repository {
     /// opens the work tree at `root` with the whole budget. a missing git, an unknown invoking
     /// user, a directory that is not a work tree of a repository that user may read, or a git
     /// that fails is `Unavailable`.
-    pub(crate) fn open(root: &Path) -> Result<Self, Failure> {
-        Self::open_with(root, BUDGET)
+    /// opens the work tree with its own budget, cut short by `run_deadline`, the end of the time
+    /// that every repository of the run shares. a run already past it gets a timeout at once.
+    pub(crate) fn open_until(root: &Path, run_deadline: Instant) -> Result<Self, Failure> {
+        let now = Instant::now();
+        if now >= run_deadline {
+            return Err(Failure::Timeout);
+        }
+        Self::open_with(root, (now + BUDGET).min(run_deadline) - now)
     }
 
     pub(crate) fn open_with(root: &Path, budget: Duration) -> Result<Self, Failure> {
@@ -290,6 +296,16 @@ fn parse_shallow(out: &[u8]) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_past_its_shared_time_asks_no_more_repositories() {
+        let dir = tempfile::tempdir().unwrap();
+        let spent = Instant::now();
+        assert_eq!(
+            Repository::open_until(dir.path(), spent).unwrap_err(),
+            Failure::Timeout
+        );
+    }
 
     #[test]
     fn the_shallow_flag_is_true_false_or_no_answer() {

@@ -337,7 +337,7 @@ erasing the work tree root or its `.git`, or a tree that holds a repository's `.
 how git is asked:
 
 - `git ls-files` and `git log` with literal pathspecs, read as they stream.
-- all the queries of one repository share five seconds in a run, and a tree's distinct paths are held in bounded memory. past either limit the answer is `could_not_check: git`, never a guessed count.
+- all the queries of one repository share five seconds in a run, all the repositories of a run share fifteen, and a tree's distinct paths are held in bounded memory. past either limit the answer is `could_not_check: git`, never a guessed count.
 - the history is every ref and every reflog entry (`git log --all --reflog`), so an amended or reset commit and an older stash entry count, side branches that were merged included. renames, objects that nothing reaches any more and changes made in merge commits are not looked at.
 - git never fetches: the missing objects of a partial clone make the answer `git_unavailable`.
 - on unix git runs as the invoking user, so a repository owned by someone else gives no answer, and neither does a missing git: both are `could_not_check: git_unavailable`.
@@ -605,7 +605,7 @@ before it prints the card, every erase and `check` runs a few read-only system t
 | `tmutil`, `diskutil` | macos | two seconds and 64 kib of output each |
 | one powershell cim query | windows: the shadow copies and bitlocker of every volume | eight seconds |
 | `btrfs`, `zfs` | linux, on a btrfs subvolume or zfs dataset | two seconds and 64 kib of output each |
-| `git` | a target inside a work tree | five seconds shared by all the queries of one repository in a run ([git copies](#git-copies)) |
+| `git` | a target inside a work tree | five seconds shared by all the queries of one repository in a run, and fifteen by all the repositories of the run ([git copies](#git-copies)) |
 
 on linux and macos a tool is stopped together with the processes it started, both at its limit and when ctrl+c ends the run while the targets are checked, before anything is erased. a query that fails, times out or prints too much leaves its answer unknown. the card names it under `not checked:`, and the json output lists it under [`could_not_check`](#not-checked-and-could-not-check).
 

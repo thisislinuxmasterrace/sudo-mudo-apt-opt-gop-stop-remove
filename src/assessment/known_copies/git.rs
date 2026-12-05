@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::{GitCopy, GitScope, KnownCopies, KnownCopy, Resolved};
 use crate::advisory::Failure;
@@ -16,10 +17,16 @@ use crate::preview::Summary;
 /// an excluded `.git`) are asked; more is a check that could not run.
 pub(super) const NESTED_QUERIES: usize = 4;
 
+/// the time every repository of a run shares, on top of each one's own budget, so many work trees
+/// cannot add up to minutes before the card.
+const RUN_BUDGET: Duration = Duration::from_secs(15);
+
 /// the state of one run's copies pass.
 #[derive(Debug, Default)]
 pub(crate) struct Pass {
     repositories: HashMap<PathBuf, Result<Repository, Failure>>,
+    /// set when the first repository is opened.
+    run_deadline: Option<Instant>,
 }
 
 impl Pass {
@@ -100,8 +107,12 @@ impl Pass {
         let repository = match self
             .repositories
             .entry(root.to_path_buf())
-            .or_insert_with(|| Repository::open(root))
-        {
+            .or_insert_with(|| {
+                let run_deadline = *self
+                    .run_deadline
+                    .get_or_insert_with(|| Instant::now() + RUN_BUDGET);
+                Repository::open_until(root, run_deadline)
+            }) {
             Ok(repository) => repository,
             Err(failure) => {
                 unanswered(*failure, known);

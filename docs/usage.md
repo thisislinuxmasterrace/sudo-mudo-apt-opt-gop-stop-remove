@@ -159,7 +159,7 @@ every path is checked first. one refused path stops the whole run with exit code
 then every erase, with or without `-y`, `-n` or `--json`, gathers what the card needs. all of it is read-only:
 
 - it counts each tree.
-- for a target inside a git work tree, it asks git about the index, the history and the fetched remote branches, for up to five seconds per repository over the whole run. on unix, git runs as the user who ran sudo.
+- for a target inside a git work tree, it asks git about the index, the history and the fetched remote branches, for up to five seconds per repository and fifteen seconds for all repositories of the run. on unix, git runs as the user who ran sudo.
 - once per volume, it reads the snapshots and the volume encryption: `tmutil` and `diskutil` on macos, one powershell query on windows, `btrfs` or `zfs` on a linux subvolume or dataset. each has a [time limit](reference.md#time-limits) of a few seconds, and gets paths as arguments, never through a shell.
 
 the tool waits for these answers before it prints or writes anything. a query that fails, times out or prints too much leaves its answer unknown; the card lists it under `not checked:` (such as `btrfs snapshots (could not count)`), and the json output under `could_not_check`.

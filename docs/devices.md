@@ -146,7 +146,7 @@ nothing was erased
 ```
 
 - apple offers erase all content and settings only on a mac with apple silicon or the t2 chip, from macos 12. an older mac is erased with disk utility from macos recovery.
-- windows calls `\\.\PhysicalDrive1` a whole disk and points to `→ this pc: settings › system › recovery › reset this pc › remove everything, with clean data`, then says to keep the bitlocker recovery key at hand (an encrypted drive may ask for it during the reset) and quotes microsoft: the reset does not meet government and industry data erasure standards.
+- windows calls `\\.\PhysicalDrive1` a whole disk and points to `→ this pc: settings › system › recovery › reset this pc › remove everything, with clean data`, then says to keep the bitlocker recovery key at hand (an encrypted drive may ask for it during the reset) and quotes microsoft: the reset does not meet government and industry data erasure standards. the reset erases only the drive windows runs from, so for another disk it names diskpart's `clean all`, which writes zeros over every sector of the selected disk. in diskpart, disk `<n>` is `\\.\PhysicalDrive<n>`; `list disk` shows each disk's number and size. on an ssd or a usb stick, zeros written through the drive may not reach the copies in its spare area.
 - a partition (`/dev/disk4s1`, `\\.\Harddisk1Partition2`) points to `mount it and erase its files, or erase its free space:` with the free-space command.
 - a windows volume (`\\.\D:`) points to its files and the free space of `D:\`.
 - any other device name, such as `/dev/null` on macos, is refused as `a device, not a file`.

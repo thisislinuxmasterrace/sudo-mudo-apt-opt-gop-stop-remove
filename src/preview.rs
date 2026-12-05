@@ -49,6 +49,23 @@ pub fn summarize(
     allow_protected: bool,
     assess: bool,
 ) -> Vec<Summary> {
+    summarize_paths(paths, recursive, excludes, allow_protected, assess, false)
+}
+
+/// counts each path the way `check` looks at it: always recursive, with no hard-link refusal, and
+/// a target that is a mount point is walked too, since nothing is erased.
+pub fn summarize_for_check(paths: &[PathBuf], excludes: &[String]) -> Vec<Summary> {
+    summarize_paths(paths, true, excludes, true, false, true)
+}
+
+fn summarize_paths(
+    paths: &[PathBuf],
+    recursive: bool,
+    excludes: &[String],
+    allow_protected: bool,
+    assess: bool,
+    walk_mount_points: bool,
+) -> Vec<Summary> {
     let mut walk = Walk {
         recursive,
         refuse_hard_links: erase::running_as_root() && !allow_protected,
@@ -78,8 +95,8 @@ pub fn summarize(
                 ..Summary::default()
             };
             match is_target_boundary(path) {
-                Ok(true) => summary.refused += 1,
-                Ok(false) => {
+                Ok(true) if !walk_mount_points => summary.refused += 1,
+                Ok(_) => {
                     add(&mut walk, &mut summary, path, Path::new(""));
                 }
                 Err(_) => summary.unreadable += 1,

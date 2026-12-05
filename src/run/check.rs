@@ -38,7 +38,7 @@ pub fn run_check(paths: &[PathBuf], cli: &Cli, fail_on: &[&'static str]) -> Exit
     let quiet = cli.quiet || crate::ui::errors_only();
     let checking = crate::progress::checking(quiet);
     let probes = crate::probes::start(paths);
-    let parts = preview::summarize(paths, true, &cli.exclude, true, false);
+    let parts = preview::summarize_for_check(paths, &cli.exclude);
     probes.join();
     let card = Card::build(paths, &parts, &cli.exclude, false).for_check();
     drop(checking);

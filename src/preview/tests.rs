@@ -373,6 +373,27 @@ fn missing_path_is_unreadable() {
     assert_eq!(summary.unreadable, 1);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn check_walks_a_target_that_is_a_mount_point_and_an_erase_refuses_it() {
+    // /dev/shm is a tmpfs mount on linux; elsewhere there is nothing to compare.
+    let shm = PathBuf::from("/dev/shm");
+    if !is_target_boundary(&shm).unwrap_or(false) {
+        return;
+    }
+    let erase = total(&summarize(
+        std::slice::from_ref(&shm),
+        true,
+        &[],
+        true,
+        false,
+    ));
+    assert_eq!((erase.refused, erase.dirs), (1, 0));
+    let check = total(&summarize_for_check(std::slice::from_ref(&shm), &[]));
+    assert_eq!(check.refused, 0);
+    assert!(check.dirs >= 1, "{check:?}");
+}
+
 #[test]
 fn human_bytes_picks_a_unit() {
     assert_eq!(human_bytes(1), "1 byte");

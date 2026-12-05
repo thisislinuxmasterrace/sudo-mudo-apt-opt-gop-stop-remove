@@ -27,6 +27,10 @@ const NEVER_CHECKED: [&str; 9] = [
     "hibernation",
 ];
 
+/// what filevault off means on a mac whose internal disk the hardware encrypts anyway. the verdict
+/// stays as it is: the key that protects the data is the one the mac unlocks at every start.
+const FILEVAULT_OFF: &str = "filevault off: a mac with apple silicon or a t2 chip still encrypts its internal disk in hardware, so erase all content and settings destroys that key, but until then anyone who starts this mac can read the disk";
+
 /// the free-space erase of the volume that holds `dir`, the command for the earlier versions of a
 /// file that the overwrite cannot reach.
 pub(crate) fn free_space_command(dir: &str) -> String {
@@ -59,6 +63,11 @@ pub(super) fn lines(card: &Card<'_>) -> Vec<Line> {
         lines.extend(key_lines(target));
         if let Some(facts) = facts_line(&target.report.facts.volume, target.kind()) {
             lines.push(Line::item(4, facts));
+        }
+        if target.report.facts.volume.protection
+            == Some((VolumeEncryption::FileVault, Protection::Disabled))
+        {
+            lines.push(Line::text(6, FILEVAULT_OFF));
         }
         let verdict = target.report.verdict_line();
         lines.push(Line::item(

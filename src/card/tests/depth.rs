@@ -1,6 +1,7 @@
 //! the details of `-v` and `?`.
 
 use super::*;
+use crate::storage::{Protection, VolumeEncryption};
 
 #[test]
 fn the_depth_view_gives_every_command_and_everything_not_checked() {
@@ -37,6 +38,34 @@ fn the_depth_view_gives_every_command_and_everything_not_checked() {
     for banned in ["unrecoverable", "guarantee", "securely", "hard disk"] {
         assert!(!depth.contains(banned), "{banned}: {depth}");
     }
+}
+
+#[test]
+fn filevault_off_says_what_the_hardware_key_does_and_does_not_protect() {
+    let path = Path::new("/Users/ann/taxes.pdf");
+    let summary = file_summary(10);
+    let with = |protection| {
+        let volume = TargetVolume {
+            os: Os::Macos,
+            layers: None,
+            protection: Some((VolumeEncryption::FileVault, protection)),
+            ..volume("apfs", Medium::Flash, "/System/Volumes/Data")
+        };
+        let card = card(vec![target(
+            path,
+            &summary,
+            TargetKind::File,
+            volume,
+            KnownCopies::default(),
+        )]);
+        render(&card.depth(), &output(None))
+    };
+    let off = with(Protection::Disabled);
+    assert!(
+        off.contains("      filevault off: a mac with apple silicon or a t2 chip still encrypts its internal disk in hardware"),
+        "{off}"
+    );
+    assert!(!with(Protection::Enabled).contains("filevault off:"));
 }
 
 #[test]

@@ -37,7 +37,7 @@ nix = { version = "0.32.0", default-features = false, features = ["ioctl"] }
 nix = { version = "0.32.0", default-features = false, features = ["term"] }
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Wdk_System_SystemServices",

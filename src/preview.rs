@@ -256,7 +256,7 @@ fn add_shared(_walk: &Walk<'_>, _summary: &mut Summary, _path: &Path, _meta: &fs
 /// come from, also when it reads no facts.
 fn inspect(path: &Path, assess: bool) -> io::Result<(fs::Metadata, Option<Assessment>)> {
     if !assess {
-        return Ok((Assessment::counted_metadata(path)?, None));
+        return Ok((crate::entry::counted_metadata(path)?, None));
     }
     let (meta, assessment) = Assessment::capture(path)?;
     Ok((meta, assess.then_some(assessment)))

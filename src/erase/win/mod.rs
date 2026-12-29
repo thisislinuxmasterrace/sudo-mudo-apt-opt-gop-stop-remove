@@ -68,8 +68,7 @@ fn erase_within(
     log_stopped(walk.log)?;
     // the target's assessment is in its log record; an entry needs only its own metadata, read
     // through a handle as the preview counted it.
-    let meta = crate::assessment::Assessment::counted_metadata(path)
-        .map_err(|err| unseen(walk.log, path, err))?;
+    let meta = crate::entry::counted_metadata(path).map_err(|err| unseen(walk.log, path, err))?;
     let (kind, size) = meta_kind(&meta);
     let result =
         super::check_interrupted().and_then(|()| erase_kind(path, &meta, walk, opts, protected));
@@ -142,8 +141,8 @@ fn meta_kind(meta: &fs::Metadata) -> (Kind, u64) {
 
 /// writes the entry of an entry that is not walked. it is only inspected for the log.
 fn log_skipped_path(log: Option<&Log>, path: &Path, detail: &'static str) {
-    let (kind, size) = crate::assessment::Assessment::counted_metadata(path)
-        .map_or((Kind::Other, 0), |meta| meta_kind(&meta));
+    let (kind, size) =
+        crate::entry::counted_metadata(path).map_or((Kind::Other, 0), |meta| meta_kind(&meta));
     log_object(log, path, kind, size, Done::Skipped, Some(detail));
 }
 

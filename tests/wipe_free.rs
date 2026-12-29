@@ -78,7 +78,8 @@ fn vault_is_reserved() {
     assert_exit(&out, 2);
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "error: vault is planned and not part of 0.5\n"
+        "error: vault is planned and not part of 0.5\n\
+         \x20 help: encrypt files before the first save. see docs/keeping-secrets.md for options\n"
     );
 }
 

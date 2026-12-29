@@ -6,6 +6,8 @@ when you really want to nuke the shit out of some files
 
 **it is best effort.** it overwrites the bytes the filesystem hands it and removes the name. it cannot reach copies kept elsewhere: blocks an ssd remaps inside the drive, the old blocks of a copy-on-write filesystem, snapshots, git history, sync services and backups. before erasing, it tells you which of these it found and what it could not check, and it never claims that data is unrecoverable. `--read-back` checks the new contents, not whether every old copy is gone. [guarantees and limits](docs/guarantees-and-limits.md).
 
+[selling or giving away a device?](docs/giving-away.md) check which drives a reset covers and when to keep the device. [keeping secrets you will erase later](docs/keeping-secrets.md) explains how to protect files before the first save.
+
 <img src="docs/demo/demo.gif" width="940" alt="check finds the git history and an editor backup of proj/.env; the erase card lists them, ? adds the details, y erases the file and names what is still there">
 
 a dry run (`-n`) prints the preview screen you would see before the confirmation question, and erases nothing:
@@ -16,7 +18,7 @@ $ sudo mudo apt opt gop stop remove -n proj/.env
 
   copies of known kinds:
     git: tracked, in the history of /home/ann/proj and on a fetched remote
-      → if it holds a secret, rotate it now: every clone has a copy
+      → change exposed passwords or revoke tokens. clones may have a copy
     editor backup: /home/ann/proj/.env~
       → to erase it too:
         sudo mudo apt opt gop stop remove proj/.env 'proj/.env~'

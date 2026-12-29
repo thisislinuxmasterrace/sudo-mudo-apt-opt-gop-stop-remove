@@ -280,7 +280,8 @@ fn stopped(stop: cli::Stop) -> ExitCode {
         }
         cli::Stop::Vault => crate::ui::report(
             document::Code::Usage,
-            &ui::error::Error::new(EXIT_USAGE, Message::text(cli::VAULT)),
+            &ui::error::Error::new(EXIT_USAGE, Message::text(cli::VAULT))
+                .with_help(Help::fix(Message::text(cli::VAULT_HELP))),
         ),
         cli::Stop::Clap { err, .. } if !err.use_stderr() => {
             if err.kind() == clap::error::ErrorKind::DisplayVersion && document::wanted() {

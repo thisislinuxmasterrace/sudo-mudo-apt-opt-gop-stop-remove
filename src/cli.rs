@@ -418,6 +418,8 @@ pub const CHECK_LIST_FILE_NOTE: &str =
 
 /// the line for the reserved `vault` mode.
 pub const VAULT: &str = "vault is planned and not part of 0.5";
+pub const VAULT_HELP: &str =
+    "encrypt files before the first save. see docs/keeping-secrets.md for options";
 
 /// the line for a wrong or missing word.
 pub const WRONG_WORDS: &str = "all five words are required, in this order";

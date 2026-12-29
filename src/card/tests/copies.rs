@@ -3,6 +3,27 @@
 use super::*;
 
 #[test]
+fn a_failed_placeholder_probe_only_affects_checks_for_cloud_copies() {
+    let summary = file_summary(12);
+    let copies = KnownCopies {
+        could_not_check: vec![CouldNotCheck::Cloud],
+        ..KnownCopies::default()
+    };
+    let card = card(vec![target(
+        Path::new("notes.txt"),
+        &summary,
+        TargetKind::File,
+        volume("ntfs", Medium::Unknown, "/"),
+        copies,
+    )]);
+    assert_eq!(
+        card.check(&["cloud"]).ending(),
+        Ending::NotFullyChecked(vec![CouldNotCheck::Cloud.text().to_owned()])
+    );
+    assert_eq!(card.check(&["git"]).ending(), Ending::NoneFound);
+}
+
+#[test]
 fn git_that_could_not_check_is_no_copy_and_gets_no_heading() {
     let path = Path::new("/home/ann/proj/notes.txt");
     let summary = file_summary(12);

@@ -1,7 +1,7 @@
 # disposable cloud placeholder checks: files of a sync root registered here with the cloud filter
 # api, in the states a sync service leaves them, which windows may show other processes as plain
-# files. every placeholder must be refused and keep its bytes. run only in the isolated windows vm
-# as administrator.
+# files. local placeholders must keep their bytes and the dehydrated one must stay offline.
+# run only in the isolated windows vm as administrator.
 param(
     [Parameter(Mandatory)] [string]$Binary,
     [Parameter(Mandatory)] [string]$ScratchRoot
@@ -88,6 +88,22 @@ function New-Placeholder([string]$Name, [uint32]$Flags) {
     return $path
 }
 
+function Get-OfflineFlags([string]$Path) {
+    # windows can hide the offline bit from powershell but still show recall on data access.
+    $attributes = (Get-Item -LiteralPath $Path -Force).Attributes
+    return [int]$attributes -band ([int][IO.FileAttributes]::Offline -bor 0x00400000)
+}
+
+function Assert-Sentinel([string]$Path) {
+    if ((Get-OfflineFlags $Path) -ne 0) { throw "$Path went offline" }
+    $name = Split-Path -Leaf $Path
+    $expected = [Text.Encoding]::UTF8.GetBytes("placeholder sentinel $name")
+    $actual = [IO.File]::ReadAllBytes($Path)
+    if ([Convert]::ToBase64String($actual) -cne [Convert]::ToBase64String($expected)) {
+        throw "$name changed after the refusal"
+    }
+}
+
 $failures = 0
 function Assert-Refused([string]$Path, [string]$Expected) {
     $before = (Get-Item -LiteralPath $Path -Force).Attributes
@@ -97,7 +113,7 @@ function Assert-Refused([string]$Path, [string]$Expected) {
     $text = $output -join "`n"
     Write-Output "----- $(Split-Path -Leaf $Path) ($before): exit $code"
     $output | ForEach-Object { Write-Output "  $_" }
-    if ($code -eq 0 -or -not (Test-Path -LiteralPath $Path)) {
+    if ($code -ne 4 -or -not (Test-Path -LiteralPath $Path)) {
         Write-Output "[FAIL] $(Split-Path -Leaf $Path) was not refused"
         $script:failures++
     } elseif ($text -notmatch [regex]::Escape($Expected)) {
@@ -124,11 +140,18 @@ try {
 
     # an in-sync placeholder with its data: a reparse point without an offline flag.
     Assert-Refused $hydrated 'refusing to erase it'
+    Assert-Sentinel $hydrated
     Assert-Refused $pinned 'refusing to erase it'
-    # a placeholder whose data stays with the service, which the card names as a cloud copy.
+    Assert-Sentinel $pinned
+    # reading this placeholder would fetch it, so compare only its offline flags.
+    $offline = Get-OfflineFlags $dehydrated
+    if ($offline -eq 0) { throw 'the dehydrated fixture is not offline' }
     Assert-Refused $dehydrated 'cloud or offline placeholder'
+    if ((Get-OfflineFlags $dehydrated) -ne $offline) { throw 'the refusal changed the offline flags' }
     $card = (& $sudo $Binary apt opt gop stop remove -n $dehydrated 2>&1) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "the dry run failed: $card" }
     $global:LASTEXITCODE = 0
+    if ((Get-OfflineFlags $dehydrated) -ne $offline) { throw 'the dry run changed the offline flags' }
     if ($card -notmatch [regex]::Escape('cloud: 1 file is a cloud placeholder, which is not erased')) {
         Write-Output $card
         Write-Output '[FAIL] the card does not name the refused placeholder'

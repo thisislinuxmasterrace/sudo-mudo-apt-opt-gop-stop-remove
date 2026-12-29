@@ -261,6 +261,14 @@ impl KnownCopies {
             self.could_not_check.push(item);
         }
     }
+
+    #[cfg(any(windows, test))]
+    fn placeholder_check(&mut self, visible: bool) {
+        self.ran.placeholders = visible;
+        if !visible {
+            self.could_not(CouldNotCheck::Cloud);
+        }
+    }
 }
 
 /// the copies of one validated target, with a pass of its own. a run looks at all its targets
@@ -340,7 +348,12 @@ impl Pass {
                 state: CloudState::Refused,
             });
         }
-        known.ran.placeholders = cfg!(any(target_os = "macos", windows));
+        #[cfg(windows)]
+        known.placeholder_check(crate::platform::windows::expose_placeholders());
+        #[cfg(target_os = "macos")]
+        {
+            known.ran.placeholders = true;
+        }
         if summary.shared > 0 {
             known.copies.push(KnownCopy::SharedBlocks {
                 count: summary.shared,

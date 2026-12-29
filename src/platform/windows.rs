@@ -51,8 +51,11 @@ pub(crate) fn expose_placeholders() -> bool {
 
     /// `PHCM_EXPOSE_PLACEHOLDERS` of ntifs.h; a negative return is one of its errors.
     const EXPOSE: i8 = 2;
-    // safety: the call takes the mode by value and changes only this process's placeholder mode.
-    unsafe { RtlSetProcessPlaceholderCompatibilityMode(EXPOSE) >= 0 }
+    static VISIBLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VISIBLE.get_or_init(|| {
+        // safety: the call takes the mode by value and changes only this process's placeholder mode.
+        unsafe { RtlSetProcessPlaceholderCompatibilityMode(EXPOSE) >= 0 }
+    })
 }
 
 /// opens `path` for overwriting, with read, write and delete access.

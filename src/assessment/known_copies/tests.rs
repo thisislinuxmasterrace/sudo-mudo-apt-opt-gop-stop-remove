@@ -1,6 +1,14 @@
 use super::*;
 use crate::preview::NestedRepository;
 
+#[test]
+fn hidden_placeholder_attributes_never_count_as_a_successful_check() {
+    let mut known = KnownCopies::default();
+    known.placeholder_check(false);
+    assert_eq!(known.could_not_check, [CouldNotCheck::Cloud]);
+    assert!(!known.ran.placeholders);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_nested_ecryptfs_file_cannot_use_the_lower_roots_btrfs_count() {

@@ -98,6 +98,7 @@ impl Check<'_, '_> {
                     | CouldNotCheck::BtrfsSnapshots
                     | CouldNotCheck::ZfsSnapshots => "snapshots",
                     CouldNotCheck::SharedBlocks => "shared_blocks",
+                    CouldNotCheck::Cloud => "cloud",
                 };
                 if self.fail_on.contains(&kind) && !could.contains(item) {
                     could.push(*item);

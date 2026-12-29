@@ -88,11 +88,6 @@ const EXIT_SECOND_SIGNAL: u8 = 130;
 
 // `--json` is looked for before anything else, so even the sudo refusal is a document.
 fn main() -> ExitCode {
-    // before any path is looked at: a placeholder windows disguised as a plain file would be
-    // overwritten instead of refused. a refused mode leaves the default, which the placeholder
-    // attributes still catch where windows shows them.
-    #[cfg(windows)]
-    platform::windows::expose_placeholders();
     document::start(document::asked(std::env::args_os()));
     let code = run();
     // the log's `end` record carries the same outcome and exit code as the document; an `end` that
@@ -104,6 +99,12 @@ fn main() -> ExitCode {
 // the order of checks: sudo (1), the five words (2), every other usage error (2), the paths (1). so
 // a run without sudo gets no other answer, and every usage error is found before any change.
 fn run() -> ExitCode {
+    // ask before looking at paths, but report a failure only for an actual file erase.
+    #[cfg(windows)]
+    let placeholders_visible = platform::windows::expose_placeholders();
+    #[cfg(not(windows))]
+    let placeholders_visible = true;
+
     if let Err(err) = invocation::check() {
         let text = crate::ui::error_reason(&err);
         crate::ui::failure!("{NAME}: {text}");
@@ -136,7 +137,10 @@ fn run() -> ExitCode {
     if let Err(code) = check_usage(&cli) {
         return code;
     }
+    run_paths(cli, placeholders_visible)
+}
 
+fn run_paths(cli: cli::Cli, placeholders_visible: bool) -> ExitCode {
     let opts = erase::Options {
         verbose: cli.verbose,
         force: cli.yes,
@@ -206,6 +210,17 @@ fn run() -> ExitCode {
             crate::ui::failure!("{NAME}: no paths were given");
             document::error(document::Code::NoPaths, None, "no paths were given");
             ExitCode::from(EXIT_STOPPED)
+        }
+        // windows can disguise a cloud placeholder as a plain file.
+        None if !placeholders_visible && !cli.dry_run => {
+            ui::refusal(
+                document::Code::Io,
+                None,
+                &run::refusal::plain(
+                    "windows could not expose cloud placeholders, refusing to erase files",
+                ),
+            );
+            run::stopped()
         }
         None => run_erase(&paths, &cli, &opts),
     }
@@ -364,6 +379,30 @@ fn no_terminal(help: Help) -> ui::error::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_cloud_placeholders_stop_an_erase_before_the_log_or_target_changes() {
+        use clap::Parser;
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data");
+        let log = dir.path().join("log");
+        fs::write(&path, b"sentinel").unwrap();
+        let cli = cli::Cli::try_parse_from([
+            "mudo",
+            "-y",
+            "--i-know-what-i-am-doing",
+            "--log",
+            log.to_str().unwrap(),
+            path.to_str().unwrap(),
+        ])
+        .unwrap();
+
+        assert_eq!(run_paths(cli, false), ExitCode::from(EXIT_STOPPED));
+        assert_eq!(fs::read(path).unwrap(), b"sentinel");
+        assert!(!log.exists());
+    }
 
     #[test]
     fn exit_codes_match_the_documented_table() {

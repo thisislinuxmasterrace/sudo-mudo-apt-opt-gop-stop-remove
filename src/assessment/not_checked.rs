@@ -37,6 +37,9 @@ pub(crate) enum CouldNotCheck {
     GitUnavailable,
     /// a shallow clone has no full history to look in.
     GitHistoryShallow,
+    /// windows could not guarantee that cloud placeholder attributes are visible.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code, reason = "windows only"))]
+    Cloud,
     /// the blocks of some files could not be read for sharing (linux, xfs and ocfs2).
     #[cfg_attr(
         not(any(target_os = "linux", test)),
@@ -55,6 +58,7 @@ impl CouldNotCheck {
             Self::Git => "git",
             Self::GitUnavailable => "git_unavailable",
             Self::GitHistoryShallow => "git_history_shallow",
+            Self::Cloud => "cloud",
             Self::SharedBlocks => "shared_blocks",
         }
     }
@@ -68,6 +72,7 @@ impl CouldNotCheck {
             Self::Git => "git (timed out)",
             Self::GitUnavailable => "git (no answer)",
             Self::GitHistoryShallow => "git history (shallow clone)",
+            Self::Cloud => "cloud placeholders (windows may hide their attributes)",
             Self::SharedBlocks => "shared blocks (could not read)",
         }
     }

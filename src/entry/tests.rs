@@ -11,7 +11,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
-use crate::{assessment::Assessment, erase, preview};
+use crate::assessment::target::{self, Os, TargetVolume};
+use crate::{erase, preview};
 
 const SET_REPARSE: u32 = 0x0009_00a4;
 const DELETE_REPARSE: u32 = 0x0009_00ac;
@@ -155,21 +156,14 @@ fn unsupported_reparse_points_are_refused_without_mutation() {
         assert_eq!(meta.is_dir(), path == &directory);
         assert!(super::is_unsupported_reparse(&meta));
         assert!(meta.permissions().readonly());
-        let (_, assessment) = Assessment::capture(path).unwrap();
+        let counted = super::counted_metadata(path).unwrap();
+        assert!(super::is_unsupported_reparse(&counted));
         assert_eq!(
-            assessment,
-            Assessment::from_facts(
-                None,
-                crate::storage::Medium::Unknown,
-                crate::storage::Compression::Unknown,
-                crate::storage::Encryption::NotChecked,
-                false,
-                false,
-                None,
-            )
+            target::observe(path).volume,
+            TargetVolume::unread(Os::Windows)
         );
     }
-    let summary = preview::summarize(std::slice::from_ref(&tree), true, &[], false, true).remove(0);
+    let summary = preview::summarize(std::slice::from_ref(&tree), true, &[], false).remove(0);
     assert_eq!((summary.dirs, summary.files, summary.other), (1, 0, 2));
     assert_eq!((summary.unreadable, summary.skipped), (0, 0));
     assert!(erase::erase_path(&tree, &options(), &[], None).is_err());
@@ -200,8 +194,7 @@ fn junction_is_counted_and_removed_as_link() {
     let meta = fs::symlink_metadata(&junction).unwrap();
     assert!(meta.file_type().is_symlink());
     assert!(!super::is_unsupported_reparse(&meta));
-    let summary =
-        preview::summarize(std::slice::from_ref(&junction), true, &[], false, true).remove(0);
+    let summary = preview::summarize(std::slice::from_ref(&junction), true, &[], false).remove(0);
     assert_eq!((summary.links, summary.files, summary.dirs), (1, 0, 0));
     erase::erase_path(&junction, &options(), &[], None).unwrap();
     assert_eq!(fs::read(target.join("child")).unwrap(), b"untouched");

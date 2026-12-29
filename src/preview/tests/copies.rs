@@ -9,7 +9,6 @@ fn hard_links_share_the_byte_count_but_each_target_checks_its_own_blocks() {
     let mut walk = Walk {
         recursive: true,
         refuse_hard_links: false,
-        assess: false,
         excludes: &[],
         seen: HashSet::new(),
         names: HashMap::new(),
@@ -45,7 +44,7 @@ fn the_walk_remembers_repositories_and_syncthing_folders_inside_the_tree() {
     fs::write(tree.join("plain/.stfolder"), b"").unwrap();
     let excludes = ["kept/.git".to_owned()];
 
-    let parts = summarize(std::slice::from_ref(&tree), true, &excludes, false, false);
+    let parts = summarize(std::slice::from_ref(&tree), true, &excludes, false);
 
     let mut repositories = parts[0].repositories.clone();
     repositories.sort_by(|a, b| a.root.cmp(&b.root));
@@ -129,7 +128,8 @@ fn offline_files_are_counted_unless_excluded() {
     let flags = crate::storage::placeholder_of(&meta);
     let counted = count(&[dir.path().to_path_buf()], true, &[]);
     let excluded = count(&[dir.path().to_path_buf()], true, &["offline".to_owned()]);
-    let (_, assessment) = crate::assessment::Assessment::capture(&file).unwrap();
+    let opened = crate::entry::counted_metadata(&file).unwrap();
+    let facts = crate::assessment::target::observe(&file);
     // safety: reset the same disposable file so the temporary directory can be removed normally.
     assert_ne!(
         unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_NORMAL) },
@@ -139,17 +139,6 @@ fn offline_files_are_counted_unless_excluded() {
     assert_eq!(counted.files, 2);
     assert_eq!(counted.placeholders, 1);
     assert_eq!(excluded.placeholders, 0);
-    assert!(
-        assessment.filesystem().is_some(),
-        "capture still reports facts"
-    );
-    assert!(assessment.placeholder().offline);
-    // the assessment of each entry counts the same files as the summary.
-    assert!(assessment.placeholder_file());
-    let explained = counted
-        .assessments
-        .iter()
-        .filter(|entry| entry.assessment.placeholder_file())
-        .count();
-    assert_eq!(explained, 1);
+    assert!(facts.volume.filesystem.is_some());
+    assert!(crate::storage::placeholder_of(&opened).offline);
 }

@@ -35,9 +35,8 @@ pub(crate) fn medium(path: &Path) -> Medium {
     })
 }
 
-/// the answers of a sysfs walk, one per disk entry (`/sys/dev/block/major:minor`) for the whole
-/// run, as `facts::cache` keeps the volume facts. the assessment asks for every entry of a tree,
-/// and each walk resolves the device path and its slaves again: dozens of lookups.
+/// targets on the same disk share a sysfs walk. resolving the device and its slaves can take
+/// dozens of lookups.
 #[cfg(target_os = "linux")]
 pub(super) struct PerDisk<T>(std::sync::Mutex<Vec<(PathBuf, T)>>);
 

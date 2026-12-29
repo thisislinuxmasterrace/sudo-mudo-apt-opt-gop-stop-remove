@@ -171,13 +171,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     // the spinner turns while they and the copies pass run, and goes before the card.
     let checking = crate::progress::checking(opts.quiet);
     let probes = crate::probes::start(paths);
-    let parts = preview::summarize(
-        paths,
-        cli.recursive,
-        &cli.exclude,
-        cli.allow_protected,
-        false,
-    );
+    let parts = preview::summarize(paths, cli.recursive, &cli.exclude, cli.allow_protected);
     probes.join();
     let card = Card::build(
         paths,

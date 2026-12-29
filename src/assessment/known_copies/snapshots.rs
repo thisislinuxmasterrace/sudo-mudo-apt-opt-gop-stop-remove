@@ -38,7 +38,7 @@ fn add_volume_snapshots(path: &Path, known: &mut KnownCopies) {
     let (tool, unanswered) = ("tmutil", CouldNotCheck::LocalSnapshots);
     #[cfg(windows)]
     let (tool, unanswered) = ("vss", CouldNotCheck::ShadowCopies);
-    match crate::storage::facts::volume_at(path).view().snapshots {
+    match crate::storage::facts::volume_at(path).snapshot_count() {
         Some(0) => {}
         Some(count) => known.copies.push(KnownCopy::Snapshots {
             tool,

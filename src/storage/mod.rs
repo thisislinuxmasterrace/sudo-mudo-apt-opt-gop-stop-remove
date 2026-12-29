@@ -52,12 +52,12 @@ pub(crate) use layers::Layers;
 pub(crate) use layers::LuksContainer;
 #[cfg(target_os = "linux")]
 pub(crate) use layers::below as layers_below;
-pub(crate) use placeholder::{PlaceholderFlags, PlaceholderKind, placeholder_kind, placeholder_of};
+pub(crate) use placeholder::{PlaceholderKind, placeholder_kind, placeholder_of};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use space::free_and_reserved_bytes_of_open;
 #[cfg(unix)]
 pub use space::{free_bytes_of_open, total_bytes_of_open};
-pub(crate) use volume::{Protection, SnapshotKind, VolumeEncryption, VolumeView};
+pub(crate) use volume::{Protection, VolumeEncryption};
 
 /// filesystems that write to new blocks instead of overwriting in place.
 /// refs block cloning makes several files share the same clusters. f2fs, nilfs2 and ubifs are
@@ -118,19 +118,6 @@ pub(crate) fn classify(fs_name: &str) -> Kind {
         Kind::Network
     } else {
         Kind::FuseOrUnknown
-    }
-}
-
-pub(crate) fn assessment_fs_reason(name: &str) -> Option<&'static str> {
-    match classify(name) {
-        Kind::Local => None,
-        Kind::CopyOnWrite if name == "overlay" => Some(
-            "overlay filesystem: a write to a file from a lower layer copies it up first, and the lower copy is never overwritten",
-        ),
-        Kind::CopyOnWrite => Some("copy-on-write or log-structured filesystem may retain old data"),
-        Kind::Memory => Some("memory filesystem: old pages may remain in swap"),
-        Kind::Network => Some("network filesystem may retain copies on the server"),
-        Kind::FuseOrUnknown => Some("filesystem is fuse or unrecognized"),
     }
 }
 
@@ -215,16 +202,6 @@ mod tests {
         for name in ["tmpfs", "ramfs"] {
             assert_eq!(classify(name), Kind::Memory, "{name}");
         }
-    }
-
-    #[test]
-    fn memory_and_overlay_get_their_own_wording() {
-        assert!(assessment_fs_reason("ramfs").is_some_and(|r| r.contains("swap")));
-        assert!(assessment_fs_reason("overlay").is_some_and(|r| r.contains("copies it up")));
-        assert!(
-            assessment_fs_reason("f2fs")
-                .is_some_and(|r| r.contains("copy-on-write or log-structured"))
-        );
     }
 
     #[test]

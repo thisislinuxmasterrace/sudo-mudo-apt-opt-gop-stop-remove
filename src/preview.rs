@@ -7,12 +7,11 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::assessment::Assessment;
 use crate::erase::{self, MountTable};
 
 mod summary;
 
-pub use summary::{EntryAssessment, NestedRepository, Summary, total};
+pub use summary::{NestedRepository, Summary, total};
 
 #[cfg(unix)]
 type DataId = (u64, u64);
@@ -23,9 +22,6 @@ type DataId = crate::platform::windows::FileId;
 struct Walk<'a> {
     recursive: bool,
     refuse_hard_links: bool,
-    /// whether each entry is assessed. only the advice shows the assessments, and they cost dozens
-    /// of sysfs lookups per entry.
-    assess: bool,
     excludes: &'a [String],
     /// data already counted, so hard links add their size once, also across paths.
     seen: HashSet<DataId>,
@@ -39,23 +35,21 @@ struct Walk<'a> {
 
 /// counts each path the way the erase walks it, one summary per path in the same order. symlinks are
 /// counted as links and never followed, mount points inside a tree are skipped, entries matching
-/// `excludes` are not walked, and a target that is a mount point is refused. `assess` fills
-/// `assessments`; the counts are the same without it.
+/// `excludes` are not walked, and a target that is a mount point is refused.
 /// the paths must be normalized and validated by the caller (`main::normalize`, `safety::validate_target`).
 pub fn summarize(
     paths: &[PathBuf],
     recursive: bool,
     excludes: &[String],
     allow_protected: bool,
-    assess: bool,
 ) -> Vec<Summary> {
-    summarize_paths(paths, recursive, excludes, allow_protected, assess, false)
+    summarize_paths(paths, recursive, excludes, allow_protected, false)
 }
 
 /// counts each path the way `check` looks at it: always recursive, with no hard-link refusal, and
 /// a target that is a mount point is walked too, since nothing is erased.
 pub fn summarize_for_check(paths: &[PathBuf], excludes: &[String]) -> Vec<Summary> {
-    summarize_paths(paths, true, excludes, true, false, true)
+    summarize_paths(paths, true, excludes, true, true)
 }
 
 fn summarize_paths(
@@ -63,13 +57,11 @@ fn summarize_paths(
     recursive: bool,
     excludes: &[String],
     allow_protected: bool,
-    assess: bool,
     walk_mount_points: bool,
 ) -> Vec<Summary> {
     let mut walk = Walk {
         recursive,
         refuse_hard_links: erase::running_as_root() && !allow_protected,
-        assess,
         excludes,
         seen: HashSet::new(),
         names: HashMap::new(),
@@ -148,7 +140,7 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) -> O
         summary.unreadable += 1;
         return None;
     }
-    let (meta, mut assessment) = match inspect(path, walk.assess) {
+    let meta = match crate::entry::counted_metadata(path) {
         Ok(result) => result,
         Err(_) => {
             summary.unreadable += 1;
@@ -161,13 +153,6 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) -> O
     // refuse_hard_links is unix-only (root): on windows the link count is not read for it.
     if walk.refuse_hard_links && meta.is_file() && erase::link_count(path, &meta) > 1 {
         summary.coverage_limited = true;
-        assessment = assessment.map(|assessment| assessment.unattempted());
-    }
-    if let Some(assessment) = assessment {
-        summary.assessments.push(EntryAssessment {
-            path: path.to_path_buf(),
-            assessment,
-        });
     }
     let file_type = meta.file_type();
     if file_type.is_symlink() {
@@ -259,17 +244,6 @@ fn add_shared(walk: &Walk<'_>, summary: &mut Summary, path: &Path, meta: &fs::Me
 
 #[cfg(not(target_os = "linux"))]
 fn add_shared(_walk: &Walk<'_>, _summary: &mut Summary, _path: &Path, _meta: &fs::Metadata) {}
-
-/// the metadata the entry is counted by, and its assessment when `assess` is set. unix counts by
-/// `symlink_metadata` either way. windows counts by the metadata of the handle that its facts
-/// come from, also when it reads no facts.
-fn inspect(path: &Path, assess: bool) -> io::Result<(fs::Metadata, Option<Assessment>)> {
-    if !assess {
-        return Ok((crate::entry::counted_metadata(path)?, None));
-    }
-    let (meta, assessment) = Assessment::capture(path)?;
-    Ok((meta, assess.then_some(assessment)))
-}
 
 /// identity of the data behind a file.
 #[cfg(unix)]

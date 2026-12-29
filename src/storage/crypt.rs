@@ -30,27 +30,6 @@ impl Encryption {
         }
     }
 
-    pub(crate) fn reason(self) -> &'static str {
-        match self {
-            Self::NotChecked => "encryption is not checked",
-            Self::NoneDetected => {
-                "no encryption was found by the available dm-crypt, ecryptfs and fscrypt checks"
-            }
-            Self::DmCrypt => {
-                "the data is on a dm-crypt volume: what makes it unreadable is destroying every copy of the key, and an overwrite only reaches the encrypted blocks"
-            }
-            Self::Ecryptfs => {
-                "the data is in an ecryptfs mount: destroying its key is what makes it unreadable, and an overwrite only reaches the encrypted lower files"
-            }
-            Self::Fscrypt => {
-                "the filesystem encrypts this object with fscrypt; other files and key backups may retain access to its contents"
-            }
-            Self::FscryptDmCrypt => {
-                "fscrypt encrypts this object on a dm-crypt volume; file keys and volume keys are separate, and backups may retain access"
-            }
-        }
-    }
-
     #[cfg(target_os = "linux")]
     pub(crate) fn with_fscrypt(self, encrypted: Option<bool>) -> Self {
         if encrypted != Some(true) {

@@ -259,8 +259,7 @@ fn the_walk_counts_feed_the_file_facts() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a"), b"a").unwrap();
     std::fs::write(dir.path().join("b"), b"b").unwrap();
-    let summary =
-        crate::preview::summarize(&[dir.path().to_path_buf()], true, &[], true, false).remove(0);
+    let summary = crate::preview::summarize(&[dir.path().to_path_buf()], true, &[], true).remove(0);
     let facts = FileFacts::of(&summary);
     assert_eq!(facts.files, 2);
     // nothing in a fresh temporary directory is dataless; compression depends on the volume.

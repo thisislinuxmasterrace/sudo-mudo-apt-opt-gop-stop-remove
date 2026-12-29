@@ -380,19 +380,15 @@ mod platform {
             return None;
         }
         let found = layers.container.clone().unwrap_or_default();
-        let file = found.file.and_then(|file| {
-            let meta = std::fs::symlink_metadata(&file).ok()?;
-            meta.is_file().then_some((file, meta))
-        });
-        let place = file
-            .as_ref()
-            .map(|(file, meta)| place_of(file, meta))
-            .unwrap_or_default();
+        let file = found
+            .file
+            .filter(|file| std::fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file()));
+        let place = file.as_deref().map(place_of).unwrap_or_default();
         Some(Container {
             kind: ContainerKind::Luks {
                 version: found.version,
             },
-            path: file.map(|(file, _)| file),
+            path: file,
             mapping: found.mapping.map(|name| format!("/dev/mapper/{name}")),
             mount: facts.volume.mount.clone(),
             key: KeyState::Present,
@@ -405,14 +401,15 @@ mod platform {
     /// like the target's, and is bounded by its tool's limits. the container file is usually on
     /// another volume than the targets, which the probes started before the walk did not claim,
     /// so this probe runs when the report is made.
-    fn place_of(file: &Path, meta: &std::fs::Metadata) -> Place {
+    fn place_of(file: &Path) -> Place {
         use crate::snapshots::tools::{Count, Tool};
 
         let mut place = Place {
-            sync: crate::copies::find(file, meta)
-                .into_iter()
-                .find(|found| found.kind == crate::copies::Kind::SyncFolder)
-                .map(|found| found.path),
+            sync: std::path::absolute(file)
+                .unwrap_or_else(|_| file.to_path_buf())
+                .parent()
+                .and_then(|dir| crate::copies::ancestry(dir).sync)
+                .map(|(root, _)| root),
             ..Place::default()
         };
         if !crate::storage::facts::volume_details() {

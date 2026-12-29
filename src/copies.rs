@@ -1,11 +1,9 @@
-//! advisory search for other copies of an object's data in a few local places: a git work tree, editor
-//! backup files, a trash folder and a sync folder. nothing is read or changed. a copy that is found is a
-//! hint; finding nothing is not proof that no copy exists.
+//! look for possible copies without changing them. finding nothing cannot rule out other copies.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, Metadata};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod git;
@@ -16,38 +14,7 @@ use sync::Provider;
 /// how many ancestors of a path are looked at.
 const MAX_DEPTH: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    GitWorkTree,
-    SyncFolder,
-    Trash,
-    EditorBackup,
-}
-
-impl Kind {
-    pub(crate) fn reason(self) -> &'static str {
-        match self {
-            Self::GitWorkTree => {
-                "the path is in a git work tree, whose history may keep earlier versions"
-            }
-            Self::SyncFolder => {
-                "the path is in a sync folder, and a sync client may keep copies and old versions elsewhere"
-            }
-            Self::Trash => "the path is inside a trash folder",
-            Self::EditorBackup => "an editor backup or swap file with a related name exists",
-        }
-    }
-}
-
-/// a place that may hold another copy: `path` is the git work tree root, the sync or trash folder, or the backup file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Found {
-    pub kind: Kind,
-    pub path: PathBuf,
-}
-
-/// what the ancestors of one directory say. cached, because the walk visits the entries of a
-/// directory one after another and each lookup costs a few stats per ancestor.
+/// targets in the same directory share the results of its ancestor lookups.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Ancestry {
     /// the nearest work tree root at or above the directory, unless the directory is inside a
@@ -64,50 +31,6 @@ thread_local! {
     static CACHE: RefCell<HashMap<PathBuf, Ancestry>> = RefCell::new(HashMap::new());
 }
 
-/// looks for other copies of a file or directory by its path. links and special objects are not looked at.
-pub(crate) fn find(path: &Path, meta: &Metadata) -> Vec<Found> {
-    if !meta.is_file() && !meta.is_dir() {
-        return Vec::new();
-    }
-    // a relative path has no ancestors above the current directory, so a sync folder or git root
-    // above it would be missed.
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let path = absolute.as_path();
-    let dir = if meta.is_dir() {
-        Some(path)
-    } else {
-        path.parent()
-    };
-    let mut found = Vec::new();
-    if let Some(dir) = dir {
-        let ancestry = ancestry(dir);
-        let places = [
-            (Kind::GitWorkTree, ancestry.git),
-            (Kind::SyncFolder, ancestry.sync.map(|(root, _)| root)),
-            (Kind::Trash, ancestry.trash),
-        ];
-        for (kind, place) in places {
-            if let Some(path) = place {
-                found.push(Found { kind, path });
-            }
-        }
-    }
-    if meta.is_file()
-        && let (Some(dir), Some(name)) = (dir, path.file_name())
-    {
-        for backup in backup_names(name) {
-            let candidate = dir.join(backup);
-            if fs::symlink_metadata(&candidate).is_ok() {
-                found.push(Found {
-                    kind: Kind::EditorBackup,
-                    path: candidate,
-                });
-            }
-        }
-    }
-    found
-}
-
 /// the git work tree, sync folder and trash folder at or above `dir`, which must be absolute.
 pub(crate) fn ancestry(dir: &Path) -> Ancestry {
     CACHE.with(|cache| {
@@ -116,8 +39,7 @@ pub(crate) fn ancestry(dir: &Path) -> Ancestry {
             return ancestry.clone();
         }
         let ancestry = scan(dir);
-        // a pre-order walk goes back and forth between a directory and its children, so a few
-        // directories are kept; the map is dropped when full to bound its memory.
+        // keep the cache bounded even on long lists of unrelated targets.
         if cache.len() >= CACHE_LIMIT {
             cache.clear();
         }
@@ -259,14 +181,6 @@ fn backup_names(name: &OsStr) -> Vec<OsString> {
 mod tests {
     use super::*;
 
-    fn kinds(path: &Path) -> Vec<Kind> {
-        let meta = fs::symlink_metadata(path).unwrap();
-        find(path, &meta)
-            .into_iter()
-            .map(|found| found.kind)
-            .collect()
-    }
-
     fn file_in(dir: &Path, name: &str) -> PathBuf {
         fs::create_dir_all(dir).unwrap();
         let file = dir.join(name);
@@ -280,12 +194,10 @@ mod tests {
         fs::create_dir(root.path().join(".git")).unwrap();
         let file = file_in(&root.path().join("a/b"), "secret");
 
-        let found = find(&file, &fs::symlink_metadata(&file).unwrap());
-
-        assert!(found.contains(&Found {
-            kind: Kind::GitWorkTree,
-            path: root.path().to_path_buf()
-        }));
+        assert_eq!(
+            ancestry(file.parent().unwrap()).git.as_deref(),
+            Some(root.path())
+        );
     }
 
     #[test]
@@ -293,23 +205,20 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let file = file_in(&root.path().join(".git/objects"), "pack");
 
-        assert!(!kinds(&file).contains(&Kind::GitWorkTree));
+        assert!(ancestry(file.parent().unwrap()).git.is_none());
     }
 
     #[test]
     fn editor_backup_names_are_found_next_to_the_file() {
         let root = tempfile::tempdir().unwrap();
         let file = file_in(root.path(), "notes.txt");
-        assert!(!kinds(&file).contains(&Kind::EditorBackup));
+        let backups = || editor_files(root.path(), file.file_name().unwrap()).backups;
+        assert!(backups().is_empty());
 
         fs::write(root.path().join("notes.txt~"), b"old").unwrap();
         fs::write(root.path().join(".notes.txt.swp"), b"old").unwrap();
 
-        let backups = kinds(&file)
-            .into_iter()
-            .filter(|kind| *kind == Kind::EditorBackup)
-            .count();
-        assert_eq!(backups, 2);
+        assert_eq!(backups().len(), 2);
     }
 
     #[test]
@@ -320,10 +229,10 @@ mod tests {
         let other_trash = file_in(&root.path().join(".Trash-1000/files"), "a");
         let plain_trash = file_in(&root.path().join("Trash"), "a");
 
-        assert!(kinds(&synced).contains(&Kind::SyncFolder));
-        assert!(kinds(&trashed).contains(&Kind::Trash));
-        assert!(kinds(&other_trash).contains(&Kind::Trash));
-        assert!(!kinds(&plain_trash).contains(&Kind::Trash));
+        assert!(ancestry(synced.parent().unwrap()).sync.is_some());
+        assert!(ancestry(trashed.parent().unwrap()).trash.is_some());
+        assert!(ancestry(other_trash.parent().unwrap()).trash.is_some());
+        assert!(ancestry(plain_trash.parent().unwrap()).trash.is_none());
     }
 
     #[test]
@@ -332,7 +241,7 @@ mod tests {
         fs::create_dir_all(root.path().join("share/.stfolder")).unwrap();
         let file = file_in(&root.path().join("share/sub"), "a");
 
-        assert!(kinds(&file).contains(&Kind::SyncFolder));
+        assert!(ancestry(file.parent().unwrap()).sync.is_some());
     }
 
     #[test]
@@ -397,17 +306,6 @@ mod tests {
         );
         assert_eq!(sync_of(&plain), None);
         assert_eq!(sync_of(&look_alike), None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn links_are_not_looked_at() {
-        let root = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join(".git")).unwrap();
-        let link = root.path().join("link");
-        std::os::unix::fs::symlink("missing", &link).unwrap();
-
-        assert!(find(&link, &fs::symlink_metadata(&link).unwrap()).is_empty());
     }
 
     #[test]

@@ -39,6 +39,52 @@ fn a_missing_target_is_unread_and_a_link_is_not_followed() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn replaced_path_does_not_supply_facts_for_selected_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("selected");
+    std::fs::write(&path, b"data").unwrap();
+    let meta = std::fs::symlink_metadata(&path).unwrap();
+    std::fs::rename(&path, dir.path().join("old")).unwrap();
+    std::fs::write(&path, b"replacement").unwrap();
+    assert_eq!(volume_of(&path, &meta), TargetVolume::unread(Os::Linux));
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("/", &path).unwrap();
+    assert_eq!(volume_of(&path, &meta), TargetVolume::unread(Os::Linux));
+}
+
+#[cfg(unix)]
+#[test]
+fn special_objects_do_not_supply_storage_facts() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("fifo");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRUSR).unwrap();
+    let facts = observe(&fifo);
+    assert_eq!(facts.kind, TargetKind::Other);
+    assert_eq!(facts.volume, TargetVolume::unread(Os::CURRENT));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn observing_a_file_preserves_the_materialization_policy() {
+    unsafe extern "C" {
+        fn getiopolicy_np(kind: std::ffi::c_int, scope: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    // darwin sys/resource.h: IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD.
+    // safety: the type and scope select the current thread's dataless-file policy.
+    let policy = || unsafe { getiopolicy_np(3, 1) };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, b"data").unwrap();
+    let before = policy();
+    assert!(observe(&path).volume.filesystem.is_some());
+    assert_eq!(policy(), before);
+    let facts = crate::fault::with_failure("getiopolicy_np", 1, 0, || observe(&path));
+    assert!(facts.volume.filesystem.is_some());
+    assert_eq!(policy(), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn ext4_options_files_name_the_data_mode_and_other_filesystems_use_the_mount_line() {
     let entry = |fs_type: &str, options: &str| storage::mountinfo::Entry {
         dev: "8:2".to_owned(),

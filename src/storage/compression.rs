@@ -25,18 +25,6 @@ impl Compression {
             Self::Enabled => "enabled",
         }
     }
-
-    pub(crate) fn reason(self) -> &'static str {
-        match self {
-            Self::Unknown => "compression and snapshots are unknown",
-            Self::NotSupported => {
-                "the filesystem has no transparent compression; snapshots are unknown"
-            }
-            Self::Enabled => {
-                "transparent compression is indicated for this object or mount, so new data may land in smaller extents than the old data; snapshots are unknown"
-            }
-        }
-    }
 }
 
 /// whether the metadata the walk already holds marks a regular file as compressed: the ntfs

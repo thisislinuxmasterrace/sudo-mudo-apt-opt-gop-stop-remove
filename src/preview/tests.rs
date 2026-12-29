@@ -6,15 +6,8 @@ fn count(paths: &[PathBuf], recursive: bool, excludes: &[String]) -> Summary {
     summed(paths, recursive, excludes, false)
 }
 
-/// the assessed summary, after checking that a walk without assessments counts the same.
 fn summed(paths: &[PathBuf], recursive: bool, excludes: &[String], allow: bool) -> Summary {
-    let mut assessed = total(&summarize(paths, recursive, excludes, allow, true));
-    let counted = total(&summarize(paths, recursive, excludes, allow, false));
-    assert!(counted.assessments.is_empty());
-    let assessments = std::mem::take(&mut assessed.assessments);
-    assert_eq!(assessed, counted);
-    assessed.assessments = assessments;
-    assessed
+    total(&summarize(paths, recursive, excludes, allow))
 }
 
 #[test]
@@ -69,10 +62,6 @@ fn summary_lines_include_counters_and_incomplete_coverage() {
         refused: 9,
         unreadable: 10,
         other: 11,
-        assessments: vec![EntryAssessment {
-            path: PathBuf::from("entry"),
-            assessment: Assessment::unknown(),
-        }],
         ..Summary::default()
     };
 
@@ -93,14 +82,8 @@ fn summary_lines_include_counters_and_incomplete_coverage() {
 }
 
 #[test]
-fn summary_does_not_present_conservative_verdicts_as_findings() {
+fn a_limited_walk_marks_its_coverage_incomplete() {
     let summary = Summary {
-        assessments: (0..1000)
-            .map(|index| EntryAssessment {
-                path: PathBuf::from(format!("entry-{index:02}")),
-                assessment: Assessment::unknown(),
-            })
-            .collect(),
         coverage_limited: true,
         ..Summary::default()
     };
@@ -144,7 +127,7 @@ fn without_recursive_only_the_top_level_is_counted() {
 
     assert_eq!(summary.dirs, 1);
     assert_eq!(summary.files, 0);
-    assert_eq!(summary.assessments.len(), 1);
+    assert_eq!(summary.bytes, 0);
 }
 
 #[test]
@@ -273,8 +256,6 @@ fn mixed_tree_counts_links_hard_links_specials_and_exclusions() {
             allow_protected,
         );
 
-        // every visited entry is assessed; the excluded directory is not visited.
-        assert_eq!(summary.assessments.len(), 10);
         assert_eq!(
             (summary.files, summary.dirs, summary.links, summary.other),
             (4, 3, 2, 1)
@@ -378,13 +359,7 @@ fn check_walks_a_target_that_is_a_mount_point_and_an_erase_refuses_it() {
     if !is_target_boundary(&shm).unwrap_or(false) {
         return;
     }
-    let erase = total(&summarize(
-        std::slice::from_ref(&shm),
-        true,
-        &[],
-        true,
-        false,
-    ));
+    let erase = total(&summarize(std::slice::from_ref(&shm), true, &[], true));
     assert_eq!((erase.refused, erase.dirs), (1, 0));
     let check = total(&summarize_for_check(std::slice::from_ref(&shm), &[]));
     assert_eq!(check.refused, 0);

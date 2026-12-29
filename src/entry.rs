@@ -4,7 +4,7 @@ use std::fs::Metadata;
 use std::path::Path;
 
 #[cfg(windows)]
-pub(crate) mod windows;
+mod windows;
 
 /// windows uses file attributes from a handle opened without recalling offline data.
 pub(crate) fn counted_metadata(path: &Path) -> std::io::Result<Metadata> {

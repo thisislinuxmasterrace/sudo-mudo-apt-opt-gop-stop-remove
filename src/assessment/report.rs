@@ -176,8 +176,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a"), b"a").unwrap();
         let summary =
-            crate::preview::summarize(&[dir.path().to_path_buf()], true, &[], true, false)
-                .remove(0);
+            crate::preview::summarize(&[dir.path().to_path_buf()], true, &[], true).remove(0);
         let report = TargetReport::from_facts(
             dir.path(),
             target::observe(dir.path()),

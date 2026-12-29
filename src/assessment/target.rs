@@ -393,8 +393,8 @@ fn volume_of(path: &Path, _meta: &Metadata) -> TargetVolume {
     let details = storage::facts::volume_details().then(|| storage::facts::volume_at(path));
     TargetVolume {
         filesystem: storage::filesystem_name(path),
-        medium: reported_flash(storage::facts::medium_at(path)),
-        protection: details.as_ref().and_then(|facts| facts.view().protection),
+        medium: storage::facts::medium_at(path).medium(),
+        protection: details.as_ref().and_then(|facts| facts.volume_protection()),
         mount: details
             .as_ref()
             .and_then(|facts| facts.mount().map(Path::to_path_buf)),
@@ -406,12 +406,12 @@ fn volume_of(path: &Path, _meta: &Metadata) -> TargetVolume {
 #[cfg(windows)]
 fn volume_of(path: &Path, _meta: &Metadata) -> TargetVolume {
     let protection = storage::facts::volume_details()
-        .then(|| storage::facts::volume_at(path).view().protection)
+        .then(|| storage::facts::volume_at(path).volume_protection())
         .flatten();
     TargetVolume {
         filesystem: storage::filesystem_name(path),
         remote: storage::remote_drive(path),
-        medium: reported_flash(storage::facts::medium_at(path)),
+        medium: storage::facts::medium_at(path).medium(),
         drive: drive_of(path),
         protection,
         ..TargetVolume::unread(Os::Windows)
@@ -421,15 +421,6 @@ fn volume_of(path: &Path, _meta: &Metadata) -> TargetVolume {
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn volume_of(_path: &Path, _meta: &Metadata) -> TargetVolume {
     TargetVolume::unread(Os::CURRENT)
-}
-
-/// flash only on a sourced solid-state report; nothing else says rotational there.
-#[cfg(any(target_os = "macos", windows))]
-fn reported_flash(evidence: storage::facts::Evidence<()>) -> Medium {
-    match evidence {
-        storage::facts::Evidence::Reported { .. } => Medium::Flash,
-        storage::facts::Evidence::Unknown => Medium::Unknown,
-    }
 }
 
 #[cfg(windows)]

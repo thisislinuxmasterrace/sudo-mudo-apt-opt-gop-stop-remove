@@ -18,7 +18,7 @@ pub(crate) use linux::DiscardStack;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{DiscardFacts, MountDiscard};
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{Unguarded, is_dataless, without_materializing};
+pub(crate) use macos::{is_dataless, without_materializing};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,7 +70,7 @@ impl<T> Evidence<T> {
 
 pub(crate) use super::volume::Protection;
 #[cfg(any(target_os = "macos", windows))]
-use super::volume::{SnapshotKind, VolumeEncryption, VolumeView};
+use super::volume::VolumeEncryption;
 
 #[cfg(any(target_os = "macos", windows))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,36 +124,35 @@ pub(crate) struct VolumeFacts {
     pub(crate) discard: linux::DiscardFacts,
 }
 
-impl VolumeFacts {
-    /// flash only on a sourced positive solid-state report. a seek penalty never decides it.
-    #[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows))]
+impl Evidence<()> {
+    /// a seek penalty alone never identifies flash storage.
     pub(crate) fn medium(&self) -> Medium {
-        if matches!(self.solid_state, Evidence::Reported { .. }) {
-            Medium::Flash
-        } else {
-            Medium::Unknown
+        match self {
+            Self::Reported { .. } => Medium::Flash,
+            Self::Unknown => Medium::Unknown,
+        }
+    }
+}
+
+impl VolumeFacts {
+    #[cfg(any(target_os = "macos", windows))]
+    pub(crate) fn snapshot_count(&self) -> Option<usize> {
+        match self.snapshots {
+            Evidence::Reported { value, .. } => Some(value),
+            Evidence::Unknown => None,
         }
     }
 
-    /// the snapshot count and protection state without their sources.
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn view(&self) -> VolumeView {
+    pub(crate) fn volume_protection(&self) -> Option<(VolumeEncryption, Protection)> {
         #[cfg(target_os = "macos")]
-        let (encryption, snapshot_kind) = (VolumeEncryption::FileVault, SnapshotKind::Local);
+        let encryption = VolumeEncryption::FileVault;
         #[cfg(windows)]
-        let (encryption, snapshot_kind) = (VolumeEncryption::BitLocker, SnapshotKind::Shadow);
-        let snapshots = match self.snapshots {
-            Evidence::Reported { value, .. } => Some(value),
-            Evidence::Unknown => None,
-        };
-        let protection = match self.protection {
+        let encryption = VolumeEncryption::BitLocker;
+        match self.protection {
             Evidence::Reported { value, .. } => Some((encryption, value)),
             Evidence::Unknown => None,
-        };
-        VolumeView {
-            snapshots,
-            snapshot_kind,
-            protection,
         }
     }
 
@@ -176,7 +175,7 @@ impl VolumeFacts {
     }
 }
 
-/// whether the target reports and the assessments read the volume details: snapshots and
+/// whether the target reports read the volume details: snapshots and
 /// protection, and the medium on macos and windows. every file or tree erase turns them on and
 /// starts their probes before its walk (`crate::probes`); unit tests and the other runs leave them
 /// off, so they never start the slower tools.
@@ -194,8 +193,8 @@ pub(crate) fn volume_details() -> bool {
 /// it reads no cache, so it never waits for another probe.
 pub(crate) type Job = Box<dyn FnOnce() + Send>;
 
-/// the detail probes of the volumes under `paths`, each claimed once per volume, so a target report
-/// or an assessment that asks for them waits for the answer instead of probing again. a volume
+/// the detail probes of the volumes under `paths`, each claimed once per volume, so a report
+/// waits for the answer instead of probing again. a volume
 /// already known or being probed adds nothing: local snapshots on macos (one job per volume), the
 /// shadow copies and bitlocker on windows (one powershell process for every volume), and the btrfs
 /// or zfs snapshots of each subvolume or dataset on linux.
@@ -258,15 +257,6 @@ pub(crate) fn volume_at(path: &Path) -> VolumeFacts {
     windows::volume_at(path).unwrap_or_default()
 }
 
-#[cfg(any(target_os = "macos", windows))]
-pub(crate) fn volume_of_open_directory(file: &std::fs::File) -> VolumeFacts {
-    #[cfg(target_os = "macos")]
-    let facts = macos::volume_of_open_directory(file);
-    #[cfg(windows)]
-    let facts = windows::volume_of_open_directory(file);
-    facts.unwrap_or_default()
-}
-
 /// the placeholder flags in metadata the caller already holds, without another lookup.
 #[cfg(target_os = "macos")]
 pub(crate) fn placeholder_in(meta: &std::fs::Metadata) -> Evidence<Placeholder> {
@@ -304,20 +294,19 @@ mod tests {
             solid_state: Evidence::reported((), SOURCE),
             ..VolumeFacts::default()
         };
-        assert_eq!(reported.medium(), Medium::Flash);
-        assert_eq!(VolumeFacts::default().medium(), Medium::Unknown);
+        assert_eq!(reported.solid_state.medium(), Medium::Flash);
+        assert_eq!(VolumeFacts::default().solid_state.medium(), Medium::Unknown);
         #[cfg(windows)]
         for seek_penalty in [false, true] {
             let hint = VolumeFacts {
                 seek_penalty: Evidence::reported(seek_penalty, Source::SeekPenaltyDescriptor),
                 ..VolumeFacts::default()
             };
-            assert_eq!(hint.medium(), Medium::Unknown);
+            assert_eq!(hint.solid_state.medium(), Medium::Unknown);
             assert_eq!(hint.seek_penalty(), Some(seek_penalty));
         }
-        // the snapshot kind names the platform's mechanism; the facts themselves stay unknown.
-        let view = VolumeFacts::default().view();
-        assert_eq!(view.snapshots, None);
-        assert_eq!(view.protection, None);
+        let unknown = VolumeFacts::default();
+        assert_eq!(unknown.snapshot_count(), None);
+        assert_eq!(unknown.volume_protection(), None);
     }
 }

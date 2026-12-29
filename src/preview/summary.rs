@@ -2,19 +2,8 @@
 
 use std::path::PathBuf;
 
-use crate::assessment::Assessment;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EntryAssessment {
-    pub path: PathBuf,
-    pub assessment: Assessment,
-}
-
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Summary {
-    /// each visited entry has its own facts; a directory never supplies facts for its children.
-    /// empty when `summarize` was not asked for them.
-    pub assessments: Vec<EntryAssessment>,
     /// the root hard-link rule can refuse files otherwise counted by the preview.
     pub coverage_limited: bool,
     pub depth_limited: bool,
@@ -88,7 +77,6 @@ pub fn total(parts: &[Summary]) -> Summary {
     for part in parts {
         total.coverage_limited |= part.coverage_limited;
         total.depth_limited |= part.depth_limited;
-        total.assessments.extend(part.assessments.iter().cloned());
         total.files += part.files;
         total.dirs += part.dirs;
         total.links += part.links;

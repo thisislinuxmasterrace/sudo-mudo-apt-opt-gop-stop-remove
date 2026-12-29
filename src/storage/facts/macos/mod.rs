@@ -2,9 +2,7 @@ mod plist;
 
 use std::collections::BTreeSet;
 use std::ffi::{CString, OsString, c_int};
-use std::fs::File;
 use std::mem::MaybeUninit;
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -185,22 +183,6 @@ pub(super) fn medium_at(path: &Path) -> Option<Evidence<()>> {
     let volume = volume(path)?;
     let ((solid_state, _), _) = cached(&volume, false);
     Some(solid_state)
-}
-
-/// the volume of an open file or directory.
-pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
-    let mut stat = MaybeUninit::<libc::statfs>::uninit();
-    if without_materializing(|| {
-        // safety: file keeps the descriptor open and stat points to writable statfs storage.
-        unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) }
-    })
-    .ok()?
-        != 0
-    {
-        return None;
-    }
-    // safety: fstatfs succeeded and initialized the structure.
-    volume_from_stat(unsafe { stat.assume_init() }).map(volume_facts)
 }
 
 type DiskInfo = (Evidence<()>, Evidence<Protection>);

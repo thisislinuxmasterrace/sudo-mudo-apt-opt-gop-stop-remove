@@ -76,7 +76,7 @@ fn a_tree_that_holds_its_repository_says_the_history_goes_with_it_once() {
         2,
         "{text}"
     );
-    assert!(!text.contains("rotate"), "{text}");
+    assert!(!text.contains("revoke tokens"), "{text}");
     assert_eq!(fs::read_dir(&tree).unwrap().count(), 4);
 }
 

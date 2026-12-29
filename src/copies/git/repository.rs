@@ -1,6 +1,6 @@
 //! the repository engine: what one work tree's index and history hold for a file or a tree under
 //! it. listings are streamed with byte and time limits, and every query of a repository shares one
-//! time budget, so many targets in one large repository cannot add up. renames, reflogs,
+//! time budget, so many targets in one large repository cannot add up. renames,
 //! unreachable objects and the contents of merge commits are not looked at.
 
 use std::path::{Path, PathBuf};

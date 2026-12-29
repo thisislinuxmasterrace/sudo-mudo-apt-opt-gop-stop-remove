@@ -109,16 +109,22 @@ fn git_depth(git: &GitCopy, target: &Target<'_>) -> Entry {
     if staged_only(git) {
         return entry.with(Action::inline(
             "unstage it:",
-            format!("git rm --cached -- {inside}"),
+            format!(
+                "git -C {} --literal-pathspecs rm --cached -- {inside}",
+                shell_word(&root)
+            ),
         ));
     }
     entry = entry.with(Action::text(
-        "rotate a secret first: forks, clones, ci caches and the hosting service's cached views and pull request refs keep it",
+        "change exposed passwords or revoke tokens first. forks, clones, ci caches and the hosting service's cached views and pull request refs may keep them",
     ));
     if git.remote == Remote::Seen && git.scope == GitScope::File {
         entry = entry.with(Action::inline(
-            "find which remote branch:",
-            format!("git log --remotes --oneline -1 -- {inside}"),
+            "latest change on fetched branches:",
+            format!(
+                "git -C {} --literal-pathspecs log --remotes --oneline -1 -- {inside}",
+                shell_word(&root)
+            ),
         ));
     }
     entry = entry.with(Action::inline(

@@ -172,7 +172,7 @@ fn git_card(git: &GitCopy, target: &Target<'_>, excludes: &[String]) -> Entry {
             words(" is erased with its history; clones and remotes keep theirs"),
         ]);
     }
-    let rotate = Action::text("if it holds a secret, rotate it now: every clone has a copy");
+    let rotate = Action::text("change exposed passwords or revoke tokens. clones may have a copy");
     match git.scope {
         GitScope::Tree { files } => {
             let here = match files {
@@ -190,17 +190,19 @@ fn git_card(git: &GitCopy, target: &Target<'_>, excludes: &[String]) -> Entry {
             {
                 text.push(words(", and --exclude keeps its .git"));
             }
-            Entry::new(text).with(Action::text(
-                "if any holds a secret, rotate it now: every clone has a copy",
-            ))
+            Entry::new(text).with(rotate)
         }
         GitScope::File if staged_only(git) => Entry::new(vec![
             words("git: a staged copy is in the index of "),
-            whole(root),
+            whole(root.clone()),
         ])
         .with(Action::below(
             "unstage it:",
-            format!("git rm --cached -- {}", in_repository(target, git)),
+            format!(
+                "git -C {} --literal-pathspecs rm --cached -- {}",
+                shell_word(&root),
+                in_repository(target, git)
+            ),
         )),
         GitScope::File => {
             let tracked = git.tracked == Some(true);
@@ -229,9 +231,7 @@ fn git_card(git: &GitCopy, target: &Target<'_>, excludes: &[String]) -> Entry {
                 text.push(words(tail));
             }
             let action = if git.remote == Remote::NotSeen {
-                Action::text(
-                    "if it holds a secret and the repository was ever pushed or copied, rotate it",
-                )
+                Action::text("if ever pushed or copied, change exposed passwords or revoke tokens")
             } else {
                 rotate
             };
@@ -400,17 +400,10 @@ fn cloud_text(placeholders: u64, state: CloudState) -> String {
     }
 }
 
-/// a reflink copy is as visible as any other file: the overwrite writes new blocks, and the other
-/// file keeps the old ones with the same bytes.
+/// fiemap names neither the other file nor how much of it matches.
 fn shared_text(files: u64) -> String {
-    if files == 1 {
-        "shared blocks: 1 file shares its blocks with another file (a reflink copy), which keeps the same bytes".to_owned()
-    } else {
-        format!(
-            "shared blocks: {} files share blocks with other files (reflink copies), which keep the same bytes",
-            crate::ui::grouped(files)
-        )
-    }
+    let count = count_grouped(files, "file shares", "files share");
+    format!("shared blocks: {count} blocks. other files may keep those bytes")
 }
 
 fn snapshots_text(target: &Target<'_>, tool: &str, n: usize) -> String {
@@ -461,7 +454,7 @@ pub(super) fn still_there(target: &Target<'_>) -> Vec<String> {
             }
             KnownCopy::Sync { provider, .. } => format!("{} copies", provider.name()),
             KnownCopy::Cloud { .. } => "cloud copies".to_owned(),
-            KnownCopy::SharedBlocks { .. } => "reflink copies".to_owned(),
+            KnownCopy::SharedBlocks { .. } => "possible copies of shared blocks".to_owned(),
             KnownCopy::Snapshots { tool, count: n, .. } => {
                 let n = *n as u64;
                 match *tool {

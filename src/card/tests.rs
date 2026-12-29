@@ -176,7 +176,7 @@ fn copies_tied_to_the_file_come_first_and_the_question_says_anyway() {
          \n\
          \x20 copies of known kinds:\n\
          \x20   git: tracked, in the history of /home/ann/proj and on a fetched remote\n\
-         \x20     → if it holds a secret, rotate it now: every clone has a copy\n\
+         \x20     → change exposed passwords or revoke tokens. clones may have a copy\n\
          \x20   editor backup: /home/ann/proj/.env~\n\
          \x20     → to erase it too:\n\
          \x20       {NAME} /home/ann/proj/.env '/home/ann/proj/.env~'\n\

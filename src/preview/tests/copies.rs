@@ -72,26 +72,29 @@ fn the_walk_remembers_repositories_and_syncthing_folders_inside_the_tree() {
 }
 
 #[test]
-fn placeholder_counts_add_up_and_stay_out_of_the_summary() {
+fn placeholder_and_efs_counts_add_up_and_stay_out_of_the_summary() {
     let parts = [
         Summary {
             files: 1,
             placeholders: 1,
+            efs: 1,
             ..Summary::default()
         },
         Summary {
             files: 2,
             placeholders: 2,
+            efs: 1,
             ..Summary::default()
         },
     ];
     let total = total(&parts);
     assert_eq!(total.placeholders, 3);
+    assert_eq!(total.efs, 2);
     assert!(
         total
             .lines(1)
             .iter()
-            .all(|line| !line.contains("placeholder"))
+            .all(|line| !line.contains("placeholder") && !line.contains("efs"))
     );
 }
 

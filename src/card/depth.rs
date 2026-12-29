@@ -52,7 +52,7 @@ pub(super) fn lines(card: &Card<'_>) -> Vec<Line> {
         let facts = target
             .facts(card.excludes, usize::MAX)
             .into_iter()
-            .chain(coverage(target));
+            .chain(extra_facts(target));
         for fact in facts {
             lines.push(Line::item(
                 6,
@@ -88,10 +88,16 @@ pub(super) fn lines(card: &Card<'_>) -> Vec<Line> {
     lines
 }
 
-/// what the walk left in place that the card does not count.
-fn coverage(target: &Target<'_>) -> Vec<String> {
+/// facts from the walk that only the details show.
+fn extra_facts(target: &Target<'_>) -> Vec<String> {
     let summary = target.summary;
     let mut notes = Vec::new();
+    if summary.efs > 0 {
+        notes.push(format!(
+            "{} marked as encrypted with efs (windows file encryption)",
+            count(summary.efs, "file", "files")
+        ));
+    }
     if summary.other > 0 {
         notes.push(format!(
             "{} (fifos, sockets, devices) {} refused and kept with {}",

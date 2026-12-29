@@ -4,6 +4,60 @@ use super::*;
 use crate::storage::{Protection, VolumeEncryption};
 
 #[test]
+fn efs_counts_are_per_target_and_only_in_the_details() {
+    let plain = file_summary(10);
+    let encrypted = Summary {
+        efs: 1,
+        ..file_summary(10)
+    };
+    let tree = Summary {
+        files: 3,
+        dirs: 1,
+        efs: 2,
+        ..Summary::default()
+    };
+    let volume = TargetVolume {
+        filesystem: Some("ntfs".to_owned()),
+        drive: Some('D'),
+        protection: Some((VolumeEncryption::BitLocker, Protection::Disabled)),
+        ..TargetVolume::unread(Os::Windows)
+    };
+    let file = |summary| {
+        target(
+            Path::new(r"D:\file"),
+            summary,
+            TargetKind::File,
+            volume.clone(),
+            KnownCopies::default(),
+        )
+    };
+    let plain_card = card(vec![file(&plain)]);
+    assert_eq!(plain_card.targets[0].report, file(&encrypted).report);
+    assert!(!render(&plain_card.depth(), &output(None)).contains("with efs"));
+    let both = card(vec![
+        file(&encrypted),
+        target(
+            Path::new(r"D:\tree"),
+            &tree,
+            TargetKind::Dir,
+            volume.clone(),
+            KnownCopies::default(),
+        ),
+    ]);
+    for mode in [Mode::Question, Mode::NoQuestion, Mode::Detailed] {
+        assert!(!text(&both, mode, None).contains("efs"));
+    }
+    let depth = render(&both.depth(), &output(None));
+    assert!(
+        depth.contains("      · 1 file marked as encrypted with efs (windows file encryption)\n")
+    );
+    assert!(
+        depth.contains("      · 2 files marked as encrypted with efs (windows file encryption)\n")
+    );
+    assert!(depth.contains("bitlocker off"));
+}
+
+#[test]
 fn the_depth_view_gives_every_command_and_everything_not_checked() {
     let path = Path::new("/home/ann/proj/.env");
     let summary = file_summary(312);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # runs the windows checks in a local windows 11 vm under native sudo, like the windows ci jobs plus
-# the locked-file, fat32 and bitlocker scenarios that hosted runners skip. builds with the x86_64-pc-windows-gnu
-# target (needs mingw-w64), hands the binaries to the vm's runner through the shared folder and
+# the locked-file, fat32, cloud, efs and bitlocker scenarios that hosted runners skip. builds with
+# x86_64-pc-windows-gnu (needs mingw-w64), hands the binaries to the vm through the shared folder and
 # waits for the result. exit code 0 when every check passed. the checks include the golden output
 # corpus; MUDO_GOLDEN_BLESS=1 rewrites tests/output_golden/windows.json from the vm instead.
 #
@@ -78,7 +78,7 @@ else
     cp "$unit" "$job/unit.exe"
     cp "$invocation" "$job/invocation.exe"
     cp tests/windows/locks.ps1 tests/windows/fat32.ps1 tests/windows/bitlocker.ps1 \
-        tests/windows/placeholders.ps1 "$job/"
+        tests/windows/placeholders.ps1 tests/windows/efs.ps1 "$job/"
     cp tests/output_golden/{windows.json,windows.ps1} "$job/"
     printf '%s\n' "$debug" >"$job/debug-path.txt"
     if [[ $bless == 1 ]]; then

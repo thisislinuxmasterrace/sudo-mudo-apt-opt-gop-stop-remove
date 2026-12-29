@@ -196,6 +196,15 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) -> O
         if crate::storage::compressed_in(&meta) {
             summary.compressed += 1;
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_ENCRYPTED;
+
+            if meta.file_attributes() & FILE_ATTRIBUTE_ENCRYPTED != 0 {
+                summary.efs += 1;
+            }
+        }
         let links = erase::link_count(path, &meta);
         if links > 1 {
             summary.hard_linked += 1;

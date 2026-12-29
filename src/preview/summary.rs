@@ -50,6 +50,9 @@ pub struct Summary {
     /// regular files whose metadata marks them compressed (the ntfs attribute, macos
     /// `UF_COMPRESSED`), for the verdict.
     pub compressed: u64,
+    /// regular files marked as encrypted with efs. on a directory the same bit sets a default
+    /// for new files, so it says nothing about the files already there.
+    pub efs: u64,
     /// the walk asked each regular file whether it shares blocks with another file (linux, on
     /// xfs and ocfs2). per target; `total` leaves it out.
     pub shared_checked: bool,
@@ -101,6 +104,7 @@ pub fn total(parts: &[Summary]) -> Summary {
         total.refused_placeholders += part.refused_placeholders;
         total.dataless += part.dataless;
         total.compressed += part.compressed;
+        total.efs += part.efs;
         total.shared += part.shared;
         total.shared_unknown += part.shared_unknown;
     }

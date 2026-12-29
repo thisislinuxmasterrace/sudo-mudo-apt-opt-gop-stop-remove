@@ -69,6 +69,9 @@ Invoke-Step 'fat32 volumes' {
 Invoke-Step 'cloud placeholders' {
     & $shell -NoProfile -File (Join-Path $here 'placeholders.ps1') -Binary $release -ScratchRoot $env:TEMP
 }
+Invoke-Step 'efs details' {
+    & $shell -NoProfile -File (Join-Path $here 'efs.ps1') -DisposableVm -Binary $release
+}
 Invoke-Step 'bitlocker states' {
     & $shell -NoProfile -File (Join-Path $here 'bitlocker.ps1') -Binary $release -ScratchRoot $env:TEMP
 }

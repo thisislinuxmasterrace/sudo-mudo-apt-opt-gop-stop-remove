@@ -44,7 +44,7 @@ examples:
   a tree, keeping some entries:          sudo mudo apt opt gop stop remove -r --exclude .git build/
   paths from find, in a script:          find . -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -y -0 --files-from -
   with a record of what was erased:      sudo mudo apt opt gop stop remove -r --log erase.jsonl build/
-  the free space of a volume:            sudo mudo apt opt gop stop remove free-space /home
+  preview unused space, keep files:      sudo mudo apt opt gop stop remove free-space -n .
   copies of secrets, erasing nothing:    sudo mudo apt opt gop stop remove check .env config/
 
 a path named like a mode needs ./ (./check) or --.

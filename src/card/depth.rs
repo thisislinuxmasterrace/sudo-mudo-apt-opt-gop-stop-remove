@@ -31,15 +31,10 @@ const NEVER_CHECKED: [&str; 9] = [
 /// stays as it is: the key that protects the data is the one the mac unlocks at every start.
 const FILEVAULT_OFF: &str = "filevault off: a mac with apple silicon or a t2 chip still encrypts its internal disk in hardware, so the system's erase all content and settings destroys that key; until then anyone who starts this mac can read the disk, and filevault would make a start need your password";
 
-/// the free-space erase of the volume that holds `dir`, the command for the earlier versions of a
-/// file that the overwrite cannot reach.
-pub(crate) fn free_space_command(dir: &str) -> String {
-    free_space_with(&shell_word(dir))
-}
-
-/// the same command with its argument already written for the shell, such as `<mount>`.
-pub(crate) fn free_space_with(arg: &str) -> String {
-    format!("{NAME} free-space {arg}")
+/// a mount point can be a file, a protected path or a drive root.
+/// start with a preview in a folder the reader chose on the volume.
+pub(crate) fn free_space_preview() -> String {
+    format!("{NAME} free-space -n .")
 }
 
 pub(super) fn lines(card: &Card<'_>) -> Vec<Line> {
@@ -231,6 +226,21 @@ fn encryption(volume: &TargetVolume) -> String {
     }
 }
 
+pub(super) fn copy_on_write(filesystem: Option<&str>) -> Line {
+    let advice = match filesystem {
+        Some("apfs") => {
+            "snapshots and clones can keep old blocks. before giving away a supported mac, use erase all content and settings for its internal storage"
+        }
+        Some("f2fs" | "nilfs2" | "ubifs") => {
+            "old blocks become free only when the filesystem reclaims them. a fill can only write blocks that are free while it runs"
+        }
+        _ => {
+            "snapshots and clones can keep old blocks. a fill can only write blocks the filesystem releases"
+        }
+    };
+    action(advice.to_owned(), None)
+}
+
 /// `→ what reaches old blocks:` for the verdict's reason, and the commands that go with it.
 fn reach(target: &Target<'_>) -> Vec<Line> {
     let volume = &target.report.facts.volume;
@@ -238,23 +248,12 @@ fn reach(target: &Target<'_>) -> Vec<Line> {
         return Vec::new();
     };
     let key = "destroying the key of encryption that was on before the data was written";
-    let snapshots = target.copies.copies.iter().any(|copy| {
-        matches!(
-            copy,
-            crate::assessment::known_copies::KnownCopy::Snapshots { .. }
-        )
-    });
     let what = match cause {
-        Cause::CopyOnWrite if volume.filesystem.as_deref() == Some("apfs") => Some(
-            "an apfs volume whose key is destroyed, or, before giving the mac away, erase all content and settings"
-                .to_owned(),
-        ),
-        Cause::CopyOnWrite if snapshots => Some(format!(
-            "deleting the snapshots and then erasing free space, or {key}"
-        )),
-        Cause::CopyOnWrite | Cause::Compression => {
-            Some(format!("erasing free space after the erase, or {key}"))
-        }
+        Cause::CopyOnWrite => return vec![copy_on_write(volume.filesystem.as_deref())],
+        Cause::Compression => return vec![action(
+            "old compressed blocks may remain. a fill can only write free blocks".to_owned(),
+            None,
+        )],
         Cause::Overlay => Some(
             "only erasing the lower layer itself, the image or directory it comes from; an image's layers also sit in every registry it was pushed to"
                 .to_owned(),
@@ -302,14 +301,10 @@ fn reach(target: &Target<'_>) -> Vec<Line> {
         _ => {}
     }
     if target.report.verdict.leaves_earlier_versions() && target.kind() != TargetKind::Link {
-        let dir = match (volume.drive, &volume.mount) {
-            (Some(letter), _) => format!("{letter}:\\"),
-            (None, Some(mount)) => shown(mount),
-            (None, None) => "<dir>".to_owned(),
-        };
         lines.push(action(
-            "earlier versions:".to_owned(),
-            Some(free_space_command(&dir)),
+            "earlier versions may remain. preview a free-space fill from a folder on this volume:"
+                .to_owned(),
+            Some(free_space_preview()),
         ));
     }
     lines

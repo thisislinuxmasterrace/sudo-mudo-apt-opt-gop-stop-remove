@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 use super::advice::{Hints, Platform};
 use super::refusal::{PARTITION_NOTE, print_advice};
-use crate::card::free_space_with;
+use crate::card::free_space_preview;
 use crate::document::Code;
 use crate::ui::error::{Error, Help, Message};
 use crate::{EXIT_STOPPED, run};
@@ -112,9 +112,9 @@ fn refusal(platform: Platform, path: &Path) -> (Error, bool) {
                 .with_note(Message::text(PARTITION_NOTE))
                 .with_help(
                     Help::fix(Message::text(
-                        "mount it and erase its files, or erase its free space:",
+                        "find the mount or drive letter in docs/devices.md. in your terminal, change to a folder on that volume to preview unused space only:",
                     ))
-                    .then_command(free_space_with("<mount>")),
+                    .then_command(free_space_preview()),
                 ),
             false,
         ),
@@ -122,8 +122,10 @@ fn refusal(platform: Platform, path: &Path) -> (Error, bool) {
             error(" is a volume")
                 .with_note(Message::text(ONLY_FILES))
                 .with_help(
-                    Help::fix(Message::text("erase its files, or its free space:"))
-                        .then_command(free_space_with(&root)),
+                    Help::fix(Message::text(format!(
+                        "to preview unused space only, change to a folder on {root} in your terminal, then run:"
+                    )))
+                    .then_command(free_space_preview()),
                 ),
             false,
         ),
@@ -225,7 +227,7 @@ mod tests {
         assert_eq!(
             lines(&error),
             format!(
-                "error: /dev/disk4s1 is a partition of /dev/disk4\n  note: {PARTITION_NOTE}\n  help: mount it and erase its files, or erase its free space:\n    {NAME} free-space <mount>\n"
+                "error: /dev/disk4s1 is a partition of /dev/disk4\n  note: {PARTITION_NOTE}\n  help: find the mount or drive letter in docs/devices.md. in your terminal, change to a folder on that volume to preview unused space only:\n    {NAME} free-space -n .\n"
             )
         );
         let (error, advice) = refusal(Platform::Windows, Path::new(r"\\.\D:"));
@@ -233,7 +235,7 @@ mod tests {
         assert_eq!(
             lines(&error),
             format!(
-                "error: \\\\.\\D: is a volume\n  note: {ONLY_FILES}\n  help: erase its files, or its free space:\n    {NAME} free-space D:\\\n"
+                "error: \\\\.\\D: is a volume\n  note: {ONLY_FILES}\n  help: to preview unused space only, change to a folder on D:\\ in your terminal, then run:\n    {NAME} free-space -n .\n"
             )
         );
         let (error, advice) = refusal(Platform::Mac, Path::new("/dev/null"));

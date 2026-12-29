@@ -135,7 +135,8 @@ the card is kept short so that it and the question fit on an 80 by 24 terminal. 
     ext4 at / · disk type not reported · no compression · encryption: none detected · lvm
     ? cannot tell if overwrite reaches old blocks: / does not report its disk type
     → what the disk reports: lsblk -d -o NAME,ROTA,TRAN,MODEL
-    → earlier versions: sudo mudo apt opt gop stop remove free-space /
+    → earlier versions may remain. preview a free-space fill from a folder on this volume:
+      sudo mudo apt opt gop stop remove free-space -n .
     not checked: other clones and forks; earlier versions in free space; backup tools; swap;
       renames and unreachable objects in git; editor history elsewhere; application caches and
       thumbnails; desktop search indexes; sudo's log and shell history (the names you typed);
@@ -152,7 +153,7 @@ the details list:
 - every target.
 - findings and suggestions. placeholders have a count per target, even with `-n -v`. look for [in icloud](https://support.apple.com/en-gb/guide/mac-help/mchlc994344b/mac) in finder or the [onedrive cloud icon](https://support.microsoft.com/en-us/onedrive/save-disk-space-with-onedrive-files-on-demand-for-windows) in explorer. deletion can sync even for a downloaded file. the details tell you where to check [cloud copies](#cloud-copies) for a sync folder and how to list [snapshots](#snapshots).
 - a dim line per target with its filesystem, mount point, medium, compression and encryption.
-- its verdict, and what can reach the old blocks there: trim, a [free-space](free-space.md) erase of the volume, or what the disk reports about itself.
+- the verdict, with advice for that volume. you may see a disk report command, trim advice or a [free-space](free-space.md) preview. run the preview in a folder on the volume you want to check. `.` means the current folder.
 - everything not checked.
 - once for the run, where the system pages memory out, as it reports it: on linux each swap area from `/proc/swaps` (a file, a device, on dm-crypt, or zram in ram, which may write pages back to a disk) and the hibernation device in `/sys/power/resume`; on macos the swap in use and whether it is encrypted (`vm.swapusage`). mudo does not inspect the pages. even encrypted swap or swap in ram may hold your data while the system runs. on linux, `not checked` still lists swap.
 

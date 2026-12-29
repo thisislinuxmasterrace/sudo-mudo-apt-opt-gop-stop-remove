@@ -62,6 +62,22 @@ fn a_rotational_volume_gets_the_neutral_card_of_the_design() {
 }
 
 #[test]
+fn the_fill_cannot_promise_to_reach_blocks_after_snapshot_deletion() {
+    for fs in ["apfs", "btrfs", "zfs"] {
+        let volume = TargetVolume {
+            filesystem: Some(fs.to_owned()),
+            ..linux(Medium::Rotational)
+        };
+        let depth = text(&card(volume).depth());
+        assert!(
+            depth.contains("snapshots and clones can keep old blocks"),
+            "{depth}"
+        );
+        assert!(!depth.contains("deleting the snapshots"), "{depth}");
+    }
+}
+
+#[test]
 fn the_fill_verdict_follows_the_levels_of_an_overwrite() {
     let verdict = |volume| {
         let card = card(volume);
@@ -79,7 +95,7 @@ fn the_fill_verdict_follows_the_levels_of_an_overwrite() {
     };
     assert_eq!(
         verdict(apfs),
-        "the fill will not reach old blocks: apfs is copy-on-write"
+        "the fill cannot reliably reach old blocks: apfs is copy-on-write"
     );
     let lvm = TargetVolume {
         layers: Some(Layers {
@@ -199,6 +215,19 @@ fn the_depth_view_names_what_reaches_old_blocks_and_never_promises_more() {
         used_space.contains("bitlocker encrypted only the space in use"),
         "{used_space}"
     );
+    assert!(
+        used_space.contains("blocks the fill misses"),
+        "{used_space}"
+    );
+    let filevault = text(
+        &card(TargetVolume {
+            filesystem: Some("apfs".to_owned()),
+            protection: Some((VolumeEncryption::FileVault, Protection::Enabled)),
+            ..TargetVolume::unread(Os::Macos)
+        })
+        .depth(),
+    );
+    assert!(filevault.contains("blocks the fill misses"), "{filevault}");
     // a whole-volume encryption left no plain free blocks, and the other states are the
     // verdict's to name.
     for protection in [

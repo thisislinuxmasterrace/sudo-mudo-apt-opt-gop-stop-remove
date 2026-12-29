@@ -112,7 +112,7 @@ fn an_nvme_drive_gets_the_read_only_check_of_its_controller() {
     );
     assert!(
         card.contains(
-            "    → nvme ssd: the drive's sanitize or format (nvme-cli); check support:\n      sudo nvme id-ctrl /dev/nvme0\n"
+            "    → nvme ssd: the drive's sanitize or format erases data. this command only checks support:\n      sudo nvme id-ctrl /dev/nvme0\n"
         ),
         "{card}"
     );

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::EXIT_STOPPED;
-use crate::card::free_space_command;
+use crate::card::free_space_preview;
 use crate::device::refusal::PARTITION_NOTE;
 use crate::run::refusal::BYPASS;
 use crate::ui::error::{Error, Help, Message};
@@ -88,15 +88,15 @@ fn problem(target: &Target, problem: &Problem) -> Error {
     let error = Error::new(EXIT_STOPPED, what(target, problem));
     match problem {
         // the device itself is mounted: its files or its free space can be erased instead.
-        Problem::Mounted(name, point) if *name == target.name => {
+        Problem::Mounted(name, _) if *name == target.name => {
             let error = if target.partition {
                 error.with_note(Message::text(PARTITION_NOTE))
             } else {
                 error
             };
             error.with_help(
-                Help::fix(Message::text("erase its files, or its free space:"))
-                    .then_command(free_space_command(&shown(point))),
+                Help::fix(Message::text("if this is a supported local volume, change to a folder on it in your terminal to preview unused space only:"))
+                    .then_command(free_space_preview()),
             )
         }
         Problem::MultiDeviceFs(fstype, point) => {
@@ -206,13 +206,13 @@ mod tests {
         assert_eq!(
             refusals(&part, &[mounted]),
             format!(
-                "error: /dev/sdb1 is a partition of /dev/sdb, mounted at /mnt/usb\n  note: {PARTITION_NOTE}\n  help: erase its files, or its free space:\n    {NAME} free-space /mnt/usb\n"
+                "error: /dev/sdb1 is a partition of /dev/sdb, mounted at /mnt/usb\n  note: {PARTITION_NOTE}\n  help: if this is a supported local volume, change to a folder on it in your terminal to preview unused space only:\n    {NAME} free-space -n .\n"
             )
         );
         let disk = target("/dev/sdb", "sdb", false);
         let raw = Problem::Mounted("sdb".to_owned(), PathBuf::from("/mnt/raw"));
         assert!(refusals(&disk, &[raw]).starts_with(
-            "error: /dev/sdb is mounted at /mnt/raw\n  help: erase its files, or its free space:\n"
+            "error: /dev/sdb is mounted at /mnt/raw\n  help: if this is a supported local volume, change to a folder on it in your terminal to preview unused space only:\n"
         ));
     }
 
@@ -320,7 +320,7 @@ mod tests {
 
         let mounted = Problem::Mounted("sdb1".to_owned(), "/mnt/usb".into());
         let text = refusals(&part, &[flash, mounted]);
-        assert!(text.contains("free-space /mnt/usb"));
+        assert!(text.contains("free-space -n ."));
         assert!(!text.contains("--i-know-what-i-am-doing"));
     }
 

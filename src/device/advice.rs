@@ -63,7 +63,7 @@ pub(crate) fn lines(platform: Platform, hints: &[Hints], indent: usize) -> Vec<L
             item,
             vec![
                 glyph(Glyph::Action),
-                words(" nvme ssd: the drive's sanitize or format (nvme-cli); check support:"),
+                words(" nvme ssd: the drive's sanitize or format erases data. this command only checks support:"),
             ],
         ));
         lines.push(Line::item(
@@ -260,7 +260,7 @@ mod tests {
             text(&lines, false, false),
             "  to erase a whole disk, check the device name first, then:\n\
              \x20   -> nwipe, or boot shredos (it runs nwipe) to erase the system disk\n\
-             \x20   -> nvme ssd: the drive's sanitize or format (nvme-cli); check support:\n\
+             \x20   -> nvme ssd: the drive's sanitize or format erases data. this command only checks support:\n\
              \x20     sudo nvme id-ctrl /dev/nvme0\n\
              \x20   -> sata ssd: ata security erase, following the drive maker's procedure;\n\
              \x20     look first: sudo hdparm -I /dev/sdb\n\

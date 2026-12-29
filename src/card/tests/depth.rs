@@ -80,7 +80,7 @@ fn the_depth_view_gives_every_command_and_everything_not_checked() {
         "    snapshots: 3 direct snapshots of the btrfs subvolume at /home\n",
         "      → list them: sudo btrfs subvolume list -s /home\n",
         "    btrfs at /home · ssd (nvme0n1) · encryption: not checked\n",
-        "    → what reaches old blocks: deleting the snapshots and then erasing free space",
+        "    → snapshots and clones can keep old blocks. a fill can only write blocks the filesystem releases",
         "    not checked: other clones and forks; backup tools; swap; renames and unreachable objects in git;",
     ] {
         assert!(depth.contains(expected), "{expected:?} in\n{depth}");
@@ -136,7 +136,7 @@ fn a_rotational_disk_points_at_the_free_space_and_a_flash_disk_at_trim() {
     let depth = render(&rotational.depth(), &output(None));
     assert!(
         depth.contains(&format!(
-            "    → earlier versions: {} free-space /home\n",
+            "    → earlier versions may remain. preview a free-space fill from a folder on this volume: {} free-space -n .\n",
             crate::cli::NAME
         )),
         "{depth}"
@@ -159,7 +159,10 @@ fn a_rotational_disk_points_at_the_free_space_and_a_flash_disk_at_trim() {
         depth.contains("    → what the disk reports: lsblk -d -o NAME,ROTA,TRAN,MODEL\n"),
         "{depth}"
     );
-    assert!(depth.contains("    → earlier versions: "), "{depth}");
+    assert!(
+        depth.contains("    → earlier versions may remain. "),
+        "{depth}"
+    );
 
     let flash = card(vec![target(
         path,

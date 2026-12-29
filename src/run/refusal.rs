@@ -80,8 +80,10 @@ pub(super) fn mount_point(path: &Path) -> Error {
             .and_text(" is a mount point (another filesystem starts here)"),
     )
     .with_help(
-        Help::fix(Message::text("erase what is inside it, or its free space:"))
-            .then_command(crate::card::free_space_command(&shown(path))),
+        Help::fix(Message::text(
+            "if this is a supported local volume, change to a folder on it in your terminal to preview unused space only:",
+        ))
+        .then_command(crate::card::free_space_preview()),
     )
 }
 
@@ -165,7 +167,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "error: /mnt/usb is a mount point (another filesystem starts here)\n  help: erase what is inside it, or its free space:\n    {NAME} free-space /mnt/usb\n"
+                "error: /mnt/usb is a mount point (another filesystem starts here)\n  help: if this is a supported local volume, change to a folder on it in your terminal to preview unused space only:\n    {NAME} free-space -n .\n"
             )
         );
     }

@@ -407,7 +407,7 @@ the refusals of a file or tree follow the `error:` / `note:` / `help:` shape on 
 | `is_directory` | `<path> is a directory` | `help: sudo mudo apt opt gop stop remove -r <path as given>` |
 | `filesystem_root` | `/ is a filesystem root`, or `<path> names '.' or '..'` | `note: no option allows erasing a root, '.' or '..'` |
 | `hard_link` | `<path> has N other names (hard links)` | `note: erasing the contents empties every name; as root this is done only when every name is inside the same erased tree`, `help: add --i-know-what-i-am-doing to erase it anyway` |
-| `mount_point` | `<path> is a mount point (another filesystem starts here)` | `help: erase what is inside it, or its free space:` and the `free-space` command |
+| `mount_point` | `<path> is a mount point (another filesystem starts here)` | preview a fill from a folder on that volume with `free-space -n .` |
 
 ## log format
 

@@ -216,7 +216,7 @@ impl TargetVerdict {
         let first = self.first();
         let verdict = match (self.level, first) {
             (_, Cause::Memory) => "the fill may miss old copies",
-            (Level::WillNotReach, _) => "the fill will not reach old blocks",
+            (Level::WillNotReach, _) => "the fill cannot reliably reach old blocks",
             (Level::MayMiss, _) => "the fill may miss old blocks",
             (Level::InPlace, _) => "the fill writes free blocks in place",
             _ => "cannot tell if the fill reaches old blocks",

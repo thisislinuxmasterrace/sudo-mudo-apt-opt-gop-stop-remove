@@ -1,12 +1,14 @@
 # free-space
 
-deleting a file with `rm`, or emptying the trash, removes its name and marks its blocks as free. the contents stay in those blocks until something else happens to write over them. `free-space <dir>` writes over those free blocks on the filesystem that holds `<dir>`, so data deleted earlier is harder to recover from unused space. it does not touch any existing file.
+after you delete a file, some of its data may stay in unused blocks. `free-space <dir>` writes temporary files on the filesystem that holds `<dir>` until it fills the available space. it then removes those files. other files stay in place.
 
 use it after you have deleted sensitive files the ordinary way. a file you erase with this tool is overwritten before it is deleted, but earlier versions of it, left behind when an editor or the filesystem wrote a new copy, may still sit in free space; this mode is for those too. before you start, know three things:
 
 - on a large disk it takes a long time.
 - the volume is full while it runs, so other programs that write to it may fail. run it when the machine is quiet.
-- on an ssd and on copy-on-write filesystems it cannot reach every old block. the preview says so before anything is written. for a drive that leaves your hands, use encryption or [the drive's own erase](guarantees-and-limits.md#before-selling-or-giving-away-a-device).
+- on an ssd and on copy-on-write filesystems it cannot reach every old block. the preview says so before anything is written. encryption turned on later may leave older copies exposed. [before giving away a drive](guarantees-and-limits.md#before-selling-or-giving-away-a-device), check the options for that device.
+
+these examples use `/home` on linux.
 
 ```sh
 # preview: the free space, and whether the fill can reach old blocks; writes nothing
@@ -19,9 +21,9 @@ sudo mudo apt opt gop stop remove free-space -n -v /home
 sudo mudo apt opt gop stop remove free-space /home
 ```
 
-any directory on the filesystem works; the filesystem root and protected system directories are [refused](#what-it-refuses).
+choose a folder on the volume you want to check. the filesystem root and protected system directories are [refused](#what-it-refuses). `.` means the current folder in your terminal. on windows, [enable inline sudo](usage.md#windows) and use an existing folder on the drive, for example `sudo mudo apt opt gop stop remove free-space -n 'D:\photos'` in powershell. check the path and drive in the preview. on windows, if the drive has no folders, mudo cannot preview it without someone creating a folder first.
 
-`free-space` is a [mode](reference.md#flags): it counts only as the first word after `remove`. to erase a file named `free-space`, write `./free-space` or put it after `--`. when such a file exists in the current directory, the mode reminds you: `note: ./free-space exists; to erase that file, write ./free-space`. the old `--wipe-free` option is listed under [removed options](reference.md#removed-options).
+`free-space` is a [mode](reference.md#flags): it counts only as the first word after `remove`. to erase a file named `free-space`, write `./free-space` or put it after `--`. when such a file exists in the current directory, the mode reminds you: `note: ./free-space exists; to erase that file, write ./free-space`.
 
 ## the card
 
@@ -41,7 +43,7 @@ erase the free space of /home (212.0 gib)? [y/N/?]
 line by line:
 
 - **the first line** names the directory and its free space. a relative directory is made absolute, and links are kept as written.
-- **the `·` rows** say which filesystem gets filled and where it lives: the device on linux, the mount point on macos, the drive on windows. the first row also names the blocks reserved for root (ext4 reserves 5% by default): the run is root, so those blocks are filled too and the free space figure includes them. the next row warns that the volume runs full. when snapshots hold blocks that are not free space, a row counts them, such as `6 local snapshots hold blocks that are not free space` (btrfs and zfs snapshots of the subvolume or dataset on linux, shadow copies on windows).
+- **the `·` rows** say which filesystem gets filled and where it lives: the device on linux, the mount point on macos, the drive on windows. the first row also names the blocks reserved for root (ext4 reserves 5% by default): mudo runs with administrator privileges, so it can fill those blocks too and the free space figure includes them. the next row warns that the volume runs full. when snapshots hold blocks that are not free space, a row counts them, such as `6 local snapshots hold blocks that are not free space` (btrfs and zfs snapshots of the subvolume or dataset on linux, shadow copies on windows).
 - **the verdict line** says whether the fill can reach the old blocks on this storage, on the same levels as the [verdict](guarantees-and-limits.md#the-verdict-line) of an erase. no verdict says the free space is clean. the possible lines are listed [below](#the-verdict).
 - **`not checked:`** names what the fill does not look at: the blocks that open files hold, backup tools and swap (linux), the trash (macos) or the recycle bin (windows). a snapshot count that could not be read comes first.
 - **the question** names the directory and the space. only `y` or `yes` starts the fill, whatever its size: there is no [typed confirmation](usage.md#typed-confirmation) here. `?` prints the details and asks again. any other answer erases nothing.
@@ -50,20 +52,22 @@ a dry run ends with `dry run: nothing was erased`. it writes nothing and asks no
 
 ### the verdict
 
-the verdict is about the old blocks of deleted files: whether the fill writes over the places where they physically sit. on a hard disk with a filesystem that writes in place it does. on an ssd, and on copy-on-write or log-structured filesystems, old data can sit in blocks the fill never gets (see [by kind of storage](guarantees-and-limits.md#by-kind-of-storage)).
+the verdict is about the old blocks of deleted files: whether the fill writes over the places where they physically sit. on a hard disk with a filesystem that writes in place, the fill can overwrite old data in the blocks it gets. on an ssd, and on copy-on-write or log-structured filesystems, old data can sit in blocks the fill never gets (see [by kind of storage](guarantees-and-limits.md#by-kind-of-storage)).
 
 | line | when |
 | --- | --- |
 | `· the fill writes free blocks in place: reported rotational, ext4` | only on linux, for a filesystem that writes in place, on a disk that reports itself rotational, with no lvm or other layer below |
 | `! the fill may miss old blocks: ssd keeps spare blocks it does not expose` | an ssd |
-| `! the fill will not reach old blocks: apfs is copy-on-write` | apfs, btrfs, zfs and the other copy-on-write and log-structured filesystems, and an overlay, which fills only its upper layer |
+| `! the fill cannot reliably reach old blocks: apfs is copy-on-write` | apfs, btrfs, zfs and the other copy-on-write and log-structured filesystems, and an overlay, which fills only its upper layer |
 | `? cannot tell if the fill reaches old blocks: / does not report its disk type` | the disk does not report its type, or the volume is on lvm (`lvm volume; its snapshots are not checked`) or another device layer |
 
-`·` is a neutral fact, `!` a warning, `?` means the tool cannot tell. random data does not compress, so filesystem compression does not change the verdict. volume encryption that is on is named at the end of the line, such as `(luks encrypts them)`.
+on btrfs, for example, the fill can overwrite some old blocks if the filesystem reuses them. mudo cannot tell which ones. a block still in use by a snapshot or another file cannot be reused.
+
+`reported rotational` means the disk reports itself as a spinning hard disk. `·` is a neutral fact, `!` a warning, `?` means the tool cannot tell. random data does not compress, so filesystem compression does not change the verdict. volume encryption that is on is named at the end of the line, such as `(luks encrypts them)`.
 
 ### details
 
-`-v`, or `?` at the question, adds the [details](usage.md#details) under the card. this is a real dry run on a disk that does not report its type, under lvm:
+`-v`, or `?` at the question, adds the [details](usage.md#details) under the card. here the disk under lvm does not report its type.
 
 ```
   free space of /home/ann  36.2 gib
@@ -89,15 +93,15 @@ the details show:
 
 - the card's facts again, and the commands that list the snapshots.
 - one line with the filesystem, mount point, medium, compression and encryption.
-- what does reach the old blocks, for the reason the verdict gives:
+- advice for the storage the verdict describes.
   - on an ssd: the drive's own erase, or destroying the key of encryption that was on before the data was written, with `sudo fstrim -v <mount>` or `Optimize-Volume -DriveLetter <letter> -ReTrim` to run after the fill ([trim](guarantees-and-limits.md#by-kind-of-storage) is not an erase).
-  - on copy-on-write: deleting the snapshots first, then the fill.
+  - on copy-on-write filesystems, snapshots and other files that share the data can keep blocks in use. deleting a snapshot loses a rollback point. it does not guarantee that the fill will reach those blocks.
   - under lvm: `sudo lvs`, which lists the lvm snapshots.
   - when the disk type is unknown: the command that shows what the disk reports.
-- what filevault, turned on later, leaves in free blocks, or bitlocker that encrypted only the space in use and never wiped the free space since.
+- where plain data may remain if you turned on filevault later or used bitlocker to encrypt only the space in use. a fill can miss those blocks too.
 - everything not checked, including what a fill never reaches: names and metadata of deleted files, the filesystem journal, spare blocks inside the drive and hibernation.
 
-the tool only prints these commands and never runs them. the facts come from read-only lookups: sysfs and the mount table on linux, with `btrfs` or `zfs` for their snapshots; `diskutil` and `tmutil` on macos; one powershell process for shadow copies and bitlocker on windows. what they cannot tell stays unknown.
+mudo only prints these commands. it leaves any fact it cannot determine marked as unknown.
 
 ## while it runs
 
@@ -131,7 +135,7 @@ error: /run/user/1000 is on tmpfs
 nothing was erased
 ```
 
-- [protected locations](safety.md#protected-locations) and the filesystem root (`/` on unix): `error: / is a filesystem root`. the fill puts temporary files in the directory you name, so name another directory on the same filesystem instead. no option lifts this; `--i-know-what-i-am-doing` belongs to erasing paths and is an argument error here. your home directory and other mount points are not refused.
+- [protected locations](safety.md#protected-locations) and the filesystem root (`/` on unix): `error: / is a filesystem root`. the fill puts temporary files in the directory you name, so name another directory on the same filesystem instead. no option lifts this; `--i-know-what-i-am-doing` belongs to erasing paths and is an argument error here. a mounted folder such as `/mnt/usb` can work even when it has no subfolders. `sudo mudo apt opt gop stop remove free-space -n /mnt/usb` previews unused space there. erasing [the mount point itself](safety.md#mount-points) is a different operation.
 - a path that is not a directory.
 - tmpfs and ramfs, which have no disk blocks to erase.
 - network filesystems and remote drives, whose free space belongs to the server and to other users.
@@ -139,7 +143,7 @@ nothing was erased
 - any filesystem type the tool does not recognize or cannot read. (an erase of files goes ahead on these types, and its verdict names them.)
 - bsd systems: the filesystem type is not determined there, so `free-space` is refused.
 
-copy-on-write and log-structured filesystems (apfs, btrfs, zfs, refs, bcachefs, overlay, f2fs, nilfs2, ubifs) are allowed; the card's verdict says that the fill will not reach their old blocks.
+mudo allows a fill on apfs, btrfs, zfs, refs, bcachefs, overlay, f2fs, nilfs2 and ubifs. see [the verdict](#the-verdict) for what it can miss.
 
 ## limits
 
@@ -150,7 +154,7 @@ writing through the filesystem reaches only the blocks the filesystem gives to t
 - snapshots, journals, backups and caches can keep copies outside free space.
 - names and metadata are not reached: directory entries and journal records of deleted files may keep their names.
 
-the general picture is in [guarantees and limits](guarantees-and-limits.md#by-kind-of-storage). for drives that leave your hands, use encryption or [the drive's own erase](guarantees-and-limits.md#before-selling-or-giving-away-a-device).
+the general picture is in [guarantees and limits](guarantees-and-limits.md#by-kind-of-storage). see also [giving away a device](giving-away.md).
 
 ## flags
 
@@ -165,8 +169,6 @@ with `--json` the [`--json` output](reference.md#json-document) names the direct
 `--log <file>` is created after the answer, as for an erase, and is not written by a dry run or a refusal. it holds a `start` record with `"mode":"free_space"` and the directory as `volume`, and an `end` record with the bytes written (`null` when the fill was interrupted or failed) and the exit code. see [log format](reference.md#log-format).
 
 ## how the fill works
-
-you do not need this to use the mode. it explains what a killed fill can leave behind and why a changed path cannot redirect it.
 
 - the fill writes one pass of random data into temporary files until the volume is full, then removes them. random, because zeros may not allocate blocks at all on a compressing filesystem.
 - the temporary files stay open until the pass ends, so the filesystem cannot hand their blocks out again before the volume is full. reaching the limit of open files fails the run and releases them.

@@ -27,7 +27,7 @@ use crate::ui::{count, count_grouped, shown};
 use layout::{Line, glyph, label, verdict_glyph, words};
 
 pub(crate) use check::Ending;
-pub(crate) use depth::{free_space_command, free_space_with};
+pub(crate) use depth::free_space_preview;
 pub(crate) use free_space::FreeSpace;
 pub(crate) use layout::render;
 #[cfg(test)]

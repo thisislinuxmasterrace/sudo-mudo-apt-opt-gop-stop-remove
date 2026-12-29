@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::depth::{action, disk_report, facts_line, trim_after};
+use super::depth::{action, copy_on_write, disk_report, facts_line, trim_after};
 use super::layout::{Line, glyph, verdict_glyph, words};
 use super::question::Question;
 use crate::assessment::known_copies::{self, KnownCopies, KnownCopy};
@@ -203,17 +203,16 @@ impl FreeSpace {
         )
     }
 
-    /// volume encryption that was turned on after data was written leaves that data plain in
-    /// free blocks, and the fill reaches those.
+    /// turning on encryption later can leave plaintext in blocks the fill never gets.
     fn encryption_notes(&self) -> Option<String> {
         let volume = &self.facts.volume;
         match volume.protection? {
             (VolumeEncryption::FileVault, Protection::Enabled) => Some(
-                "filevault: the internal disk of a mac with apple silicon or a t2 chip was encrypted before filevault was turned on; on other disks, free blocks written before then may hold plain data, and the fill reaches them"
+                "filevault: a mac with apple silicon or a t2 chip encrypts its internal disk even before filevault is enabled. on other disks, older data may remain unencrypted in blocks the fill misses"
                     .to_owned(),
             ),
             (VolumeEncryption::BitLocker, Protection::UsedSpaceOnly) => Some(
-                "bitlocker encrypted only the space in use: free space written before it was turned on may hold plain data, and the fill reaches it"
+                "bitlocker encrypted only the space in use. older data may remain unencrypted in blocks the fill misses"
                     .to_owned(),
             ),
             // a whole-volume encryption, or a used-space one whose free space was wiped, left no
@@ -243,22 +242,7 @@ impl FreeSpace {
                 lines.extend(trim_after("the fill", volume, self.trim, &mount));
                 lines
             }
-            Cause::CopyOnWrite if volume.filesystem.as_deref() == Some("apfs") => vec![reaches(
-                "an apfs volume whose key is destroyed, or, before giving the mac away, erase all content and settings"
-                    .to_owned(),
-            )],
-            Cause::CopyOnWrite
-                if matches!(volume.filesystem.as_deref(), Some("f2fs" | "nilfs2" | "ubifs")) =>
-            {
-                vec![action(
-                    "old data becomes free space only after the cleaner reclaims its segments; the fill reaches what is free while it runs"
-                        .to_owned(),
-                    None,
-                )]
-            }
-            Cause::CopyOnWrite => vec![reaches(format!(
-                "deleting the snapshots and clones first, of every subvolume or dataset that shares the space, then the fill; or {key}"
-            ))],
+            Cause::CopyOnWrite => vec![copy_on_write(volume.filesystem.as_deref())],
             Cause::Overlay => vec![reaches(
                 "only erasing the lower layer itself, the image or directory it comes from; an image's layers also sit in every registry it was pushed to"
                     .to_owned(),

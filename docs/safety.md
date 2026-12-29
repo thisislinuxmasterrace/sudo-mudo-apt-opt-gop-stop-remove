@@ -113,17 +113,19 @@ a mount point is where another filesystem starts. erasing it would mean erasing 
 
 ```
 error: /mnt/usb is a mount point (another filesystem starts here)
-  help: erase what is inside it, or its free space:
-    sudo mudo apt opt gop stop remove free-space /mnt/usb
+  help: if this is a supported local volume, change to a folder on it in your terminal to preview unused space only:
+    sudo mudo apt opt gop stop remove free-space -n .
 nothing was erased
 ```
+
+the preview command fills nothing. `.` means your terminal's current folder. for the example above you can use `free-space -n /mnt/usb` even if the mount point has no subfolders. [free-space](free-space.md#what-it-refuses) has its own refusals.
 
 - a mount point, or a path on another filesystem than its parent, given as a target is refused with code 1 before anything is erased (unix only). on windows this check does not exist.
 - inside `-r`, a mount point or another filesystem is skipped and reported, the directory that holds it is kept, and the run ends with code 4.
 - linux and macos read a fresh mount table before erasing each command-line path. linux can reuse a table during validation and preview for a regular file that the kernel confirms is not a mount point. it reads a fresh table before walking a directory. non-utf-8 mount points are compared as bytes.
 - during erasure linux also compares the mount id of each opened entry with its parent's when the kernel reports it. this catches bind mounts made during the walk even on the same filesystem. other bsds compare only device ids, so a bind mount there can be erased through its source.
 - if the mount table cannot be read, every entry that is not a link is refused and reported.
-- on windows, mount points and junctions count as links: they are removed as links, and their content is untouched. a junction was tested in windows ci; volume mount points have not been verified.
+- on windows, mount points and junctions count as links: they are removed as links, and their content is untouched. volume mount points have not been verified.
 
 ## hard links
 

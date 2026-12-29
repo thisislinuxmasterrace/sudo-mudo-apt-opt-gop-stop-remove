@@ -48,7 +48,7 @@ line by line:
   the last two appear only with `--i-know-what-i-am-doing`, because such a device is refused otherwise.
 - **the other ways to erase the drive:** chosen from facts read without writing: the kernel name, `queue/rotational` and whether the disk is behind usb, removable or virtual.
   - always: `nwipe, or boot shredos (it runs nwipe) to erase the system disk`. nwipe is a separate whole-disk wiping tool, and shredos is a boot stick that runs it. the tool points to them because they can erase the disk the system runs from, which no erase from inside that system can.
-  - an nvme drive: `nvme ssd: the drive's sanitize or format (nvme-cli); check support:` with `sudo nvme id-ctrl /dev/nvme0` for its controller.
+  - an nvme drive: `nvme ssd: the drive's sanitize or format erases data. this command only checks support:` with [`sudo nvme id-ctrl /dev/nvme0`](https://manpages.debian.org/unstable/nvme-cli/nvme-id-ctrl.1.en.html) for its controller. this reads drive information. the warning about losing data applies to the erase methods.
   - a sata disk that reports no rotation and is not behind usb: `sata ssd: ata security erase, following the drive maker's procedure;` with `look first: sudo hdparm -I /dev/sdb`.
 
   only these read-only commands name the real device and are colored for copying. a command that destroys data is named only by its tool, or as a template such as `/dev/<namespace>` in the details, so that copying a command from the card cannot by itself destroy a real disk.
@@ -84,13 +84,13 @@ each of these ends with exit code 1. the tool identifies a device by its device 
 
 a device in use, or one an overwrite cannot fully reach, is refused before anything is written. every refusal has the `error:`, `note:`, `help:` shape, ends with `nothing was erased` and exit code 1. the tool refuses a device that:
 
-- **is mounted, or has a partition that is.** for a partition, the whole disk is checked too: its mounts, its swap and anything built on top of it. a mounted partition named itself points to its files and free space instead:
+- **is mounted, or has a partition that is.** for a partition, the whole disk is checked too: its mounts, its swap and anything built on top of it. when you name a mounted partition, the help suggests a [free-space preview](free-space.md).
 
   ```
   error: /dev/sdb1 is a partition of /dev/sdb, mounted at /mnt/usb
     note: firmware commands erase the whole drive, including other partitions
-    help: erase its files, or its free space:
-      sudo mudo apt opt gop stop remove free-space /mnt/usb
+    help: if this is a supported local volume, change to a folder on it in your terminal to preview unused space only:
+      sudo mudo apt opt gop stop remove free-space -n .
   ```
 - **is used as swap.**
 - **has something built on top of it**, such as lvm, software raid (md) or device-mapper encryption (the sysfs `holders` directory lists them).
@@ -123,7 +123,7 @@ error: /dev/nvme0n1 is not known to be a hard disk (queue/rotational is 0)
   help: add --i-know-what-i-am-doing to erase it anyway
 to erase a whole disk, check the device name first, then:
   → nwipe, or boot shredos (it runs nwipe) to erase the system disk
-  → nvme ssd: the drive's sanitize or format (nvme-cli); check support:
+  → nvme ssd: the drive's sanitize or format erases data. this command only checks support:
     sudo nvme id-ctrl /dev/nvme0
 none of these is run from here; each destroys everything on the whole drive and cannot be undone.
 blkdiscard and trim are not an erase.
@@ -155,8 +155,8 @@ nothing was erased
 
 - apple offers erase all content and settings only on a mac with apple silicon or the t2 chip, from macos 12. an older mac is erased with disk utility from macos recovery.
 - windows calls `\\.\PhysicalDrive1` a whole disk and points to `→ this pc: settings › system › recovery › reset this pc › remove everything, with clean data`, then says to keep the bitlocker recovery key at hand (an encrypted drive may ask for it during the reset) and quotes microsoft: the reset does not meet government and industry data erasure standards. check [which drives windows will reset](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/how-push-button-reset-features-work?view=windows-11) before confirming. you may have a choice between just the windows volume and all accessible volumes. for a separate disk, diskpart's `clean all` writes zeros to every sector the disk exposes. in diskpart, disk `<n>` is `\\.\PhysicalDrive<n>`; `list disk` shows each disk's number and size. on an ssd or a usb stick, zeros written through the drive may not reach the copies in its spare area.
-- a partition (`/dev/disk4s1`, `\\.\Harddisk1Partition2`) points to `mount it and erase its files, or erase its free space:` with the free-space command.
-- a windows volume (`\\.\D:`) points to its files and the free space of `D:\`.
+- a partition (`/dev/disk4s1`, `\\.\Harddisk1Partition2`) requires a mounted volume for a free-space preview. on macos, look for the volume's mount point with `diskutil info /dev/disk4s1` or [disk utility](https://support.apple.com/guide/disk-utility/get-detailed-information-about-a-disk-dskutl1005/mac). quote names with spaces, for example `sudo mudo apt opt gop stop remove free-space -n '/Volumes/usb drive'`. on windows, check the drive letter with [`Get-Partition -DiskNumber 1 -PartitionNumber 2`](https://learn.microsoft.com/en-us/powershell/module/storage/get-partition) in powershell. use your own disk and partition numbers. if you cannot identify the volume, stop.
+- a windows volume (`\\.\D:`) needs a folder on that drive. for example, if `D:\photos` exists, use `sudo mudo apt opt gop stop remove free-space -n 'D:\photos'` in powershell. the drive root itself is refused.
 - any other device name, such as `/dev/null` on macos, is refused as `a device, not a file`.
 
 ## confirmation

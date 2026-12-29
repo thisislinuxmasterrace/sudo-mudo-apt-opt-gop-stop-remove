@@ -102,6 +102,20 @@ fn the_details_of_wipe_free_keep_the_refusals() {
 }
 
 #[test]
+fn the_suggested_free_space_preview_uses_the_terminal_directory() {
+    crate::common::require_sudo!();
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "sample");
+    let out = run_in(Some(dir.path()), &["free-space", "-n", "."], "");
+    assert_exit(&out, 0);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("free space of "), "{text}");
+    assert!(text.contains("dry run: nothing was erased"), "{text}");
+    assert_eq!(fs::read(&file).unwrap(), b"sensitive data");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn wipe_free_dry_run_writes_nothing() {
     crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();

@@ -62,7 +62,7 @@ pub(crate) enum ContainerKind {
         not(any(windows, test)),
         allow(dead_code, reason = "found by the windows detector only")
     )]
-    BitlockerVhdx,
+    BitlockerVhdx { used_space_only: bool },
 }
 
 impl ContainerKind {
@@ -70,7 +70,7 @@ impl ContainerKind {
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Luks { .. } => "luks",
-            Self::BitlockerVhdx => "bitlocker_vhdx",
+            Self::BitlockerVhdx { .. } => "bitlocker_vhdx",
         }
     }
 
@@ -79,7 +79,7 @@ impl ContainerKind {
     pub(crate) fn confidence(self) -> &'static str {
         match self {
             Self::Luks { .. } => "high",
-            Self::BitlockerVhdx => "medium",
+            Self::BitlockerVhdx { .. } => "medium",
         }
     }
 }
@@ -208,8 +208,12 @@ impl Container {
                     "inside {container}: destroying its key makes it unreadable to anyone without a copy of the image or its header and the passphrase"
                 )
             }
-            ContainerKind::BitlockerVhdx => {
-                "on a bitlocker volume inside a virtual disk file: destroying its key makes it unreadable to anyone without a copy of that file and its password or recovery key".to_owned()
+            ContainerKind::BitlockerVhdx { used_space_only } => {
+                if used_space_only {
+                    "bitlocker encrypted only used space on this virtual disk. older deleted data may still be readable".to_owned()
+                } else {
+                    "bitlocker on a virtual disk. copies may still open with a password or recovery key".to_owned()
+                }
             }
         }
     }
@@ -226,10 +230,14 @@ impl Container {
                 ),
                 limits: self.luks_limits(),
             },
-            ContainerKind::BitlockerVhdx => ContainerDetail {
-                fact: "bitlocker volume on a file-backed virtual disk (vhd or vhdx)".to_owned(),
+            ContainerKind::BitlockerVhdx { used_space_only } => ContainerDetail {
+                fact: if used_space_only {
+                    "bitlocker encrypted only used space on this virtual disk (vhd or vhdx). free space may hold older unencrypted data"
+                } else {
+                    "bitlocker volume on a file-backed virtual disk (vhd or vhdx)"
+                }.to_owned(),
                 action: None,
-                limits: "limits: any copy of the virtual disk file opens with its password or recovery key. on flash or copy-on-write storage an old copy may remain. a hibernation image or page file written while it was unlocked may hold its key".to_owned(),
+                limits: "limits: a copy of the virtual disk may still open with its password or recovery key. on flash or copy-on-write storage an old copy may remain. a hibernation image or page file written while it was unlocked may hold its key".to_owned(),
             },
         }
     }
@@ -457,15 +465,16 @@ mod platform {
     }
 
     fn bitlocker_vhdx(path: &Path, facts: &TargetFacts) -> Option<Container> {
-        let bitlocker = matches!(
-            facts.volume.protection,
-            Some((
-                VolumeEncryption::BitLocker,
-                Protection::Enabled | Protection::UsedSpaceOnly
-            ))
-        );
-        (bitlocker && crate::storage::facts::file_backed_virtual_at(path)).then(|| Container {
-            kind: ContainerKind::BitlockerVhdx,
+        let (VolumeEncryption::BitLocker, protection) = facts.volume.protection? else {
+            return None;
+        };
+        let used_space_only = match protection {
+            Protection::Enabled => false,
+            Protection::UsedSpaceOnly => true,
+            _ => return None,
+        };
+        crate::storage::facts::file_backed_virtual_at(path).then(|| Container {
+            kind: ContainerKind::BitlockerVhdx { used_space_only },
             path: None,
             mapping: None,
             mount: None,

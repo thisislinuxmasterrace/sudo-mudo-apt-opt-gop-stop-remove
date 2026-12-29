@@ -138,7 +138,9 @@ mod tests {
         let key = KeyFacts {
             fscrypt: None,
             container: Some(Container {
-                kind: ContainerKind::BitlockerVhdx,
+                kind: ContainerKind::BitlockerVhdx {
+                    used_space_only: false,
+                },
                 path: None,
                 mapping: None,
                 mount: None,

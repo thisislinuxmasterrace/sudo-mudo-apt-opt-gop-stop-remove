@@ -96,8 +96,10 @@ pub(super) fn parse(volumes: &[String], bytes: &[u8]) -> Vec<Answer> {
                 .then(|| count.parse().ok())
                 .flatten();
             record(&guids, volume, count, &mut shadows);
-        } else if let Some((volume, state)) = bitlocker_line(line) {
-            record(&guids, volume, state, &mut protection);
+        } else if let Some(row) = line.strip_prefix("bitlocker ") {
+            // even an unknown or missing state must count against another row for this volume.
+            let (volume, state) = row.split_once(' ').unwrap_or((row, ""));
+            record(&guids, volume, bitlocker_state(state), &mut protection);
         }
     }
     let counted = listed && !failed;
@@ -108,47 +110,22 @@ pub(super) fn parse(volumes: &[String], bytes: &[u8]) -> Vec<Answer> {
     answers
 }
 
-/// the volume and the state of a `bitlocker <volume> <protection> <conversion> <flags> <wiping>`
-/// line: the protection status, the conversion status, the encryption flags and the free-space
-/// wiping status, each a decimal number. a state the four do not name for sure is unknown.
-fn bitlocker_line(line: &str) -> Option<(&str, Option<Protection>)> {
-    let rest = line.strip_prefix("bitlocker ")?;
-    let mut fields = rest.rsplitn(5, ' ');
-    let numbers: Vec<Option<u32>> = (0..4)
-        .map(|_| {
-            fields
-                .next()
-                .filter(|field| {
-                    !field.is_empty() && field.bytes().all(|byte| byte.is_ascii_digit())
-                })
-                .and_then(|field| field.parse().ok())
-        })
-        .collect();
-    let volume = fields.next()?;
-    let [
-        Some(wiping),
-        Some(flags),
-        Some(conversion),
-        Some(protection),
-    ] = numbers[..]
-    else {
-        return Some((volume, None));
-    };
-    Some((
-        volume,
-        bitlocker_state(protection, conversion, flags, wiping),
-    ))
-}
-
 /// `GetProtectionStatus` 0 is off, 1 on; `GetConversionStatus` 0 is fully decrypted, 1 fully
 /// encrypted, 2 to 5 encrypting, decrypting or paused in either; encryption flag 1 is data-only
 /// (used space only) encryption, and wiping status 1 says the free space was wiped since.
-fn bitlocker_state(
-    protection: u32,
-    conversion: u32,
-    flags: u32,
-    wiping: u32,
-) -> Option<Protection> {
+fn bitlocker_state(state: &str) -> Option<Protection> {
+    let mut fields = state.split(' ');
+    let mut number = || {
+        let field = fields.next()?;
+        if !field.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        field.parse::<u32>().ok()
+    };
+    let (protection, conversion, flags, wiping) = (number()?, number()?, number()?, number()?);
+    if fields.next().is_some() {
+        return None;
+    }
     match (protection, conversion) {
         (0, 0) => Some(Protection::Disabled),
         (0 | 1, 2..=5) => Some(Protection::Converting),
@@ -361,6 +338,30 @@ mod tests {
         let other = r"\\?\Volume{00000000-0000-0000-0000-000000000000}";
         let text = format!("bitlocker {other} 1 1 0 0\nshadows {other} 4\nshadows listed\n");
         assert_eq!(parse(&volumes(), text.as_bytes()), [Answer::default(); 2]);
+    }
+
+    #[test]
+    fn a_bad_bitlocker_row_invalidates_only_its_volume_in_either_order() {
+        let valid = format!("bitlocker {C} 1 1 0 0");
+        for suffix in [
+            " unknown",
+            "",
+            " 1 1 0",
+            " 1 1 0 x",
+            " 1 1 0 0 0",
+            "  1 1 0 0",
+        ] {
+            let bad = format!("bitlocker {}{suffix}", C.to_ascii_uppercase());
+            for (first, second) in [(&valid, &bad), (&bad, &valid)] {
+                let text = format!(
+                    "shadows {C} 2\nshadows listed\n{first}\nbitlocker {D} 0 0 0 0\n{second}\n"
+                );
+                let answers = parse(&volumes(), text.as_bytes());
+                assert_eq!(answers[0].protection, None, "{text}");
+                assert_eq!(answers[0].shadow_copies, Some(2));
+                assert_eq!(answers[1].protection, Some(Protection::Disabled));
+            }
+        }
     }
 
     #[test]

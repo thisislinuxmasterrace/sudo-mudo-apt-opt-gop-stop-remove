@@ -98,7 +98,9 @@ fn a_container_says_what_it_could_not_name_or_count() {
 #[test]
 fn a_bitlocker_virtual_disk_names_no_command() {
     let container = Container {
-        kind: ContainerKind::BitlockerVhdx,
+        kind: ContainerKind::BitlockerVhdx {
+            used_space_only: false,
+        },
         path: None,
         mapping: None,
         mount: None,
@@ -108,16 +110,21 @@ fn a_bitlocker_virtual_disk_names_no_command() {
     assert_eq!(container.kind.code(), "bitlocker_vhdx");
     assert_eq!(container.kind.confidence(), "medium");
     assert_eq!(ContainerKind::Luks { version: None }.confidence(), "high");
-    assert!(container.line().starts_with(
-        "on a bitlocker volume inside a virtual disk file: destroying its key makes it unreadable"
-    ));
+    assert!(container.line().contains("copies may still open"));
     let detail = container.detail();
     assert_eq!(detail.action, None);
-    assert!(
-        detail
-            .limits
-            .starts_with("limits: any copy of the virtual disk file")
-    );
+    assert!(detail.limits.contains("its password or recovery key"));
+
+    let partial = Container {
+        kind: ContainerKind::BitlockerVhdx {
+            used_space_only: true,
+        },
+        ..container
+    };
+    assert_eq!(partial.kind.code(), "bitlocker_vhdx");
+    assert!(partial.line().contains("older deleted data"));
+    assert!(partial.detail().fact.contains("unencrypted data"));
+    assert_eq!(partial.detail().action, None);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! where a probe that runs as root finds its tool. a bare name would be looked up in `PATH`, which
 //! sudo may keep from the caller, so a probe would run whatever the caller put first there. only
 //! fixed system directories are searched, and a tool is used only when nobody but root can change
-//! it or the directory that holds it.
+//! it or redirect any part of the path to it.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -30,8 +30,8 @@ pub(crate) fn system_tool(name: &str) -> Option<PathBuf> {
     find_in(DIRECTORIES.iter().map(Path::new), name, 0)
 }
 
-/// the first `name` in `directories` that `owner` owns, with no write bit for group or others on
-/// the file it resolves to and on that file's directory.
+/// return the checked path itself. /sbin and the nixos store use symlinks, so check both
+/// the directories containing the links and those containing the files they point at.
 fn find_in<'a>(
     directories: impl Iterator<Item = &'a Path>,
     name: &str,
@@ -39,20 +39,56 @@ fn find_in<'a>(
 ) -> Option<PathBuf> {
     directories
         .map(|directory| directory.join(name))
-        .find(|path| trusted(path, owner))
+        .find_map(|path| trusted(&path, owner, 40))
 }
 
-fn trusted(path: &Path, owner: u32) -> bool {
-    let locked = |meta: &fs::Metadata| meta.uid() == owner && meta.mode() & 0o022 == 0;
-    // links are followed: /sbin is often a link to /usr/sbin, and nixos links every tool into the
-    // store. what counts is the file that runs and the directory that holds it.
-    let Ok(real) = fs::canonicalize(path) else {
-        return false;
-    };
-    let file = fs::metadata(&real);
-    let directory = real.parent().map(fs::metadata);
-    matches!(file, Ok(meta) if meta.is_file() && locked(&meta))
-        && matches!(directory, Some(Ok(meta)) if locked(&meta))
+fn trusted(path: &Path, owner: u32, links: u8) -> Option<PathBuf> {
+    use std::path::Component;
+
+    if !path.is_absolute() {
+        return None;
+    }
+    let mut resolved = PathBuf::new();
+    let mut parts = path.components();
+    while let Some(part) = parts.next() {
+        match part {
+            Component::RootDir => resolved.push("/"),
+            Component::Normal(name) => resolved.push(name),
+            Component::ParentDir => {
+                resolved.pop();
+                continue;
+            }
+            Component::CurDir => continue,
+            _ => return None,
+        }
+        let meta = fs::symlink_metadata(&resolved).ok()?;
+        if meta.uid() != owner && !(meta.is_dir() && meta.uid() == 0) {
+            return None;
+        }
+        if meta.is_symlink() {
+            let target = fs::read_link(&resolved).ok()?;
+            resolved.pop();
+            return trusted(
+                &resolved.join(target).join(parts.as_path()),
+                owner,
+                links.checked_sub(1)?,
+            );
+        }
+        // a multi-user nix store has mode 1775. the sticky bit protects the next root-owned
+        // directory entry. still reject a writable directory directly containing the tool.
+        let sticky_parent = meta.is_dir() && meta.mode() & 0o1000 != 0;
+        if meta.mode() & 0o022 != 0 && !sticky_parent {
+            return None;
+        }
+        if parts.as_path().as_os_str().is_empty() {
+            let parent = fs::symlink_metadata(resolved.parent()?).ok()?;
+            return (meta.is_file() && parent.mode() & 0o022 == 0).then_some(resolved);
+        }
+        if !meta.is_dir() {
+            return None;
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -96,8 +132,57 @@ mod tests {
         let real = tool(store.path(), "zpool", 0o555);
         std::os::unix::fs::symlink(&real, bin.path().join("zpool")).unwrap();
         let found = find_in([bin.path()].into_iter(), "zpool", owner);
-        assert_eq!(found, Some(bin.path().join("zpool")));
+        assert_eq!(found.as_ref(), Some(&real));
+        fs::set_permissions(bin.path(), fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(find_in([bin.path()].into_iter(), "zpool", owner), None);
+        fs::set_permissions(bin.path(), fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(&real, fs::Permissions::from_mode(0o757)).unwrap();
         assert_eq!(find_in([bin.path()].into_iter(), "zpool", owner), None);
+    }
+
+    #[test]
+    fn a_sticky_store_protects_the_package_but_not_a_writable_tool() {
+        let owner = nix::unistd::geteuid().as_raw();
+        let store = tempfile::tempdir().unwrap();
+        let bin = store.path().join("package/bin");
+        fs::create_dir_all(&bin).unwrap();
+        for dir in [bin.as_path(), bin.parent().unwrap()] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let real = tool(&bin, "zfs", 0o555);
+        let find = || find_in(std::iter::once(bin.as_path()), "zfs", owner);
+        fs::set_permissions(store.path(), fs::Permissions::from_mode(0o775)).unwrap();
+        assert_eq!(find(), None);
+        fs::set_permissions(store.path(), fs::Permissions::from_mode(0o1775)).unwrap();
+        assert_eq!(find().as_ref(), Some(&real));
+        tool(store.path(), "zpool", 0o555);
+        std::os::unix::fs::symlink("../../package/../zpool", bin.join("zpool")).unwrap();
+        assert_eq!(
+            find_in(std::iter::once(bin.as_path()), "zpool", owner),
+            None
+        );
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o775)).unwrap();
+        assert_eq!(find(), None);
+    }
+
+    #[test]
+    fn relative_links_need_trusted_ancestors_and_a_finite_chain() {
+        let owner = nix::unistd::geteuid().as_raw();
+        let root = tempfile::tempdir().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = root.path().join("bin");
+        let store = root.path().join("store");
+        for dir in [&bin, &store] {
+            fs::create_dir(dir).unwrap();
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let real = tool(&store, "zfs", 0o555);
+        std::os::unix::fs::symlink("../store/zfs", bin.join("zfs")).unwrap();
+        std::os::unix::fs::symlink("btrfs", bin.join("btrfs")).unwrap();
+        let find = |name| find_in(std::iter::once(bin.as_path()), name, owner);
+        assert_eq!(find("zfs"), Some(real));
+        assert_eq!(find("btrfs"), None);
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(find("zfs"), None);
     }
 }

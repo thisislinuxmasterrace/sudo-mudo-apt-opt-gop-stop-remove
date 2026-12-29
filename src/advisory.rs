@@ -1,8 +1,8 @@
 //! bounded read-only tool output. unavailable or incomplete output supplies no advisory fact.
 
 use std::io::Read;
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, TryRecvError};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -37,56 +37,12 @@ pub(crate) fn output_with_timeout(
     command: &mut Command,
     timeout: Duration,
 ) -> Result<(ExitStatus, Vec<u8>), Failure> {
-    let (mut child, listed) = spawn(command)?;
-    let Some(stdout) = child.stdout.take() else {
-        reap(child, listed);
-        return Err(Failure::Unavailable);
-    };
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = stdout
-            .take(OUTPUT_LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map(|_| bytes);
-        let _ = sender.send(result);
-    });
-    let deadline = Instant::now() + timeout;
-    let mut read = None;
-    let mut exited = None;
-    let result = loop {
-        // the reader stops at the cap, and a tool that keeps writing then blocks on the full pipe:
-        // the overflow is known at once, without waiting for the time limit.
-        if read.is_none() {
-            match receiver.try_recv() {
-                Ok(Ok(bytes)) if bytes.len() as u64 > OUTPUT_LIMIT => break Err(Failure::TooLarge),
-                Ok(Ok(bytes)) => read = Some(bytes),
-                Ok(Err(_)) | Err(TryRecvError::Disconnected) => break Err(Failure::Unavailable),
-                Err(TryRecvError::Empty) => {}
-            }
-        }
-        if exited.is_none() {
-            match child.try_wait() {
-                Ok(status) => exited = status,
-                Err(_) => break Err(Failure::Unavailable),
-            }
-        }
-        if let Some(status) = exited
-            && let Some(bytes) = read.take()
-        {
-            break Ok((status, bytes));
-        }
-        // a tool that exited while something it started still holds the pipe has not finished
-        // either: its output may be incomplete.
-        if Instant::now() >= deadline {
-            break Err(Failure::Timeout);
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    // reap even on timeout or output overflow; never leave the tool, or what it started, running
-    // after this lookup.
-    reap(child, listed);
-    result
+    let mut output = Vec::new();
+    let status = stream(command, Instant::now() + timeout, OUTPUT_LIMIT, |bytes| {
+        output.extend_from_slice(bytes);
+        true
+    })?;
+    Ok((status, output))
 }
 
 /// what the reader of a streamed tool sends.
@@ -106,19 +62,41 @@ pub(crate) fn stream(
     command: &mut Command,
     deadline: Instant,
     limit: u64,
-    mut sink: impl FnMut(&[u8]) -> bool,
+    sink: impl FnMut(&[u8]) -> bool,
 ) -> Result<ExitStatus, Failure> {
-    if Instant::now() >= deadline {
+    remaining(deadline)?;
+    let (mut child, listed) = spawn(command)?;
+    // a descendant can keep the pipe open after the tool exits. both must finish in time.
+    let result = child
+        .stdout
+        .take()
+        .ok_or(Failure::Unavailable)
+        .and_then(|stdout| read_stream(stdout, deadline, limit, sink))
+        .and_then(|()| wait_until(&mut child, deadline));
+    let status = reap(child, listed);
+    result?;
+    remaining(deadline)?;
+    status
+}
+
+fn remaining(deadline: Instant) -> Result<Duration, Failure> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
         return Err(Failure::Timeout);
     }
-    let (mut child, listed) = spawn(command)?;
-    let Some(mut stdout) = child.stdout.take() else {
-        reap(child, listed);
-        return Err(Failure::Unavailable);
-    };
+    Ok(left)
+}
+
+fn read_stream(
+    stdout: ChildStdout,
+    deadline: Instant,
+    limit: u64,
+    mut sink: impl FnMut(&[u8]) -> bool,
+) -> Result<(), Failure> {
     // a small bounded queue: the reader waits for the sink instead of buffering the whole output.
     let (sender, receiver) = mpsc::sync_channel(4);
-    std::thread::spawn(move || {
+    let reader = move || {
+        let mut stdout = stdout.take(limit.saturating_add(1));
         loop {
             let mut buffer = vec![0; PIECE];
             let piece = match stdout.read(&mut buffer) {
@@ -136,27 +114,29 @@ pub(crate) fn stream(
                 break;
             }
         }
-    });
+    };
+    std::thread::Builder::new()
+        .spawn(reader)
+        .map_err(|_| Failure::Unavailable)?;
     let mut total: u64 = 0;
-    let result = loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match receiver.recv_timeout(left) {
+    loop {
+        // recv_timeout can still return a queued piece when the deadline has passed.
+        let piece = receiver.recv_timeout(remaining(deadline)?);
+        remaining(deadline)?;
+        match piece {
             Ok(Piece::Bytes(bytes)) => {
                 total = total.saturating_add(bytes.len() as u64);
                 if total > limit || !sink(&bytes) {
-                    break Err(Failure::TooLarge);
+                    return Err(Failure::TooLarge);
                 }
             }
-            Ok(Piece::End) => break wait_until(&mut child, deadline),
+            Ok(Piece::End) => return Ok(()),
             Ok(Piece::Failed) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                break Err(Failure::Unavailable);
+                return Err(Failure::Unavailable);
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => break Err(Failure::Timeout),
+            Err(mpsc::RecvTimeoutError::Timeout) => return Err(Failure::Timeout),
         }
-    };
-    drop(receiver);
-    reap(child, listed);
-    result
+    }
 }
 
 /// starts a read-only tool. on unix it leads a process group of its own, listed while it runs, so
@@ -164,7 +144,12 @@ pub(crate) fn stream(
 /// question.
 fn spawn(command: &mut Command) -> Result<(Child, Listed), Failure> {
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
+    {
+        if !group::can_wait() {
+            return Err(Failure::Unavailable);
+        }
+        std::os::unix::process::CommandExt::process_group(command, 0);
+    }
     let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -188,13 +173,19 @@ struct Listed;
 /// stops the tool and the processes it started, which may still hold its output pipe open, then
 /// reaps it. the group is stopped and forgotten before the tool is reaped: until then its pid, and
 /// so the group id, cannot be reused.
-fn reap(mut child: Child, listed: Listed) {
+fn reap(mut child: Child, listed: Listed) -> Result<ExitStatus, Failure> {
     #[cfg(unix)]
     {
         use nix::sys::signal::{Signal, killpg};
         use nix::unistd::Pid;
 
-        if let Ok(pid) = i32::try_from(child.id()) {
+        // if the child has already been reaped we no longer own either numeric id.
+        if group::exited(child.id()) == Err(nix::errno::Errno::ECHILD) {
+            return Err(Failure::Unavailable);
+        }
+        if let Ok(pid) = i32::try_from(child.id())
+            && pid > 1
+        {
             let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
         }
     }
@@ -203,18 +194,24 @@ fn reap(mut child: Child, listed: Listed) {
     drop(listed);
     #[cfg(not(unix))]
     let Listed = listed;
-    let _ = child.wait();
+    child.wait().map_err(|_| Failure::Unavailable)
 }
 
-/// the exit status of a tool whose output has ended, or a timeout.
-fn wait_until(child: &mut std::process::Child, deadline: Instant) -> Result<ExitStatus, Failure> {
+/// on unix leave the status for reap so the group id stays reserved during cleanup.
+fn wait_until(child: &mut Child, deadline: Instant) -> Result<(), Failure> {
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) if Instant::now() >= deadline => return Err(Failure::Timeout),
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            Err(_) => return Err(Failure::Unavailable),
+        let left = remaining(deadline)?;
+        #[cfg(unix)]
+        let exited = group::exited(child.id()).map_err(|_| Failure::Unavailable)?;
+        #[cfg(not(unix))]
+        let exited = child
+            .try_wait()
+            .map_err(|_| Failure::Unavailable)?
+            .is_some();
+        if exited {
+            return Ok(());
         }
+        std::thread::sleep(Duration::from_millis(5).min(left));
     }
 }
 
@@ -354,6 +351,36 @@ mod tests {
             Failure::TooLarge
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_slow_sink_cannot_accept_queued_bytes_or_end_after_the_deadline() {
+        for script in ["printf x", "head -c 70000 /dev/zero"] {
+            let deadline = Instant::now() + Duration::from_millis(500);
+            let mut pieces = 0;
+            let result = stream(
+                Command::new("sh").args(["-c", script]),
+                deadline,
+                u64::MAX,
+                |_| {
+                    pieces += 1;
+                    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                    true
+                },
+            );
+            assert_eq!(pieces, 1, "{script}");
+            assert_eq!(result, Err(Failure::Timeout), "{script}");
+        }
+    }
+
+    #[test]
+    fn a_finished_lookup_stops_descendants_that_closed_the_output_pipe() {
+        let (status, printed) = checked_output(
+            Command::new("sh").args(["-c", "sleep 30 >/dev/null & printf '%s' \"$!\""]),
+        )
+        .unwrap();
+        assert!(status.success());
+        assert_stops(String::from_utf8(printed).unwrap().parse().unwrap());
     }
 
     #[test]

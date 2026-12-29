@@ -90,9 +90,8 @@ pub(crate) fn ignores(signal: Signal) -> io::Result<bool> {
     if ret != 0 {
         return Err(io::Error::last_os_error());
     }
-    // safety: sigaction returned 0, so it has written the whole struct.
-    let current = unsafe { current.assume_init() };
-    Ok(current.sa_sigaction == libc::SIG_IGN)
+    // safety: a successful query sets the handler, but it may leave part of the mask untouched.
+    Ok(unsafe { (*current.as_ptr()).sa_sigaction } == libc::SIG_IGN)
 }
 
 #[cfg(unix)]

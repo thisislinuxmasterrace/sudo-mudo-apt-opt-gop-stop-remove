@@ -12,8 +12,27 @@ use std::path::Path;
 use nix::fcntl::{OFlag, open};
 use nix::sys::stat::Mode;
 
+fn handle(path: &Path) -> Option<File> {
+    let flags = OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    open(path, flags, Mode::empty()).ok().map(File::from)
+}
+
+/// statfs by name would follow the final link, even when the walk only counts the link.
+fn target_filesystem(path: &Path) -> Option<String> {
+    let file = handle(path)?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() && !meta.is_dir() {
+        return None;
+    }
+    super::opened_filesystem_name(&file)
+}
+
+pub(crate) fn checked_at(path: &Path) -> bool {
+    checked_on(target_filesystem(path).as_deref())
+}
+
 /// the filesystems whose reflinks fiemap reports as shared extents.
-pub(crate) fn checked_on(filesystem: Option<&str>) -> bool {
+fn checked_on(filesystem: Option<&str>) -> bool {
     matches!(filesystem, Some("xfs" | "ocfs2"))
 }
 
@@ -32,14 +51,7 @@ fn open_counted(path: &Path, meta: &Metadata) -> Option<File> {
         file.metadata()
             .is_ok_and(|now| now.is_file() && now.dev() == meta.dev() && now.ino() == meta.ino())
     };
-    let handle = File::from(
-        open(
-            path,
-            OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-            Mode::empty(),
-        )
-        .ok()?,
-    );
+    let handle = handle(path)?;
     if !same(&handle) {
         return None;
     }
@@ -133,6 +145,15 @@ fn any_shared(file: &File) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_never_supplies_the_filesystem_of_its_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        assert!(target_filesystem(dir.path()).is_some());
+        assert_eq!(target_filesystem(&link), None);
+    }
 
     #[test]
     fn only_xfs_and_ocfs2_are_checked() {

@@ -86,9 +86,7 @@ fn summarize_paths(
             // the walk never leaves the target's filesystem, so one look decides for all of it.
             #[cfg(target_os = "linux")]
             {
-                walk.shared = crate::storage::shared::checked_on(
-                    crate::storage::filesystem_name(path).as_deref(),
-                );
+                walk.shared = crate::storage::shared::checked_at(path);
             }
             let mut summary = Summary {
                 shared_checked: walk.shared,
@@ -202,13 +200,7 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) -> O
         if links > 1 {
             summary.hard_linked += 1;
             let id = data_id(path, &meta);
-            // a file whose identity cannot be read never counts as having every name inside.
-            if let Some(id) = id {
-                walk.names.entry(id).or_insert((links, 0)).1 += 1;
-            }
-            // a file whose identity cannot be read is counted: more than once is safer than never.
-            if id.is_none_or(|id| walk.seen.insert(id)) {
-                summary.bytes += meta.len();
+            if walk.count_link(summary, id, links, meta.len()) {
                 add_shared(walk, summary, path, &meta);
             }
         } else {
@@ -220,6 +212,27 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) -> O
         summary.other += 1;
     }
     None
+}
+
+impl Walk<'_> {
+    /// bytes count once per run, but every target needs its own shared-block answer. without
+    /// an identity, count the name without assuming we saw every other link.
+    fn count_link(
+        &mut self,
+        summary: &mut Summary,
+        id: Option<DataId>,
+        links: u64,
+        len: u64,
+    ) -> bool {
+        if id.is_none_or(|id| self.seen.insert(id)) {
+            summary.bytes += len;
+        }
+        id.is_none_or(|id| {
+            let (_, met) = self.names.entry(id).or_insert((links, 0));
+            *met += 1;
+            *met == 1
+        })
+    }
 }
 
 /// counts a regular file that shares blocks with another file, once per file.

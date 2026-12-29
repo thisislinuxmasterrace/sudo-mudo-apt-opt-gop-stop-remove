@@ -3,6 +3,29 @@
 
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn hard_links_share_the_byte_count_but_each_target_checks_its_own_blocks() {
+    let mut walk = Walk {
+        recursive: true,
+        refuse_hard_links: false,
+        assess: false,
+        excludes: &[],
+        seen: HashSet::new(),
+        names: HashMap::new(),
+        mounts: MountTable::read(),
+        shared: true,
+    };
+    for bytes in [100, 0] {
+        let mut summary = Summary::default();
+        assert!(walk.count_link(&mut summary, Some((8, 42)), 2, 100));
+        assert!(!walk.count_link(&mut summary, Some((8, 42)), 2, 100));
+        assert_eq!(summary.bytes, bytes);
+        assert_eq!(walk.names.get(&(8, 42)), Some(&(2, 2)));
+        walk.names.clear();
+    }
+}
+
 #[test]
 fn the_walk_remembers_repositories_and_syncthing_folders_inside_the_tree() {
     let dir = tempfile::tempdir().unwrap();

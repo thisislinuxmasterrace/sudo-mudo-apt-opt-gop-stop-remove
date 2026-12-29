@@ -1,0 +1,26 @@
+name: bug report
+description: mudo crashed or behaved unexpectedly.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        this issue is public. replace real paths and secrets in the title, command and output. do not repeat an erase to collect details.
+
+        if mudo bypassed a safeguard, put data at risk or gave false assurance that sensitive data was gone, [report it privately](https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/security/advisories/new).
+  - type: input
+    attributes:
+      label: mudo version and operating system
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: steps and command
+      description: what did you run? include the flags and the kind of target, or the failing test name and build command.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: what happened?
+      description: what did you expect instead? include any relevant error message or exit code you already have.
+    validations:
+      required: true

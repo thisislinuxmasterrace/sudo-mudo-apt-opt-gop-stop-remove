@@ -1,0 +1,26 @@
+name: unexpected refusal
+description: mudo refused a target you expected it to accept.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        this issue is public. replace real paths and secrets in the title, command and output. do not try to override the refusal.
+
+        if mudo let an unsafe operation through, [report it privately](https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/security/advisories/new).
+  - type: input
+    attributes:
+      label: mudo version and operating system
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: command and refusal
+      description: include the flags and the exact message with the paths replaced.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: why did you expect mudo to accept this target?
+      description: describe the target and any links or mount points involved.
+    validations:
+      required: true

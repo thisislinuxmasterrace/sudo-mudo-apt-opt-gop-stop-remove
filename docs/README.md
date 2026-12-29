@@ -13,6 +13,8 @@ these pages describe the current source, which can be ahead of the latest releas
 
 ## every page
 
+- [selling or giving away a device](giving-away.md) helps you choose how to erase a computer, phone or removable drive.
+- [keeping secrets you will erase later](keeping-secrets.md) covers encrypted folders and drives, recovery keys and backups.
 - [usage](usage.md): how to start the tool, what an erase does, how to read the preview screen and answer the confirmation question, trees, scripts, interrupts and locked files on windows.
 - [guarantees and limits](guarantees-and-limits.md): what an overwrite reaches on each kind of storage, how to read the verdict line, and the copies the tool looks for.
 - [safety](safety.md): every refusal, why it exists and what lifts it.
@@ -36,6 +38,9 @@ these pages describe the current source, which can be ahead of the latest releas
 | a refusal | [safety](safety.md), [exit codes](reference.md#exit-codes) |
 | flags, scripting, formats | [reference](reference.md), [in scripts](usage.md#in-scripts) |
 | an option or format that changed | [upgrading from earlier versions](reference.md#upgrading-from-earlier-versions) |
-| selling or giving away a device | [before selling](guarantees-and-limits.md#before-selling-or-giving-away-a-device), [devices](devices.md) |
+| selling or giving away a device | [steps for your device](giving-away.md) |
+| does shred work on an ssd? | [spare blocks and old copies](guarantees-and-limits.md#by-kind-of-storage) |
+| srm is gone on macos. how do i protect files? | [encrypted volumes](keeping-secrets.md#choose-where-to-save-the-files), [resetting a mac](giving-away.md#mac) |
+| where do i report a safety issue? | [private reports](../SECURITY.md) |
 | installing | [distribution](distribution.md) |
-| contributing | [architecture](architecture.md), [development](development.md) |
+| contributing | [contributing](../CONTRIBUTING.md), [architecture](architecture.md), [development](development.md) |

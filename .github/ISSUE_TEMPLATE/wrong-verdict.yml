@@ -1,0 +1,26 @@
+name: wrong verdict or overclaim
+description: mudo got a storage fact wrong, missed a copy or claimed more than it checked.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        this issue is public. replace real paths and secrets in the title, command and output. do not repeat an erase to collect details.
+
+        if the verdict could give someone false confidence that sensitive data is gone, [report it privately](https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/security/advisories/new).
+  - type: input
+    attributes:
+      label: mudo version and operating system
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: command and verdict
+      description: quote the line in question. include the filesystem and drive type if known.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: what did mudo get wrong?
+      description: what did you expect the verdict to say? how did you check it?
+    validations:
+      required: true

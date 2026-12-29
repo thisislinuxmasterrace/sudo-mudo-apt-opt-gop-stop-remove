@@ -300,6 +300,18 @@ fn bind_mount_inside_a_tree_is_skipped_by_the_mount_table() {
     fs::create_dir_all(&mount).unwrap();
     fs::write(tree.join("a.txt"), [0u8; 10]).unwrap();
     fs::write(mount.join("inner.txt"), [0u8; 20]).unwrap();
+    let mut scan = erase::MountScan::default();
+    assert!(!is_target_boundary_in(&mount, scan.current(&mount)).unwrap());
+    let _reports = crate::storage::mountinfo::cache_reports();
+    let report_mount = || {
+        let file = File::open(&mount).unwrap();
+        crate::storage::mountinfo::for_report(&file)
+            .unwrap()
+            .mount
+            .point
+    };
+    let before = report_mount();
+    assert_ne!(before, mount);
     let mounted = Command::new("mount")
         .args(["--bind", "--"])
         .args([&mount, &mount])
@@ -310,7 +322,9 @@ fn bind_mount_inside_a_tree_is_skipped_by_the_mount_table() {
         crate::test_privileges::skip("could not set up the bind mount");
         return;
     }
-    let _mounted = Mounted(mount.clone());
+    let mut mounted = Mounted(mount.clone());
+    assert!(is_target_boundary_in(&mount, scan.current(&mount)).unwrap());
+    assert_eq!(report_mount(), fs::canonicalize(&mount).unwrap());
     let meta = fs::symlink_metadata(&mount).unwrap();
     assert_eq!(
         erase::device(&meta),
@@ -324,6 +338,41 @@ fn bind_mount_inside_a_tree_is_skipped_by_the_mount_table() {
     // the mount point itself is refused when it is given as a target.
     let target = count(std::slice::from_ref(&mount), true, &[]);
     assert_eq!((target.refused, target.files), (1, 0));
+    let renamed = dir.path().join("renamed");
+    fs::rename(&tree, &renamed).unwrap();
+    mounted.0 = renamed.join("mnt");
+    assert!(is_target_boundary_in(&mounted.0, scan.current(&mounted.0)).unwrap());
+    let file = File::open(&mounted.0).unwrap();
+    let point = crate::storage::mountinfo::for_report(&file)
+        .unwrap()
+        .mount
+        .point;
+    assert_eq!(point, fs::canonicalize(&mounted.0).unwrap());
+    fs::rename(&renamed, &tree).unwrap();
+    mounted.0 = mount.clone();
+    drop(mounted);
+    assert!(!is_target_boundary_in(&mount, scan.current(&mount)).unwrap());
+    assert_eq!(report_mount(), before);
+
+    // a file can be a bind mount too. warm the table with an ordinary file first.
+    let path = mount.join("inner.txt");
+    assert!(!is_target_boundary_in(&path, scan.current(&path)).unwrap());
+    assert!(
+        Command::new("mount")
+            .args(["--bind", "--"])
+            .args([&path, &path])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut bound = Mounted(path.clone());
+    assert!(is_target_boundary_in(&path, scan.current(&path)).unwrap());
+    fs::rename(&tree, &renamed).unwrap();
+    bound.0 = renamed.join("mnt/inner.txt");
+    assert!(is_target_boundary_in(&bound.0, scan.current(&bound.0)).unwrap());
+    drop(bound);
+    let path = renamed.join("mnt/inner.txt");
+    assert!(!is_target_boundary_in(&path, scan.current(&path)).unwrap());
 }
 
 #[cfg(target_os = "linux")]
@@ -356,7 +405,7 @@ fn missing_path_is_unreadable() {
 fn check_walks_a_target_that_is_a_mount_point_and_an_erase_refuses_it() {
     // /dev/shm is a tmpfs mount on linux; elsewhere there is nothing to compare.
     let shm = PathBuf::from("/dev/shm");
-    if !is_target_boundary(&shm).unwrap_or(false) {
+    if !is_target_boundary_in(&shm, &MountTable::read()).unwrap_or(false) {
         return;
     }
     let erase = total(&summarize(std::slice::from_ref(&shm), true, &[], true));

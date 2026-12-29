@@ -63,6 +63,8 @@ pub(crate) struct TargetVolume {
     pub(crate) filesystem: Option<String>,
     /// the mount point on unix.
     pub(crate) mount: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    pub(crate) mount_id: Option<u64>,
     /// the directory holding the encrypted files below an ecryptfs mount, when identified.
     pub(crate) lower: Option<PathBuf>,
     /// the drive letter on windows.
@@ -87,6 +89,8 @@ impl TargetVolume {
             os,
             filesystem: None,
             mount: None,
+            #[cfg(target_os = "linux")]
+            mount_id: None,
             lower: None,
             drive: None,
             remote: false,
@@ -218,7 +222,10 @@ pub(crate) fn trim(path: &Path, facts: &TargetFacts) -> Option<crate::explain::T
         return None;
     }
     let volume = storage::facts::volume_at(path);
-    volume.volume.as_ref()?;
+    let storage::facts::VolumeId::LinuxMount { id, point } = volume.volume?;
+    if facts.volume.mount.as_ref()? != &point || facts.volume.mount_id? != id {
+        return None;
+    }
     Some(crate::explain::trim_of(&volume.discard))
 }
 
@@ -302,9 +309,9 @@ fn read_volume(path: &Path, meta: &Metadata) -> (TargetVolume, Option<PathBuf>) 
         return (TargetVolume::unread(Os::Linux), None);
     }
     let descriptor = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
-    let mount = storage::mountinfo::read_table()
-        .ok()
-        .and_then(|table| storage::mountinfo::entry_for_file(&table, &file));
+    let report = storage::mountinfo::for_report(&file);
+    let mount_id = report.as_ref().map(|report| report.id);
+    let mount = report.map(|report| report.mount);
     let filesystem = crate::wipe::facts::linux_filesystem_name(
         storage::assessment_filesystem(&descriptor),
         mount.as_ref().map(|entry| entry.fs_type.as_str()),
@@ -328,6 +335,7 @@ fn read_volume(path: &Path, meta: &Metadata) -> (TargetVolume, Option<PathBuf>) 
         journal: journal_of(name, mount.as_ref(), block.as_deref()),
         layers: block.as_deref().and_then(storage::layers_below),
         mount: mount.map(|entry| entry.point),
+        mount_id,
         filesystem,
         ..TargetVolume::unread(Os::Linux)
     };
@@ -356,6 +364,7 @@ fn below_ecryptfs(upper: TargetVolume, lower: &Path) -> TargetVolume {
     TargetVolume {
         encryption: Encryption::Ecryptfs,
         mount: upper.mount,
+        mount_id: upper.mount_id,
         lower: Some(lower.to_path_buf()),
         ..below
     }

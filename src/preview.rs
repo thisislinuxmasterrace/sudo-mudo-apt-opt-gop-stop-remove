@@ -27,8 +27,6 @@ struct Walk<'a> {
     seen: HashSet<DataId>,
     /// per path: the link count of each hard-linked file and how many of its names the walk met.
     names: HashMap<DataId, (u64, u64)>,
-    /// read again for each path, as the erase does.
-    mounts: MountTable,
     /// the current path is on a filesystem whose shared blocks are read (`storage::shared`).
     shared: bool,
 }
@@ -59,22 +57,18 @@ fn summarize_paths(
     allow_protected: bool,
     walk_mount_points: bool,
 ) -> Vec<Summary> {
+    let mut mounts = erase::MountScan::default();
     let mut walk = Walk {
         recursive,
         refuse_hard_links: erase::running_as_root() && !allow_protected,
         excludes,
         seen: HashSet::new(),
         names: HashMap::new(),
-        mounts: MountTable::read(),
         shared: false,
     };
     paths
         .iter()
-        .enumerate()
-        .map(|(index, path)| {
-            if index > 0 {
-                walk.mounts = MountTable::read();
-            }
+        .map(|path| {
             // the walk never leaves the target's filesystem, so one look decides for all of it.
             #[cfg(target_os = "linux")]
             {
@@ -84,10 +78,11 @@ fn summarize_paths(
                 shared_checked: walk.shared,
                 ..Summary::default()
             };
-            match is_target_boundary_in(path, &walk.mounts) {
+            let table = mounts.current(path);
+            match is_target_boundary_in(path, table) {
                 Ok(true) if !walk_mount_points => summary.refused += 1,
                 Ok(_) => {
-                    add(&mut walk, &mut summary, path, Path::new(""));
+                    add(&mut walk, &mut summary, path, Path::new(""), table);
                 }
                 Err(_) => summary.unreadable += 1,
             }
@@ -105,13 +100,7 @@ fn summarize_paths(
 /// the erase checks a target against its parent before touching anything inside it, so the
 /// same check is made here. the parent is followed like the erase follows it.
 #[cfg(unix)]
-pub(crate) fn is_target_boundary(path: &Path) -> io::Result<bool> {
-    is_target_boundary_in(path, &MountTable::read())
-}
-
-/// `is_target_boundary` with a mount table already read for this target.
-#[cfg(unix)]
-fn is_target_boundary_in(path: &Path, mounts: &MountTable) -> io::Result<bool> {
+pub(crate) fn is_target_boundary_in(path: &Path, mounts: &MountTable) -> io::Result<bool> {
     let parent = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -120,21 +109,22 @@ fn is_target_boundary_in(path: &Path, mounts: &MountTable) -> io::Result<bool> {
     erase::is_mount_boundary_in(path, parent_dev, mounts)
 }
 
-#[cfg(not(unix))]
-fn is_target_boundary_in(path: &Path, _mounts: &MountTable) -> io::Result<bool> {
-    is_target_boundary(path)
-}
-
 /// windows cannot open a directory as a file, and its erase never refuses a target as a mount
 /// point, so there is nothing to check here.
 #[cfg(not(unix))]
-pub(crate) fn is_target_boundary(_path: &Path) -> io::Result<bool> {
+pub(crate) fn is_target_boundary_in(_path: &Path, _mounts: &MountTable) -> io::Result<bool> {
     Ok(false)
 }
 
 /// `rel` is the path of `path` from its command-line argument, empty for the argument itself.
 /// the size of a regular file, for the editor backups of its directory listing.
-fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) -> Option<u64> {
+fn add(
+    walk: &mut Walk<'_>,
+    summary: &mut Summary,
+    path: &Path,
+    rel: &Path,
+    mounts: &MountTable,
+) -> Option<u64> {
     if erase::check_depth(rel).is_err() {
         summary.depth_limited = true;
         summary.unreadable += 1;
@@ -166,7 +156,7 @@ fn add(walk: &mut Walk<'_>, summary: &mut Summary, path: &Path, rel: &Path) -> O
         }
     } else if file_type.is_dir() {
         summary.dirs += 1;
-        if walk.recursive && add_children(walk, summary, path, &meta, rel) {
+        if walk.recursive && add_children(walk, summary, path, &meta, rel, mounts) {
             summary.kept_dirs += 1;
         }
     } else if file_type.is_file() {
@@ -267,6 +257,7 @@ fn add_children(
     dir: &Path,
     dir_meta: &fs::Metadata,
     rel: &Path,
+    mounts: &MountTable,
 ) -> bool {
     let excluded_before = summary.excluded;
     let parent_dev = erase::device(dir_meta);
@@ -299,18 +290,14 @@ fn add_children(
         let child_rel = rel.join(&name);
         let excluded = erase::is_excluded(walk.excludes, &child_rel);
         let walked = !excluded
-            && match erase::is_mount_boundary_under(
-                &child,
-                parent_dev,
-                real_dir.as_deref(),
-                &walk.mounts,
-            ) {
+            && match erase::is_mount_boundary_under(&child, parent_dev, real_dir.as_deref(), mounts)
+            {
                 Ok(true) => {
                     summary.skipped += 1;
                     false
                 }
                 Ok(false) => {
-                    if let Some(len) = add(walk, summary, &child, &child_rel) {
+                    if let Some(len) = add(walk, summary, &child, &child_rel, mounts) {
                         files.insert(name.clone(), len);
                     }
                     true

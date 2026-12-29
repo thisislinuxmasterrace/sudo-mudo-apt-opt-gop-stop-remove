@@ -2,10 +2,17 @@
 //! checks. it works on bytes: a path that is not utf-8 is kept as it is, and the kernel's octal escapes
 //! (`\040` and the like) are decoded only here.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
+use std::rc::Rc;
+
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 
 // the decoder lives with the erase walk, which re-exports it for the whole crate.
 use crate::erase::unescape_mountinfo as unescape;
@@ -23,9 +30,117 @@ pub(crate) struct Entry {
     pub(crate) options: String,
 }
 
-/// the whole table as bytes.
+/// the id comes from the open file, even under an overmount. the discard
+/// probe needs the other entries in the same table as well.
+pub(crate) struct Report {
+    pub(crate) id: u64,
+    pub(crate) mount: Entry,
+    pub(crate) table: Rc<Vec<u8>>,
+}
+
+#[derive(Default)]
+struct Observations {
+    watch: Watch,
+    table: Rc<Vec<u8>>,
+    by_id: HashMap<u64, Option<Entry>>,
+}
+
+impl Observations {
+    fn replace(&mut self, table: Vec<u8>) {
+        self.by_id.clear();
+        for line in lines(&table) {
+            if let Some(id) = line_id(line) {
+                // a second line with the same id makes both answers ambiguous.
+                self.by_id
+                    .entry(id)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert_with(|| parse_line(line));
+            }
+        }
+        self.table = Rc::new(table);
+    }
+
+    fn get(&mut self, id: u64) -> Option<Report> {
+        // renaming a parent can change a mount path without a poll event.
+        // only / and its direct children have no parent that can move.
+        let current = self
+            .by_id
+            .get(&id)
+            .and_then(Option::as_ref)
+            .is_some_and(|entry| {
+                entry.point.is_absolute() && entry.point.components().count() <= 2
+            });
+        if let Some(table) = self.watch.read_if_changed(current).ok()? {
+            self.replace(table);
+        }
+        Some(Report {
+            id,
+            mount: self.by_id.get(&id)?.clone()?,
+            table: self.table.clone(),
+        })
+    }
+}
+
+thread_local! {
+    static MOUNTS: RefCell<Option<Observations>> = const { RefCell::new(None) };
+}
+
+/// hold the mountinfo descriptor only while preparing and displaying a report.
+/// the erase needs the descriptor slot back for its checked opens.
+pub(crate) struct ReportCache(Option<Observations>);
+
+pub(crate) fn cache_reports() -> ReportCache {
+    ReportCache(MOUNTS.replace(Some(Observations::default())))
+}
+
+impl Drop for ReportCache {
+    fn drop(&mut self) {
+        MOUNTS.set(self.0.take());
+    }
+}
+
+pub(crate) fn for_report(file: &File) -> Option<Report> {
+    let id = crate::erase::mount_id(file).ok()??;
+    MOUNTS.with_borrow_mut(|mounts| match mounts {
+        Some(cache) => cache.get(id),
+        None => {
+            let table = read_table().ok()?;
+            Some(Report {
+                id,
+                mount: entry_by_id(&table, id)?,
+                table: Rc::new(table),
+            })
+        }
+    })
+}
+
+const MOUNTINFO: &str = "/proc/self/mountinfo";
+
+/// the whole table as bytes. destructive operations always use a fresh read.
 pub(crate) fn read_table() -> io::Result<Vec<u8>> {
-    std::fs::read("/proc/self/mountinfo")
+    std::fs::read(MOUNTINFO)
+}
+
+/// linux signals changes to the mount namespace on the open mountinfo file. only a
+/// successful poll with no events lets a read-only pass reuse the previous answer.
+#[derive(Default)]
+struct Watch(Option<File>);
+
+impl Watch {
+    fn read_if_changed(&mut self, reuse: bool) -> io::Result<Option<Vec<u8>>> {
+        if reuse && let Some(file) = &self.0 {
+            let mut fds = [PollFd::new(file.as_fd(), PollFlags::POLLPRI)];
+            if matches!(poll(&mut fds, PollTimeout::ZERO), Ok(0)) {
+                return Ok(None);
+            }
+        }
+        self.0 = None;
+        let mut file = File::open(MOUNTINFO)?;
+        let mut table = Vec::new();
+        file.read_to_end(&mut table)?;
+        self.0 = Some(file);
+        Ok(Some(table))
+    }
 }
 
 pub(crate) fn entry_for_file(table: &[u8], file: &std::fs::File) -> Option<Entry> {
@@ -33,18 +148,17 @@ pub(crate) fn entry_for_file(table: &[u8], file: &std::fs::File) -> Option<Entry
 }
 
 fn entry_by_id(table: &[u8], id: u64) -> Option<Entry> {
-    let mut matching = lines(table).filter(|line| {
-        line.split(|&byte| byte == b' ')
-            .next()
-            .and_then(|field| std::str::from_utf8(field).ok())
-            .and_then(|field| field.parse::<u64>().ok())
-            == Some(id)
-    });
+    let mut matching = lines(table).filter(|line| line_id(line) == Some(id));
     let line = matching.next()?;
     if matching.next().is_some() {
         return None;
     }
     parse_line(line)
+}
+
+fn line_id(line: &[u8]) -> Option<u64> {
+    let field = line.split(|&byte| byte == b' ').next()?;
+    std::str::from_utf8(field).ok()?.parse().ok()
 }
 
 fn lines(table: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -133,6 +247,23 @@ mod tests {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
+
+    #[test]
+    fn reports_reject_ambiguous_mount_ids_and_forget_old_mounts() {
+        let mut observed = Observations::default();
+        let first = b"10 1 8:1 / /mnt rw - ext3 /dev/sda1 rw,data=ordered\n";
+        let second = b"11 1 8:2 / /mnt rw - ext4 /dev/sda2 rw,discard\n";
+        let both = [first.as_slice(), second.as_slice()].concat();
+        observed.replace(both.clone());
+        for id in [10, 11] {
+            assert_eq!(observed.by_id[&id], entry_by_id(&both, id));
+        }
+        observed.replace([second.as_slice(), b"11 damaged\n"].concat());
+        assert!(!observed.by_id.contains_key(&10));
+        assert_eq!(observed.by_id[&11], None);
+        observed.replace(second.to_vec());
+        assert_eq!(observed.by_id[&11], entry_by_id(second, 11));
+    }
 
     #[test]
     fn mount_selection_keeps_the_retained_mount_under_an_overmount() {

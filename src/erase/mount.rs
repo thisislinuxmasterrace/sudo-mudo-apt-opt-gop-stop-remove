@@ -87,10 +87,68 @@ pub(crate) fn is_mount_boundary(entry: &Path, parent_dev: u64) -> io::Result<boo
     is_mount_boundary_in(entry, parent_dev, &MountTable::read())
 }
 
-/// the mount points of the running system. it is read for each top-level target, so a mount made
-/// while an earlier target was erased is seen. a read error is kept and returned by every lookup:
-/// links need no lookup, every other entry is refused (fail closed).
+/// validation and preview each get a snapshot. the erase reads a fresh table before each
+/// top-level target to catch mounts made during an earlier erase. every lookup repeats a read
+/// error so a failed read cannot turn a mount into a regular directory.
 pub(crate) struct MountTable(Result<HashSet<PathBuf>, String>);
+
+/// only a read-only pass can reuse a table. a rename above a bind mount can
+/// move its path without notifying a watcher on the mount namespace.
+#[derive(Default)]
+pub(crate) struct MountScan {
+    table: Option<MountTable>,
+}
+
+impl MountScan {
+    pub(crate) fn current(&mut self, _path: &Path) -> &MountTable {
+        #[cfg(target_os = "linux")]
+        if !self.can_reuse(_path) {
+            self.table = None;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.table = None;
+        }
+        self.table.get_or_insert_with(MountTable::read)
+    }
+
+    // a directory may contain a moved mount, so always refresh before a walk.
+    // for a file the kernel can rule out a bind mount at the name itself.
+    #[cfg(target_os = "linux")]
+    fn can_reuse(&self, path: &Path) -> bool {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let Some(MountTable(Ok(points))) = &self.table else {
+            return false;
+        };
+        let Ok(name) = CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut stat = std::mem::MaybeUninit::<libc::statx>::uninit();
+        // safety: name is nul terminated and stat points to writable storage.
+        let rc = unsafe {
+            libc::statx(
+                libc::AT_FDCWD,
+                name.as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT | libc::AT_STATX_DONT_SYNC,
+                libc::STATX_TYPE,
+                stat.as_mut_ptr(),
+            )
+        };
+        if rc != 0 {
+            return false;
+        }
+        // safety: statx initialized the output on success.
+        let stat = unsafe { stat.assume_init() };
+        let mount = libc::STATX_ATTR_MOUNT_ROOT as u64;
+        stat.stx_mask & libc::STATX_TYPE != 0
+            && u32::from(stat.stx_mode) & libc::S_IFMT == libc::S_IFREG
+            && stat.stx_attributes_mask & mount != 0
+            && stat.stx_attributes & mount == 0
+            && fs::canonicalize(path).is_ok_and(|real| !points.contains(&real))
+    }
+}
 
 impl MountTable {
     pub(crate) fn read() -> Self {

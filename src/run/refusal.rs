@@ -73,10 +73,6 @@ pub(super) fn hard_link(path: &Path, text: String) -> Error {
 
 /// a target that is a mount point: what is inside it, or the free space of its filesystem, is what
 /// can be erased.
-#[cfg_attr(
-    not(any(unix, test)),
-    allow(dead_code, reason = "windows never refuses a target as a mount point")
-)]
 pub(super) fn mount_point(path: &Path) -> Error {
     Error::new(
         EXIT_STOPPED,

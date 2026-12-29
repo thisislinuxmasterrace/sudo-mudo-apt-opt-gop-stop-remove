@@ -56,7 +56,7 @@ pub(crate) use interrupt::{check_interrupted, interrupted};
 pub(crate) use mount::is_mount_boundary_in;
 #[cfg(target_os = "linux")]
 pub(crate) use mount::unescape_mountinfo;
-pub(crate) use mount::{MountTable, device, is_mount_boundary_under, link_count};
+pub(crate) use mount::{MountScan, MountTable, device, is_mount_boundary_under, link_count};
 pub(crate) use pattern::{PASS_LINE, fill};
 pub(crate) use report::{Tally, take_tally};
 #[cfg(unix)]

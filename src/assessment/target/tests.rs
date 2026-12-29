@@ -258,6 +258,7 @@ fn ecryptfs_takes_the_facts_of_the_filesystem_below_it() {
     let upper = TargetVolume {
         filesystem: Some("ecryptfs".to_owned()),
         mount: Some(PathBuf::from("/home/user")),
+        mount_id: Some(999),
         encryption: Encryption::Ecryptfs,
         ..TargetVolume::unread(Os::Linux)
     };
@@ -272,6 +273,7 @@ fn ecryptfs_takes_the_facts_of_the_filesystem_below_it() {
         TargetVolume {
             encryption: Encryption::Ecryptfs,
             mount: Some(PathBuf::from("/home/user")),
+            mount_id: Some(999),
             lower: Some(lower.path().to_path_buf()),
             ..below
         }

@@ -33,20 +33,27 @@ pub(crate) struct DiscardStack {
 }
 
 pub(super) fn volume_at(path: &Path) -> Option<VolumeFacts> {
-    let file = File::from(open(path, OFlag::O_PATH | OFlag::O_CLOEXEC, Mode::empty()).ok()?);
+    let flags = OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let file = File::from(open(path, flags, Mode::empty()).ok()?);
+    if file.metadata().ok()?.is_symlink() {
+        return None;
+    }
     volume_of_open_directory(&file)
 }
 
 /// the discard stack of each mount, read once per run. the card reads the volume of every
 /// command-line target, and the topology rereads sysfs and may start `zpool status`.
-static PROBES: Cache<mountinfo::Entry, Option<DiscardStack>, ()> = Cache::new();
+static PROBES: Cache<(u64, mountinfo::Entry), Option<DiscardStack>, ()> = Cache::new();
 
 pub(super) fn volume_of_open_directory(file: &File) -> Option<VolumeFacts> {
-    let table = mountinfo::read_table().ok()?;
-    let mount = mountinfo::entry_for_file(&table, file)?;
-    let (stack, _) = PROBES.get_or_probe(mount.clone(), false, || probe(&mount, &table), || ());
+    let mountinfo::Report { id, mount, table } = mountinfo::for_report(file)?;
+    let (stack, _) =
+        PROBES.get_or_probe((id, mount.clone()), false, || probe(&mount, &table), || ());
     Some(VolumeFacts {
-        volume: Some(VolumeId::LinuxMount(mount.point)),
+        volume: Some(VolumeId::LinuxMount {
+            id,
+            point: mount.point,
+        }),
         discard: DiscardFacts {
             mount_option: discard_option(&mount.options),
             stack,
@@ -167,6 +174,14 @@ mod tests {
     }
 
     #[test]
+    fn the_discard_report_does_not_follow_a_replaced_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        assert!(volume_at(&link).is_none());
+    }
+
+    #[test]
     fn native_mount_evidence_stays_with_the_selected_filesystem() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
@@ -174,7 +189,14 @@ mod tests {
         let table = mountinfo::read_table().unwrap();
         let mount = mountinfo::entry_for_file(&table, &file).unwrap();
         let facts = volume_at(path).unwrap();
-        assert_eq!(facts.volume, Some(VolumeId::LinuxMount(mount.point)));
+        let id = crate::erase::mount_id(&file).unwrap().unwrap();
+        assert_eq!(
+            facts.volume,
+            Some(VolumeId::LinuxMount {
+                id,
+                point: mount.point
+            })
+        );
         assert_eq!(facts.discard.mount_option, discard_option(&mount.options));
         if let Some(stack) = &facts.discard.stack {
             assert!(!stack.complete || !stack.queues.is_empty());
@@ -192,11 +214,13 @@ mod tests {
         fs::write(&first, b"a").unwrap();
         fs::create_dir(&second).unwrap();
         let table = mountinfo::read_table().unwrap();
-        let mount = mountinfo::entry_for_file(&table, &File::open(dir.path()).unwrap()).unwrap();
+        let file = File::open(dir.path()).unwrap();
+        let mount = mountinfo::entry_for_file(&table, &file).unwrap();
+        let id = crate::erase::mount_id(&file).unwrap().unwrap();
         let facts = volume_at(&first).unwrap();
         assert_eq!(volume_at(&second), Some(facts.clone()));
         assert_eq!(volume_at(dir.path()), Some(facts));
         // other tests may read the same mount, but each mount is probed at most once per run.
-        assert_eq!(PROBES.probes(&mount), (1, 0));
+        assert_eq!(PROBES.probes(&(id, mount)), (1, 0));
     }
 }

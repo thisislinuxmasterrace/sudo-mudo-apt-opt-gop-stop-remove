@@ -105,7 +105,7 @@ pub(crate) enum VolumeId {
     #[cfg(target_os = "macos")]
     Darwin { device: String, mount: PathBuf },
     #[cfg(target_os = "linux")]
-    LinuxMount(PathBuf),
+    LinuxMount { id: u64, point: PathBuf },
     #[cfg(windows)]
     WindowsGuid(String),
 }

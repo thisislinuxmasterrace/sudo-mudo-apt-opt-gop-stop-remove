@@ -41,11 +41,8 @@ pub(crate) fn stopped() -> ExitCode {
 }
 
 /// a mount point given as a target is refused up front; inside a tree the erase skips it instead.
-/// unix only: `is_target_boundary` opens the parent directory, which windows does not allow, so on
-/// windows it would refuse every target.
-#[cfg(unix)]
-fn target_is_mount_point(path: &Path) -> bool {
-    match preview::is_target_boundary(path) {
+fn target_is_mount_point(path: &Path, mounts: &erase::MountTable) -> bool {
+    match preview::is_target_boundary_in(path, mounts) {
         Ok(false) => false,
         Ok(true) => {
             refuse(Code::MountPoint, Some(path), &refusal::mount_point(path));
@@ -63,11 +60,6 @@ fn target_is_mount_point(path: &Path) -> bool {
     }
 }
 
-#[cfg(not(unix))]
-fn target_is_mount_point(_path: &Path) -> bool {
-    false
-}
-
 /// the document's targets, from the same reports and copies as the card.
 fn document_targets(card: &Card<'_>) -> Vec<document::Target> {
     card.targets
@@ -79,6 +71,7 @@ fn document_targets(card: &Card<'_>) -> Vec<document::Target> {
 /// checks every path before anything is touched: one bad path stops the whole run, and every
 /// refusal is printed.
 fn validate(paths: &[PathBuf], cli: &Cli) -> bool {
+    let mut mounts = erase::MountScan::default();
     let mut valid = true;
     for path in paths {
         match safety::validate_target(path, cli.recursive, cli.allow_protected) {
@@ -96,7 +89,7 @@ fn validate(paths: &[PathBuf], cli: &Cli) -> bool {
                     refuse(Code::HardLink, Some(path), &refusal::hard_link(path, err));
                     valid = false;
                 }
-                if target_is_mount_point(path) {
+                if target_is_mount_point(path, mounts.current(path)) {
                     valid = false;
                 }
             }
@@ -173,6 +166,8 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     let probes = crate::probes::start(paths);
     let parts = preview::summarize(paths, cli.recursive, &cli.exclude, cli.allow_protected);
     probes.join();
+    #[cfg(target_os = "linux")]
+    let report_cache = crate::storage::mountinfo::cache_reports();
     let card = Card::build(
         paths,
         &parts,
@@ -233,6 +228,8 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         return NotConfirmed::Interrupted.stop();
     }
 
+    #[cfg(target_os = "linux")]
+    drop(report_cache);
     let start = log::Start {
         mode: document::Mode::Erase.as_str(),
         read_back: cli.read_back,

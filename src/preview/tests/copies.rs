@@ -8,7 +8,7 @@ use super::*;
 fn hard_links_share_the_byte_count_but_each_target_checks_its_own_blocks() {
     let mut walk = Walk {
         recursive: true,
-        refuse_hard_links: false,
+        enforce_root_rules: false,
         excludes: &[],
         seen: HashSet::new(),
         names: HashMap::new(),

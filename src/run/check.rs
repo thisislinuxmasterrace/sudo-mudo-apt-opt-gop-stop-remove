@@ -42,7 +42,7 @@ pub fn run_check(paths: &[PathBuf], cli: &Cli, fail_on: &[&'static str]) -> Exit
     probes.join();
     #[cfg(target_os = "linux")]
     let _report_cache = crate::storage::mountinfo::cache_reports();
-    let card = Card::build(paths, &parts, &cli.exclude, false).for_check();
+    let card = Card::build(paths, &parts, &cli.exclude, false, Vec::new()).for_check();
     drop(checking);
     let report = card.check(fail_on);
     if cli.json {

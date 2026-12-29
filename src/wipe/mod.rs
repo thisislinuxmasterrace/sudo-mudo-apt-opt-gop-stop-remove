@@ -66,6 +66,14 @@ impl Directory {
         }
     }
 
+    /// match the trash to the opened filesystem even if the directory path changes.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn dev(&self) -> Option<u64> {
+        use std::os::unix::fs::MetadataExt;
+
+        Some(self.file.metadata().ok()?.dev())
+    }
+
     /// the device or dataset the opened directory's filesystem is mounted from, as linux names it:
     /// `/dev/sda2`, `/dev/mapper/vg-home` or `tank/home`. other sources, such as `overlay` or
     /// `none`, name nothing a reader could find.

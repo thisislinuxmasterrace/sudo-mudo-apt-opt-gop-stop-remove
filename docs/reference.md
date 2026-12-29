@@ -145,7 +145,7 @@ with `-y` there is no question, so code 3 comes only from a signal before the fi
 
 ### 5 and 6: check
 
-5 means `check` found a copy of a kind listed in `--fail-on`. 6 means it found none, but a check gave no full answer: entries could not be read; with `git` in `--fail-on`, git is missing, timed out or could not read the repository, or the clone is shallow; with `snapshots`, `cloud` or `shared_blocks` in `--fail-on`, the corresponding check gave no answer. see [check](check.md#exit-codes).
+`check` returns 5 if it found a selected kind of copy. otherwise, 6 means a selected check was incomplete or some entries were unreadable. see [which checks count](check.md#exit-codes).
 
 ### 130: quit at once
 
@@ -155,7 +155,7 @@ a second ctrl+c, sigterm or sighup during the work prints `quit at once: ...` an
 
 `--json` is for scripts and tools. stdout gets exactly one json object, on one line, for every outcome: a dry run, a finished or incomplete erase, a declined question, a refused path, a usage error, a missing sudo. the exit codes are the same as without it.
 
-`--json` is looked for among the arguments before anything else is checked, so even the sudo refusal and a wrong word among the five give a document. there are two exceptions: `--help` prints its text, and exit code 130 leaves no document, because the process stopped at once. `--version --json` prints a document with `mode: "version"` instead of the version line.
+`--json` is looked for among the arguments before anything else is checked, so even the sudo refusal and a wrong word among the five give a document. `--help` prints text. exit code 130 leaves no document. a signal during `check` or a dry run can stop the process before it writes json. treat missing or incomplete output as a failed run. `--version --json` prints a document with `mode: "version"` instead of the version line.
 
 stderr keeps the same human errors as without `--json`. when the run asks its question, the card and the question stay on stderr and the document follows the work. with `-y` or `-n`, and in `check`, stderr gets errors only: see [what -q, -y and -n print](#what--q--y-and--n-print). a device is always confirmed by typing its path, so its card is shown also with `-y`.
 
@@ -211,6 +211,8 @@ sudo mudo apt opt gop stop remove -n --json /home/ann/proj/.env
 
 ### a target of an erase
 
+`check` uses the same fields, with `result: null`. it applies `fail_on` to each copy and leaves earlier versions in free space out of `not_checked`.
+
 | key | value |
 | --- | --- |
 | `path`, `path_bytes` | the path as given. `path_bytes` only when the path is not utf-8, on unix: its raw bytes in lowercase hex, as in the log |
@@ -225,7 +227,9 @@ sudo mudo apt opt gop stop remove -n --json /home/ann/proj/.env
 | `could_not_check` | checks that ran but gave no answer, see [not checked](#not-checked-and-could-not-check) |
 | `result` | `null` in a dry run and for a target the run did not reach. after the erase: the counts `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place, also a directory kept because an entry inside it failed), `failed` and `names_at_reboot` (windows), and `read_back` (`{"match", "mismatch", "cache_dropped"}` with `--read-back`, otherwise `null`; `match` counts successfully erased files whose bytes matched. `cache_dropped` is true only on linux when `match` or `mismatch` is nonzero. it records a request the kernel can ignore. a later delete failure does not count as a match) |
 
-a free-space target has `path`, `kind: "free_space"`, `free_bytes` (or `null`) and a `result` that is `null` in a dry run and `{"written"}` after the fill. a device target has `path`, `kind` (`device` or `partition`), `counts.bytes` and a `result` like an erase target's.
+a free-space target has `path`, `kind: "free_space"`, `free_bytes` (or `null`) and a `result` that is `null` in a dry run and `{"written"}` after the fill. on linux, a positive or incomplete [trash count](free-space.md) adds `trash` with `files`, `logical_bytes` and `incomplete`. when `incomplete` is `true`, the counts cover only the entries mudo could verify. each top-level regular file name contributes its length, so two hard links count twice. folders and their contents do not count. `could_not_check` lists gaps such as `trash` or a failed snapshot count. the field is absent when there are no gaps. an incomplete count does not change the preview's exit code.
+
+a device target has `path`, `kind` (`device` or `partition`), `counts.bytes` and a `result` like an erase target's.
 
 ### verdict
 
@@ -300,9 +304,9 @@ when not `null` it has two members, either of which can be `null`:
 
 ### copies
 
-`copies` lists other places the same data may still exist, of the kinds the tool knows how to look for. a finding never adds a target. copies already selected, including files inside a selected tree, can be erased. an empty list cannot rule out other copies. each copy has `kind` and `fails`:
+`copies` lists other places the same data may still exist, of the kinds the tool knows how to look for. a finding never adds a target. copies already selected, including files inside a selected tree, can be erased. an empty list cannot rule out other copies. on unix, a non-utf-8 `path` or `root` also has `path_bytes` or `root_bytes` in lowercase hex. each copy has `kind` and `fails`:
 
-- in an erase, `fails` is true for a copy tied to the target itself. such a copy makes the question say [`anyway`](usage.md#confirmation). it is false for a repository erased with its history, for snapshots and for the trash.
+- in an erase, `fails` marks a copy tied to the target. it is false for snapshots, a repository erased with its history or a path inside the trash. the [`anyway` question](usage.md#confirmation) also leaves out local copies covered by this erase. json still lists them.
 - in `check`, `fails` is true for a copy that made the run exit 5: a copy tied to the target whose kind is in `fail_on`, or snapshots when `snapshots` is.
 
 | kind | fields and meaning |
@@ -310,7 +314,8 @@ when not `null` it has two members, either of which can be `null`:
 | `git` | a repository that holds the target's data. see [git copies](#git-copies) |
 | `editor_backup` | `path`: a non-empty regular file next to a named file, under a backup, swap or auto-save name: `name~`, `.name.swp`, `.name.swo`, `name.bak`, `name.orig`, `#name#`. links and empty files are not listed. the emacs lock `.#name` means the file is open in an editor; it holds no data, so it is not listed |
 | `sync` | `root` and `provider`: a folder of a sync client above the target, or a syncthing folder (one that holds `.stfolder`) above or inside a tree. see [sync folders](#sync-folders) |
-| `trash` | `root`: the target is inside a trash folder |
+| `trash` | `root` alone means the target is inside a trash folder. a [matching entry on linux](check.md#linux-trash-and-thumbnails) also has `path` (the item in the trash) and `trashed_on` (the recorded local date as `yyyy-mm-dd`, or `null` if unknown) |
+| `thumbnail` | `path` of the cached png for this exact file address on linux. the image can be out of date |
 | `cloud` | `count` of cloud placeholder files and `state`: `no_local_data` (macos: no local data, removing the name may delete the online file), `may_recall` (windows: a plain file marked offline or recall on access, which may be downloaded first) or `refused` (windows: a placeholder that a cloud provider manages as a reparse point, which is not erased). a target can have one `cloud` copy per state |
 | `shared_blocks` | linux, on xfs and ocfs2: `count` of files with at least one shared block, for example after `cp --reflink`. the block map cannot identify the other file or tell whether all the bytes match. mudo reads only the block map |
 | `snapshots` | only with a count above 0: `scope` `volume` with `tool` `tmutil` (macos) or `vss` (windows), `scope` `subvolume` with `btrfs` (the direct snapshots of the target's subvolume) or `scope` `dataset` with `zfs` (linux: the snapshots of the dataset that holds the target, as the mount table names it), and `count` |
@@ -327,7 +332,7 @@ every erase and every `check` asks git about each target inside a work tree. a `
 - `remote`: `seen` when a fetched remote branch has the path, as of the last fetch, `not_seen`, or `unknown`.
 - `erased_with_target`: the erase takes the repository's history along.
 
-`tracked`, `staged`, `in_history` and `files` are `null` when git was not asked or could not tell, and `remote` is then `unknown`. a file that git neither tracks nor has in its history is no copy, and neither is a path that merely lies inside a work tree. a git copy `fails` when `tracked`, `staged` or `in_history` is true or `files` is above 0.
+`tracked`, `staged`, `in_history` and `files` are `null` when git was not asked or could not tell, and `remote` is then `unknown`. a file that git neither tracks nor has in its history is no copy, and neither is a path that merely lies inside a work tree. a git copy counts when `tracked`, `staged` or `in_history` is true or `files` is above 0. for `check`, `fails` also requires `git` in `fail_on`.
 
 erasing the work tree root or its `.git`, or a tree that holds a repository's `.git` directory, gives `erased_with_target: true`, the other values `null` and `remote: unknown`, and never fails. linked work trees and submodules have a `.git` file whose `gitdir:` line points to their history:
 
@@ -368,10 +373,10 @@ a `CloudStorage` or `Mobile Documents` folder counts only inside a folder named 
 | `earlier_versions_in_free_space` | `earlier versions in free space` |
 | `backup_tools` | `backup tools` |
 | `swap` | `swap` |
-| `trash` | `the trash` |
+| `trash` | `the trash` on macos |
 | `recycle_bin` | `the recycle bin` |
 
-`could_not_check` lists checks that ran but gave no answer. the card names them first under `not checked:`:
+`could_not_check` lists checks that gave no answer or only a partial one. keep any matches already in `copies`. the card names them first under `not checked:`:
 
 | code | the card says | why |
 | --- | --- | --- |
@@ -382,6 +387,8 @@ a `CloudStorage` or `Mobile Documents` folder counts only inside a folder named 
 | `path_copies` | `git, editor backups and sync folders (path could not be checked)` | windows could not read the target metadata or the target is a reparse point that mudo cannot safely follow |
 | `cloud` | `cloud placeholders (windows may hide their attributes)` | windows could not make the attributes visible. file erasure stops before writing |
 | `shared_blocks` | `shared blocks (could not read)` | the block map of some files on xfs or ocfs2 could not be read |
+| `trash` | `trash (incomplete search)` | linux could not check a trash location, a record or its entry, or reached a [limit](#time-limits) |
+| `thumbnail` | `thumbnails (incomplete search)` | linux could not check a thumbnail folder or candidate png, or reached a [limit](#time-limits) |
 
 ### error codes
 
@@ -516,7 +523,7 @@ progress goes to stderr. it never changes what is erased or the exit code.
 - every other line is printed after the bar is blanked, so the two never share a line; `-v` lines appear above it. no animation is drawn while a question is open.
 - when the run ends, the result takes the bar's place: `erased 1 directory (1,291 entries, 2.3 gib) in 11 s` (no time under a second), or for a fill `erased the free space of /home: 212.0 gib written in 23 min 18 s; temporary files removed`.
 - when `--exclude` kept directories because they hold excluded entries, not every target was removed, so the result counts entries instead: `erased 3 of 4 entries in 2 s; 1 directory kept because of --exclude`, or `nothing was erased: 1 directory kept because of --exclude` when every entry was excluded.
-- after the result, `still there:` lists copies to check (see [usage](usage.md#reading-the-screen)).
+- after the result, `still there:` lists copies to check. if the erase failed and the preview found linux trash entries or thumbnails, the heading is `copies to check (original paths):`. a [failed restore](usage.md#reading-the-screen) can leave a different name.
 - a run with failed entries prints one `error:` per entry, and then, instead of the result, `not finished: erased 1,286 of 1,291 entries; kept 1 file and the 4 directories that hold it`. the total counts every entry the run met, refused fifos, sockets and devices included, so the erased and kept counts add up to it. `help: the disk reported an i/o error; check its health first` follows when the disk reported one.
 - the first signal during the work blanks the bar for good and prints `stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)` (for a fill: `the temporary files are removed`; for a device: `the device stays partly overwritten`). then come `interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly overwritten and is kept; the rest is untouched` and `help: run the same command again to erase the rest`. between two targets it says `<path> and the paths after it are untouched`. a signal before the first change prints `nothing was erased` instead (exit code 3).
 - a second signal writes `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits with 130. on linux and macos, while a file is being written under its hidden name, the line ends with that path instead: `... partly overwritten as <dir>/.<hidden name>`.
@@ -613,6 +620,11 @@ before it prints the card, every erase and `check` runs a few read-only system t
 on linux and macos mudo stops the tool's process group at the time limit. pressing ctrl+c during a check also stops registered groups. a signal just as a tool starts may leave it running. a query that fails, times out or prints too much leaves its answer unknown. the card names it under `not checked:`, and the json output lists it under [`could_not_check`](#not-checked-and-could-not-check).
 
 `btrfs`, `zfs` and the `zpool` query of a device run are not looked up in `PATH`, which sudo may keep from the caller. they are taken only from `/usr/sbin`, `/usr/bin`, `/sbin`, `/bin`, `/usr/local/sbin`, `/usr/local/bin` and `/run/current-system/sw/bin` (nixos), and only when root owns the file, the links and every directory on the way. the tool and its directory must reject group and other writes. a writable ancestor needs the sticky bit, as on a multi-user nix store. an untrusted tool counts as missing. the snapshot count stays unknown. a device check that needs the tool can refuse the device. a tool installed elsewhere, such as under `/opt`, is used once root links it into one of these directories: `sudo ln -s /opt/zfs/bin/zfs /usr/local/sbin/zfs`.
+
+the [linux desktop checks](check.md#linux-trash-and-thumbnails) share two seconds of search time. mudo checks the clock between operations. a single filesystem call can take longer. the search covers up to 64 mount points and uses these limits per run.
+
+- trash at `~/.local/share/Trash`, `.Trash/<uid>` and `.Trash-<uid>` at the volume root. up to 4,096 directory entries and 4,096 matches, at most 64 kib per record and 8 mib of records in total. the free-space count also stops at 4,096 entries.
+- thumbnails in `normal`, `large`, `x-large` and `xx-large`. up to 16,384 lookups, 8 mib per png and 32 mib of png data in total.
 
 ## upgrading from earlier versions
 

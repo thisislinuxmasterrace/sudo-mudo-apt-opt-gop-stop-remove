@@ -82,8 +82,7 @@ pub(crate) struct Target<'a> {
     pub(crate) report: TargetReport,
     /// every copy found, as the json document lists them.
     pub(crate) copies: KnownCopies,
-    /// editor backups that this run erases too, as another target or inside one: the card does
-    /// not offer them as copies that stay.
+    /// sorted paths of copies this run erases too, as another target or inside one.
     erased_here: Vec<PathBuf>,
 }
 
@@ -92,11 +91,34 @@ impl Target<'_> {
         self.report.facts.kind
     }
 
-    /// the copies the card shows: all of them but the backups this run erases too.
+    fn mark_erased(
+        &mut self,
+        erased: &[(PathBuf, bool)],
+        desktop: &copies::Covered<'_>,
+        excludes: &[String],
+    ) {
+        self.erased_here = self
+            .copies
+            .copies
+            .iter()
+            .filter_map(|copy| {
+                let path = copy_path(copy)?;
+                let covered = if matches!(copy, KnownCopy::EditorBackup { .. }) {
+                    erased_by_run(path, erased, excludes)
+                } else {
+                    desktop.contains(path)
+                };
+                covered.then_some(path)
+            })
+            .cloned()
+            .collect();
+        self.erased_here.sort_unstable();
+    }
+
+    /// a target can have thousands of entries in the trash.
     fn shown_copies(&self) -> impl Iterator<Item = &KnownCopy> {
-        self.copies.copies.iter().filter(|copy| match copy {
-            KnownCopy::EditorBackup { path } => !self.erased_here.contains(path),
-            _ => true,
+        self.copies.copies.iter().filter(|copy| {
+            copy_path(copy).is_none_or(|path| self.erased_here.binary_search(path).is_err())
         })
     }
 
@@ -224,9 +246,10 @@ impl<'a> Card<'a> {
         parts: &'a [Summary],
         excludes: &'a [String],
         log_not_written: bool,
+        repeats: Vec<(PathBuf, PathBuf)>,
     ) -> Self {
-        let mut pass = known_copies::Pass::default();
-        let mut targets: Vec<Target<'a>> = paths
+        let mut pass = known_copies::Pass::with_repeats(repeats);
+        let targets = paths
             .iter()
             .zip(parts)
             .map(|(path, summary)| {
@@ -248,28 +271,26 @@ impl<'a> Card<'a> {
                 }
             })
             .collect();
-        let erased: Vec<(PathBuf, bool)> = targets
-            .iter()
-            .map(|target| (target.absolute(), target.kind() == TargetKind::Dir))
-            .collect();
-        for target in &mut targets {
-            target.erased_here = target
-                .copies
-                .copies
-                .iter()
-                .filter_map(|copy| match copy {
-                    KnownCopy::EditorBackup { path } => Some(path),
-                    _ => None,
-                })
-                .filter(|backup| erased_by_run(backup, &erased, excludes))
-                .cloned()
-                .collect();
-        }
         Self {
             targets,
             excludes,
             log_not_written,
         }
+    }
+
+    /// only the erase can take a copy with it. compare desktop names against
+    /// the parents retained before the walk, even for paths given via aliases.
+    pub(crate) fn for_erase<'b>(mut self, real: impl Iterator<Item = &'b Path>) -> Self {
+        let erased: Vec<_> = self
+            .targets
+            .iter()
+            .map(|target| (target.absolute(), target.kind() == TargetKind::Dir))
+            .collect();
+        let desktop = copies::Covered::new(&self.targets, real);
+        for target in &mut self.targets {
+            target.mark_erased(&erased, &desktop, self.excludes);
+        }
+        self
     }
 
     /// a copy tied to a target was found, so the question says `anyway`. snapshots, the verdict
@@ -416,15 +437,25 @@ impl<'a> Card<'a> {
     }
 }
 
-/// a backup this run erases too: another target, or an entry of a tree target that no `--exclude`
+/// the copy itself, when it has a local path that the run can erase.
+fn copy_path(copy: &KnownCopy) -> Option<&PathBuf> {
+    match copy {
+        KnownCopy::EditorBackup { path }
+        | KnownCopy::TrashEntry { path, .. }
+        | KnownCopy::Thumbnail { path, .. } => Some(path),
+        _ => None,
+    }
+}
+
+/// a copy this run erases too: another target, or an entry of a tree target that no `--exclude`
 /// pattern keeps, itself or a directory above it. `erased` holds each target's absolute path and
 /// whether it is a tree.
-fn erased_by_run(backup: &Path, erased: &[(PathBuf, bool)], excludes: &[String]) -> bool {
+fn erased_by_run(copy: &Path, erased: &[(PathBuf, bool)], excludes: &[String]) -> bool {
     erased.iter().any(|(path, tree)| {
-        if backup == path {
+        if copy == path {
             return true;
         }
-        let Some(rel) = backup.strip_prefix(path).ok().filter(|_| *tree) else {
+        let Some(rel) = copy.strip_prefix(path).ok().filter(|_| *tree) else {
             return false;
         };
         let mut inside = PathBuf::new();

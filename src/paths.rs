@@ -73,6 +73,30 @@ fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
     })
 }
 
+/// one target per normalized name, in input order. a double leading slash
+/// on linux lets the desktop check look up both thumbnail uris for the name.
+pub(crate) fn unique(given: &[PathBuf]) -> Vec<PathBuf> {
+    use std::collections::hash_map::{Entry, HashMap};
+
+    let mut seen = HashMap::new();
+    let mut paths = Vec::new();
+    for path in given {
+        let path = normalize(path);
+        match seen.entry(path.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(paths.len());
+                paths.push(path);
+            }
+            #[cfg(target_os = "linux")]
+            Entry::Occupied(slot) if path.as_os_str().as_encoded_bytes().starts_with(b"//") => {
+                paths[*slot.get()] = path;
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+    paths
+}
+
 /// drops `.` components, so `./a` and `a` are the same path. a path made only of `.` stays `.`,
 /// while the empty path stays empty: it must be refused, not turned into the current directory.
 pub fn normalize(path: &Path) -> PathBuf {
@@ -89,6 +113,18 @@ pub fn normalize(path: &Path) -> PathBuf {
         .collect();
     if normalized.as_os_str().is_empty() && !path.as_os_str().is_empty() {
         return PathBuf::from(".");
+    }
+    // gio uses a distinct thumbnail uri for exactly two leading slashes.
+    // keep the spelling of named entries without changing the root itself.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = path.as_os_str().as_bytes();
+        if raw.starts_with(b"//") && !raw.starts_with(b"///") && normalized.parent().is_some() {
+            let mut exact = std::ffi::OsString::from("/");
+            exact.push(normalized);
+            return exact.into();
+        }
     }
     normalized
 }
@@ -147,6 +183,19 @@ mod tests {
             paths(b"a\r\0b\r", true),
             [PathBuf::from("a\r"), PathBuf::from("b\r")]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn both_orders_retain_the_double_slash_once() {
+        for (one, two) in [("/scan", "//scan"), ("//scan", "/scan")] {
+            let paths = unique(&[one.into(), "other".into(), two.into()]);
+            assert_eq!(paths.len(), 2);
+            assert_eq!(paths[0].as_os_str(), "//scan");
+            assert_eq!(paths[1], Path::new("other"));
+        }
+        assert_eq!(normalize(Path::new("///scan")).as_os_str(), "/scan");
+        assert_eq!(normalize(Path::new("//.")).as_os_str(), "/");
     }
 
     #[test]

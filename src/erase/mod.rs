@@ -65,6 +65,8 @@ pub use selected::Selected;
 pub use unix::erase_path;
 #[cfg(unix)]
 pub use unix::erase_selected;
+#[cfg(unix)]
+pub(crate) use walk::Removals;
 pub(crate) use walk::is_excluded;
 pub(crate) use walk::{MAX_DEPTH, check_depth};
 #[cfg(windows)]

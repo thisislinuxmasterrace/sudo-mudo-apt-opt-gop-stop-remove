@@ -4,6 +4,10 @@
 
 mod common;
 
+#[cfg(target_os = "linux")]
+#[path = "hard_links_and_mounts/desktop.rs"]
+mod desktop;
+
 use std::fs;
 
 use common::*;

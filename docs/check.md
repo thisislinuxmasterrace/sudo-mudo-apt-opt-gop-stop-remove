@@ -1,6 +1,6 @@
 # check
 
-a secret file rarely lives in one place. it may be committed to git, an editor may have left `.env~` next to it, or it may sit in a dropbox folder. erasing the file touches none of those copies. `check` tells you where else the file may live, and erases nothing.
+a secret file may also be in git history or an editor backup such as `.env~`. erasing the original can leave those copies behind. in a sync folder, deletion can spread to other devices. `check` reports possible copies and erases nothing.
 
 use it before erasing something sensitive, to see what else to clean up, and in a pre-commit hook or a ci job, to catch a secret that is about to leak. it changes no file, asks no question and needs no terminal.
 
@@ -15,13 +15,15 @@ sudo mudo apt opt gop stop remove check -q --fail-on editor_backup,sync,cloud .e
 find . -name '*.pem' -print0 | sudo mudo apt opt gop stop remove check -q -0 --files-from -
 ```
 
+in the last example, `-0` reads paths separated by a nul byte, as `find -print0` writes them. this works even for names with a newline.
+
 `check` needs sudo like every other run of the tool (see [invocation](usage.md#invocation)). running as root also means it can look into directories that your user cannot read.
 
 `check` is a [mode](reference.md#flags): it counts only as the first word after `remove`. to erase a file named `check`, write `./check` or put it after `--`. when such a file exists in the current directory, `check` reminds you: `note: ./check exists; to erase that file, write ./check`.
 
 ## what it prints
 
-for each path you name, `check` prints its absolute path and one line per copy it found. it looks for the same [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds) that the preview of an erase shows. when it finds none, it says so and names the checks that gave a full answer. then come one `not checked:` line, with places it did not look at, and one result line.
+for each path you name, `check` prints its absolute path and one line per copy it found. it looks for the same [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds) that the preview of an erase shows. when it finds none, it can also name some checks that gave a full answer. then come one `not checked:` line, with places it did not look at, and one result line.
 
 ```
 /home/ann/proj/.env
@@ -38,10 +40,10 @@ the result line is one of:
 | result line | meaning | exit code |
 | --- | --- | --- |
 | `found: copies of known kinds for 1 of 2 paths` | a copy that counts was found | 5 |
-| `none found: no copies of known kinds for 2 paths` | the selected checks answered and found no copy that counts | 0 |
+| `none found: no copies of known kinds for 2 paths` | the applicable checks found no copy that counts and reported no gap that affects the result | 0 |
 | `not fully checked: git history (shallow clone); nothing else found` | nothing was found, but some check gave no full answer | 6 |
 
-which copies count is set by [`--fail-on`](#what-counts). a copy of a kind left out of `--fail-on` is still listed under its path, but it does not count. when `--fail-on` leaves out any of `git`, `editor_backup`, `sync`, `cloud` or `shared_blocks`, the result line speaks of `the kinds in --fail-on` instead of `known kinds`. the same two paths with `--fail-on sync`:
+which copies count is set by [`--fail-on`](#what-counts). a copy of a kind left out of `--fail-on` is still listed under its path, but it does not count. when `--fail-on` leaves out any default kind, the result line speaks of `the kinds in --fail-on` instead of `known kinds`. the same two paths with `--fail-on sync`:
 
 ```
 /home/ann/proj/.env
@@ -53,12 +55,12 @@ not checked: other clones and forks, backup tools, swap
 none found: no copies of the kinds in --fail-on for 2 paths
 ```
 
-when a check gave no full answer, the line reads `not fully checked: git history (shallow clone); no copies of the kinds in --fail-on found`.
+a shallow clone cannot cause exit 6 with `--fail-on sync`. with `--fail-on git` and no matching copy, you would see `not fully checked: git history (shallow clone); no copies of the kinds in --fail-on found`.
 
-some lines are notes about the path, not copies of it, so they never count toward exit code 5. when a path has no real copy, the `no copies of known kinds found` line comes first and the notes follow it:
+when there is no finding tied to the path, `no copies of known kinds found` can be followed by these notes:
 
 - a `git: could not check (...)` line when git gave no answer. it can make the result [not fully checked](#exit-codes).
-- snapshots of the whole volume, printed as `snapshots: ...` lines. they belong to a volume or subvolume, not to one file.
+- snapshots of the volume or subvolume. these count only with `snapshots` in `--fail-on`.
 - a repository that is part of the path you named. erasing the path would take the history with it, so it is not a copy left behind:
 
   ```
@@ -72,7 +74,7 @@ some lines are notes about the path, not copies of it, so they never count towar
 more about what is printed:
 
 - directories are always walked; `-r` is accepted and changes nothing. `--exclude` leaves entries out of the walk as it does for an erase, and `not checked:` counts them: `not checked: what --exclude keeps (1 entry), ...`.
-- the trash is listed only in the [`--json` output](#json).
+- being inside a trash folder is only a note in [json](#json). a separate [trash entry for the path](#linux-trash-and-thumbnails) counts.
 - every path must exist before anything is looked at. a missing path is exit code 1, and nothing is checked. nothing else is refused, since nothing is erased: protected paths, filesystem roots and mount points are looked at like any other path.
 
 ### `-v`: what to do about each copy
@@ -103,20 +105,41 @@ the suggested command for an editor backup erases only the backup, and the file 
 not checked: other clones and forks, backup tools, swap
 ```
 
-this is handy for `grep`. scripts should read [`--json`](#json) instead.
+for scripts, use [`--json`](#json).
 
 ## what counts
 
-`--fail-on <kinds>` names the kinds of copies that make `check` exit 5, separated by commas. the default is `git,editor_backup,sync,cloud,shared_blocks`. the kinds, named as in `copies[].kind` of the [json](#json), are:
+`--fail-on <kinds>` names the kinds of copies that make `check` exit 5, separated by commas. the default is `git,editor_backup,sync,cloud,shared_blocks,trash,thumbnail`. your list replaces it. the kinds, named as in `copies[].kind` of the [json](#json), are:
 
 - `git`: the file is tracked, staged or in the history of its repository, or a tree you named has files that are. merely being inside a work tree is not a finding.
 - `editor_backup`: a non-empty backup, swap or auto-save file that an editor left next to a file you named (`name~`, `.name.swp`, `name.bak`, `#name#`, ...), or next to a file inside a tree you named. inside a tree, backups are found from the directory listings that the walk already reads, with no further lookup, so a backup whose file is not in the same directory is not reported.
 - `sync`: the path is in a sync folder. a sync folder is one that a client such as dropbox, onedrive, google drive, icloud drive, nextcloud or syncthing keeps in step with a server or with other devices. deletion can sync to other devices. the provider may keep deleted files and old versions.
 - `cloud` (macos and windows): the path holds [cloud placeholders](guarantees-and-limits.md#by-kind-of-storage), files marked as dataless on macos, or offline or subject to recall on windows. windows can refuse to erase a downloaded cloud file even when it has none of these flags.
-- `shared_blocks` (linux, on xfs and ocfs2): the filesystem reports at least one shared block, for example after `cp --reflink`. another file may keep those bytes. the block map does not identify that file or say whether the whole file matches. this is the one check that opens a file: read-only, to read its block map, never its contents.
-- `snapshots`: counts only when you name it. [snapshots](guarantees-and-limits.md#by-kind-of-storage) belong to a whole volume or subvolume, not to one file, so they would count on almost every mac.
+- `shared_blocks` (linux, on xfs and ocfs2): the filesystem reports at least one shared block, for example after `cp --reflink`. another file may keep those bytes. the block map does not identify that file or say whether the whole file matches. mudo opens the original read-only for its block map. it reads no file contents.
+- `trash` (linux) counts an existing trash entry whose record names the target as its original path.
+- `thumbnail` (linux) counts a cached preview whose metadata names the target.
+- `snapshots`: counts only when you name it. [snapshots](guarantees-and-limits.md#by-kind-of-storage) cover a volume, subvolume or dataset, so they would count on almost every mac.
 
-finding no copies does not prove there are no others. the `not checked:` line names places that `check` did not look at.
+exit 0 does not prove there are no other copies. some checks only apply on certain systems. for example, `--fail-on cloud` can return 0 for a readable file on linux even though the cloud check cannot run there. json has no separate flag for an unsupported check.
+
+### linux trash and thumbnails
+
+name the file or directory itself while it still exists. mudo skips symbolic links at the end of the path. it looks for the resolved path and, when it can verify the same entry without `..`, the name you gave. a match may belong to an older file with that name.
+
+```sh
+sudo mudo apt opt gop stop remove check --fail-on trash,thumbnail scan.jpg
+```
+
+this command lists the matching paths and erases nothing. if the original is already gone, mudo cannot look it up.
+
+a directory check does not look up desktop records for every file inside. an erase preview can also drop a file from the list when a parent directory already covers it. to see every matching path before erasing a tree, run `check` on the individual files first.
+
+- **trash.** mudo reads [freedesktop trash records](https://specifications.freedesktop.org/trash/latest/) in `~/.local/share/Trash/info` and the user's trash at the top of the target volume. it matches `Path=` and checks that the corresponding file or directory exists in `files`. it does not read the discarded file. erasing `files/scan.jpg` leaves `info/scan.jpg.trashinfo` with the original path and, when available, the date. if your file manager offers permanent deletion for a single item in the trash, use that to remove the item and its record. this does not overwrite the data.
+- **thumbnails.** mudo looks up the [freedesktop thumbnail](https://specifications.freedesktop.org/thumbnail/latest/) for the file address in the four size folders under `~/.cache/thumbnails`. it reads the matching png and checks its `Thumb::URI` field. a scan or photo may still be legible in a preview. for a deleted file such as `/home/ann/scan.jpg`, run `printf '%s' 'file:///home/ann/scan.jpg' | md5sum` with your own file address. use `%20` for a space. look for the printed hash followed by `.png` under `normal`, `large`, `x-large` and `xx-large`. check the image before acting on the name. the command can put the path in [shell history](usage.md#file-names-in-logs-and-shell-history).
+
+`~` is the home directory of the user who ran sudo. mudo uses the default folders even if a desktop uses custom locations. mudo does not add copies to an erase. for an erase preview, use `sudo mudo apt opt gop stop remove -n -v scan.jpg` or enter `?` at the erase question. after an erase, you may see only a count. check for private paths before sharing output or logs.
+
+a symbolic link in the cache path, a folder writable by other users, invalid metadata or a [search limit](reference.md#time-limits) can leave a check incomplete. matches already found still count.
 
 ## exit codes
 
@@ -124,19 +147,20 @@ finding no copies does not prove there are no others. the `not checked:` line na
 
 | code | when |
 | --- | --- |
-| 0 | the selected checks answered and found no copy that counts |
+| 0 | the applicable checks found no copy that counts and reported no gap that affects the result |
 | 5 | a copy of a kind in `--fail-on` was found, even if some check gave no full answer |
 | 6 | no such copy was found, but a check gave no full answer (see below) |
 | 1 | a path does not exist, the tool was not run through sudo, or the `--files-from` list could not be read |
 | 2 | bad arguments, among them every option that erases or records an erase (see [what check refuses](#what-check-refuses)) |
 
-a check gives no full answer, and the result is 6, when:
+if nothing counts as a finding, these gaps cause exit 6.
 
 - git is missing, timed out, printed too much or could not read the repository. this counts only when `git` is in `--fail-on`.
 - the repository is a shallow clone, so its older history is missing. this also counts only with `git`.
 - some entries could not be read. this counts whatever `--fail-on` names, since an unreadable entry may hide a copy of any kind.
 - windows could not inspect the target path safely. `path_copies` counts when you select `git`, `editor_backup` or `sync`.
 - windows could not show cloud placeholder attributes. this counts only when `cloud` is in `--fail-on`.
+- the linux trash or thumbnail search was incomplete. each counts only if you select its kind.
 - a snapshot tool failed or gave no answer. this counts only when `snapshots` is in `--fail-on`.
 - the block map of some files could not be read. this counts only when `shared_blocks` is in `--fail-on`.
 
@@ -213,8 +237,10 @@ mkdir -p private
 sudo "$(command -v mudo)" apt opt gop stop remove check --json --fail-on git private/ > mudo.json
 ```
 
-fail the job on any exit code other than 0; an unknown code is a failure too. windows server has no inline sudo, so `check` does not run in windows ci.
+fail the job on any exit code other than 0. windows server has no inline sudo, so `check` does not run in windows ci.
 
 ## json
 
-`check --json` prints the [`--json` output](reference.md#json-document) with `mode: "check"`, an `outcome` of `none_found` (exit 0), `found` (exit 5) or `not_fully_checked` (exit 6), and `fail_on` with the kinds in the order given. each target has its verdict, facts, copies, `not_checked` and `could_not_check`. a copy's `fails` is true when it made the run exit 5. `result` is always `null`.
+`check --json` prints one [json document](reference.md#json-document). for a completed check, look for `mode: "check"` and the `outcome` of `none_found` (0), `found` (5) or `not_fully_checked` (6). `fail_on` lists the selected kinds in order, without duplicates. each target has its verdict, facts, copies, `not_checked` and `could_not_check`. a copy's `fails` is true when it counts toward exit 5. `result` is always `null`.
+
+for `refused` (1) or `usage_error` (2), read [`errors`](reference.md#error-codes).

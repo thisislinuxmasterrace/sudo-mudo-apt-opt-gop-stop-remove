@@ -9,9 +9,10 @@ use super::depth::{action, copy_on_write, disk_report, facts_line, trim_after};
 use super::layout::{Line, glyph, verdict_glyph, words};
 use super::question::Question;
 use crate::assessment::known_copies::{self, KnownCopies, KnownCopy};
-use crate::assessment::not_checked::{self, NotChecked};
+use crate::assessment::not_checked::{self, CouldNotCheck, NotChecked};
 use crate::assessment::target::{self, TargetFacts, TargetKind};
 use crate::assessment::verdict::{self, Cause, TargetVerdict};
+use crate::copies::TrashUsage;
 use crate::explain::Trim;
 use crate::preview::human_bytes;
 use crate::storage::{Protection, VolumeEncryption};
@@ -39,6 +40,7 @@ pub(crate) struct FreeSpace {
     verdict: TargetVerdict,
     /// only the snapshots of the volume and the probes that gave no answer.
     snapshots: KnownCopies,
+    trash: TrashUsage,
     not_checked: Vec<NotChecked>,
     trim: Option<Trim>,
     /// a dry run with `--log`: the log is not written, and the card says so.
@@ -64,6 +66,10 @@ impl FreeSpace {
             source: selected.source(),
             verdict: verdict::decide_fill(&facts),
             snapshots: known_copies::volume_snapshots(filled, &facts),
+            #[cfg(target_os = "linux")]
+            trash: crate::copies::desktop::usage(facts.volume.mount.as_deref(), selected.dev()),
+            #[cfg(not(target_os = "linux"))]
+            trash: TrashUsage::default(),
             not_checked: not_checked::for_free_space(facts.volume.os),
             trim: target::trim(filled, &facts),
             facts,
@@ -74,6 +80,19 @@ impl FreeSpace {
     /// the free bytes measured before the question, which the progress bar counts against.
     pub(crate) fn free(&self) -> Option<u64> {
         self.free
+    }
+
+    /// a failed search still matters even when it found no files.
+    pub(crate) fn trash(&self) -> Option<&TrashUsage> {
+        (self.trash.files > 0 || self.trash.incomplete).then_some(&self.trash)
+    }
+
+    pub(crate) fn gaps(&self) -> Vec<CouldNotCheck> {
+        let mut gaps = self.snapshots.could_not_check.clone();
+        if self.trash.incomplete {
+            gaps.push(CouldNotCheck::Trash);
+        }
+        gaps
     }
 
     /// the card without the question: the directory and its free space, its facts, the verdict
@@ -90,7 +109,7 @@ impl FreeSpace {
         lines.push(self.verdict_line(2));
         lines.push(Line::text(
             2,
-            not_checked::line(&self.snapshots.could_not_check, &self.not_checked),
+            not_checked::line(&self.gaps(), &self.not_checked),
         ));
         if self.log_not_written {
             lines.push(Line::text(2, "--log is not written in a dry run"));
@@ -123,8 +142,7 @@ impl FreeSpace {
         lines.push(self.verdict_line(4));
         lines.extend(self.reach());
         let all: Vec<String> = self
-            .snapshots
-            .could_not_check
+            .gaps()
             .iter()
             .map(|item| item.text().to_owned())
             .chain(self.not_checked.iter().map(|item| item.text()))
@@ -161,8 +179,7 @@ impl FreeSpace {
         }
     }
 
-    /// the filesystem and where it lives, that the volume runs full, and the snapshots that hold
-    /// blocks the fill cannot reach.
+    /// the filesystem, where it lives, the risk of filling it and what the fill skips.
     fn facts(&self) -> Vec<String> {
         let volume = &self.facts.volume;
         let fs = volume
@@ -192,6 +209,19 @@ impl FreeSpace {
             KnownCopy::Snapshots { tool, count: n, .. } => Some(held_by_snapshots(tool, *n)),
             _ => None,
         }));
+        if self.trash.files > 0 {
+            let partial = if self.trash.incomplete {
+                " (incomplete count)"
+            } else {
+                ""
+            };
+            let size = human_bytes(self.trash.bytes);
+            let summary = match self.trash.files {
+                1 => format!("1 top-level file of {size}. the fill skips it"),
+                n => format!("{n} top-level files, {size} in file sizes. the fill skips them"),
+            };
+            facts.push(format!("trash on this volume{partial}: {summary}"));
+        }
         facts
     }
 

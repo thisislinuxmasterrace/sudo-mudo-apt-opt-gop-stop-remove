@@ -14,14 +14,28 @@ use crate::copies::sync::Provider;
 use crate::preview::Summary;
 use crate::storage::PlaceholderKind;
 
+#[cfg(target_os = "linux")]
+mod desktop;
 mod git;
+mod paths;
 mod snapshots;
 
 #[cfg(all(test, target_os = "linux"))]
 use snapshots::add_tool_snapshots;
 pub(crate) use snapshots::volume_snapshots;
 
-pub(crate) use git::Pass;
+pub(crate) use paths::real_path;
+use paths::{Resolved, absolute, add_sync};
+
+/// the repositories and desktop caches shared by this run's named targets.
+#[derive(Debug, Default)]
+pub(crate) struct Pass {
+    git: git::Pass,
+    #[cfg(target_os = "linux")]
+    desktop: Option<crate::copies::desktop::Search>,
+    #[cfg(target_os = "linux")]
+    repeats: std::collections::HashMap<PathBuf, Vec<PathBuf>>,
+}
 
 /// what placeholder files mean for their data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +76,28 @@ pub(crate) enum KnownCopy {
     /// the target is inside a trash folder; other trash folders may hold more.
     Trash {
         root: PathBuf,
+    },
+    /// a trash record for this original path with a corresponding entry.
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "linux only")
+    )]
+    TrashEntry {
+        root: PathBuf,
+        #[cfg_attr(not(unix), allow(dead_code))]
+        parent: (u64, u64),
+        path: PathBuf,
+        date: Option<String>,
+    },
+    /// a cached preview with the original's file uri.
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        allow(dead_code, reason = "linux only")
+    )]
+    Thumbnail {
+        #[cfg_attr(not(unix), allow(dead_code))]
+        parent: (u64, u64),
+        path: PathBuf,
     },
     Cloud {
         count: u64,
@@ -177,7 +213,8 @@ impl KnownCopy {
             Self::Git(_) => "git",
             Self::EditorBackup { .. } => "editor_backup",
             Self::Sync { .. } => "sync",
-            Self::Trash { .. } => "trash",
+            Self::Trash { .. } | Self::TrashEntry { .. } => "trash",
+            Self::Thumbnail { .. } => "thumbnail",
             Self::Cloud { .. } => "cloud",
             Self::SharedBlocks { .. } => "shared_blocks",
             Self::Snapshots { .. } => "snapshots",
@@ -185,11 +222,13 @@ impl KnownCopy {
     }
 
     /// whether the copy is tied to the target itself: the kinds a check fails on by default. a
-    /// repository erased with its history, snapshots of the volume and the trash are not.
+    /// repository erased with its history, a volume snapshot and being inside the trash are not.
     pub(crate) fn fails(&self) -> bool {
         match self {
             Self::Git(git) => git.fails(),
             Self::EditorBackup { .. }
+            | Self::TrashEntry { .. }
+            | Self::Thumbnail { .. }
             | Self::Sync { .. }
             | Self::Cloud { .. }
             | Self::SharedBlocks { .. } => true,
@@ -199,7 +238,7 @@ impl KnownCopy {
 }
 
 /// the detectors that gave a full answer for a target, for `no copies of known kinds found
-/// (<these>)`. the trash and the snapshots are not detectors of copies tied to the target.
+/// (<these>)`. desktop metadata can only confirm a match at a known location.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Detectors {
     /// no work tree above the target, or git answered for every repository in question.
@@ -319,6 +358,21 @@ pub(crate) fn find(path: &Path, kind: TargetKind, summary: &Summary) -> KnownCop
 }
 
 impl Pass {
+    /// folding two names for one entry avoids a second erase. either name can
+    /// be the one a desktop application recorded.
+    pub(crate) fn with_repeats(_repeats: Vec<(PathBuf, PathBuf)>) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let mut pass = Self::default();
+            for (alias, kept) in _repeats {
+                pass.repeats.entry(kept).or_default().push(absolute(&alias));
+            }
+            pass
+        }
+        #[cfg(not(target_os = "linux"))]
+        Self::default()
+    }
+
     /// looks for the copies of a validated target. a link is erased as a link: nothing is looked
     /// for behind it, and the volume it lives on is not probed.
     pub(crate) fn find(
@@ -355,7 +409,7 @@ impl Pass {
             resolved.real.parent()
         };
         let ancestry = real_dir.map(crate::copies::ancestry).unwrap_or_default();
-        self.add_git(
+        self.git.add_git(
             &resolved,
             kind,
             ancestry.git.as_deref(),
@@ -365,6 +419,10 @@ impl Pass {
         add_sync(ancestry.sync, summary, &resolved, &mut known);
         if let Some(root) = ancestry.trash {
             known.copies.push(KnownCopy::Trash { root });
+        }
+        #[cfg(target_os = "linux")]
+        if facts.volume.os == Os::Linux {
+            self.add_desktop(path, &resolved, facts, &mut known);
         }
         if kind == TargetKind::File
             && let (Some(dir), Some(name)) = (dir, target.file_name())
@@ -404,89 +462,6 @@ fn can_probe(path: &Path, summary: &Summary) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| {
         !meta.file_type().is_symlink() && !crate::entry::is_unsupported_reparse(&meta)
     })
-}
-
-/// the sync folder above the target, and the syncthing folders inside a tree.
-fn add_sync(
-    above: Option<(PathBuf, Provider)>,
-    summary: &Summary,
-    resolved: &Resolved,
-    known: &mut KnownCopies,
-) {
-    let mut roots = Vec::new();
-    if let Some((root, provider)) = above {
-        roots.push(root.clone());
-        known.copies.push(KnownCopy::Sync { root, provider });
-    }
-    for marker in &summary.sync_markers {
-        let root = resolved.walked(marker);
-        if !roots.contains(&root) {
-            roots.push(root.clone());
-            known.copies.push(KnownCopy::Sync {
-                root,
-                provider: Provider::Syncthing,
-            });
-        }
-    }
-    known.ran.sync = true;
-}
-
-/// the target at its real place, as the copies pass names roots: a path inside a repository found
-/// here is relative to the same root the pass found.
-pub(crate) fn real_path(path: &Path, kind: TargetKind) -> PathBuf {
-    Resolved::of(&absolute(path), kind).real
-}
-
-/// a relative path has no ancestors above the current directory, so a sync folder or git root
-/// above it would be missed.
-fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// a target at its real place: the git work tree, sync folder or trash it is in are found from
-/// the real ancestors, so a link or `..` among the ancestors as given cannot hide them, and the
-/// roots are named by their real path. a named file's own name is never followed.
-#[derive(Debug)]
-pub(super) struct Resolved {
-    /// the absolute target as given.
-    lexical: PathBuf,
-    pub(super) real: PathBuf,
-}
-
-impl Resolved {
-    fn of(target: &Path, kind: TargetKind) -> Self {
-        let real = match (kind, target.parent(), target.file_name()) {
-            (TargetKind::Dir, _, _) => real_dir(target),
-            (_, Some(dir), Some(name)) => real_dir(dir).join(name),
-            _ => target.to_path_buf(),
-        };
-        Self {
-            lexical: target.to_path_buf(),
-            real,
-        }
-    }
-
-    /// a path the walk of the target met, moved onto the target's real path.
-    pub(super) fn walked(&self, path: &Path) -> PathBuf {
-        let path = absolute(path);
-        match path.strip_prefix(&self.lexical) {
-            Ok(rest) if rest.as_os_str().is_empty() => self.real.clone(),
-            Ok(rest) => self.real.join(rest),
-            Err(_) => path,
-        }
-    }
-}
-
-/// links resolved on unix. windows `absolute` already removes `..`; its resolved form would be a
-/// `\\?\` path, so a link among the ancestors there is taken as given.
-#[cfg(unix)]
-fn real_dir(dir: &Path) -> PathBuf {
-    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
-}
-
-#[cfg(not(unix))]
-fn real_dir(dir: &Path) -> PathBuf {
-    dir.to_path_buf()
 }
 
 #[cfg(test)]

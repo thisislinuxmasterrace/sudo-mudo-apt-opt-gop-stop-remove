@@ -4,6 +4,7 @@
 mod budget;
 mod copies;
 mod depth;
+mod desktop;
 mod facts;
 
 use super::*;

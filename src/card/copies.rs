@@ -1,7 +1,8 @@
 //! the copies of known kinds in the card, in the depth view and in `still there:` after the erase.
-//! the card gives each kind one line and one action; the depth view gives every copy and every
+//! the card gives each kind one line and at most one action; the depth view gives every copy and every
 //! command. a command is printed, never run.
 
+mod desktop;
 mod details;
 mod entry;
 mod findings;
@@ -21,6 +22,7 @@ use crate::copies::sync::Provider;
 use crate::explain::shell_word;
 use crate::ui::paint::Paint;
 use crate::ui::{count, count_grouped, shown};
+pub(super) use desktop::Covered;
 pub(super) use details::{depth_lines, snapshot_listing};
 use entry::{Action, Entry};
 pub(super) use findings::findings;
@@ -90,8 +92,7 @@ fn detectors_ran(card: &Card<'_>) -> Vec<&'static str> {
     names
 }
 
-/// one entry per kind for the whole run, in the card's order: git, editor backups, sync, cloud,
-/// snapshots. the trash is only in the depth view.
+/// trash entries count here. a target inside a trash folder gets a note only in the depth view.
 fn card_entries(card: &Card<'_>) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
     let mut add = |entry: Entry| {
@@ -110,6 +111,9 @@ fn card_entries(card: &Card<'_>) -> Vec<Entry> {
         add(entry);
     }
     if let Some(entry) = backups_entry(&card.targets, true) {
+        add(entry);
+    }
+    for entry in desktop::Matches::of(&card.targets).card_entries(card.targets.len() > 1) {
         add(entry);
     }
     for target in &card.targets {
@@ -437,7 +441,7 @@ fn snapshots_text(target: &Target<'_>, tool: &str, n: usize) -> String {
 }
 
 /// `still there:` after the erase: the copies tied to the target and the snapshots. a repository
-/// erased with the target and the trash are not listed.
+/// erased with the target and the trash folder containing the target are not listed.
 pub(super) fn still_there(target: &Target<'_>) -> Vec<String> {
     let mut items = Vec::new();
     for copy in target.shown_copies() {
@@ -463,11 +467,16 @@ pub(super) fn still_there(target: &Target<'_>) -> Vec<String> {
                     tool => count(n, &format!("{tool} snapshot"), &format!("{tool} snapshots")),
                 }
             }
-            KnownCopy::Trash { .. } => continue,
+            KnownCopy::Trash { .. }
+            | KnownCopy::TrashEntry { .. }
+            | KnownCopy::Thumbnail { .. } => {
+                continue;
+            }
         };
         if !items.contains(&item) {
             items.push(item);
         }
     }
+    items.extend(desktop::Matches::of(std::slice::from_ref(target)).still_there());
     items
 }

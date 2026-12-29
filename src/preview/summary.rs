@@ -6,6 +6,9 @@ use std::path::PathBuf;
 pub struct Summary {
     /// the root hard-link rule can refuse files otherwise counted by the preview.
     pub coverage_limited: bool,
+    /// the erase may stop before a desktop copy in this tree. per target only.
+    #[cfg(target_os = "linux")]
+    pub(crate) contains_protected: bool,
     pub depth_limited: bool,
     pub files: u64,
     pub dirs: u64,

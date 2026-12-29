@@ -75,6 +75,8 @@ pub enum CopyKind {
     Cloud,
     #[value(name = "shared_blocks")]
     SharedBlocks,
+    Trash,
+    Thumbnail,
     Snapshots,
 }
 
@@ -87,6 +89,8 @@ impl CopyKind {
             Self::Sync => "sync",
             Self::Cloud => "cloud",
             Self::SharedBlocks => "shared_blocks",
+            Self::Trash => "trash",
+            Self::Thumbnail => "thumbnail",
             Self::Snapshots => "snapshots",
         }
     }
@@ -134,15 +138,16 @@ pub struct Check {
     pub null: bool,
 
     /// what makes check exit 5, comma-separated: git, editor_backup, sync, cloud, shared_blocks,
-    /// snapshots
+    /// trash, thumbnail, snapshots
     ///
-    /// this list replaces the defaults. --fail-on snapshots counts only snapshots, which cover
-    /// a volume or subvolume. a failed probe for an unlisted kind does not cause exit 6.
+    /// this list replaces the defaults. trash entries and thumbnails are checked only on linux.
+    /// --fail-on snapshots counts only snapshots, which cover
+    /// a volume, subvolume or dataset. a failed probe for an unlisted kind does not cause exit 6.
     #[arg(
         long,
         value_name = "KINDS",
         value_delimiter = ',',
-        default_value = "git,editor_backup,sync,cloud,shared_blocks",
+        default_value = "git,editor_backup,sync,cloud,shared_blocks,trash,thumbnail",
         hide_possible_values = true,
         help_heading = "what to check"
     )]

@@ -197,13 +197,72 @@ fn devices_and_free_space_have_their_own_simple_targets() {
         "{\"path\":\"/dev/sdx\",\"kind\":\"device\",\"counts\":{\"bytes\":4096},\"result\":null}"
     );
     out.clear();
-    let mut free = Target::free_space(Path::new("/home"), None);
+    let mut free = Target::free_space(Path::new("/home"), None, None, &[]);
     free.result = Some(TargetResult::FreeSpace { written: 7 });
     free.write(&mut out);
     assert_eq!(
         out,
         "{\"path\":\"/home\",\"kind\":\"free_space\",\"free_bytes\":null,\"result\":{\"written\":7}}"
     );
+}
+
+#[test]
+fn free_space_keeps_logical_lengths_and_every_unanswered_probe() {
+    use crate::assessment::not_checked::CouldNotCheck as Gap;
+    let mut out = String::new();
+    let partial = crate::copies::TrashUsage {
+        files: 2,
+        bytes: 42,
+        incomplete: true,
+    };
+    Target::free_space(
+        Path::new("folder"),
+        Some(25),
+        Some(&partial),
+        &[Gap::BtrfsSnapshots, Gap::Trash],
+    )
+    .write(&mut out);
+    let target: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(target["free_bytes"], 25);
+    assert_eq!(
+        target["trash"],
+        serde_json::json!({"files":2,"logical_bytes":42,"incomplete":true})
+    );
+    assert_eq!(
+        target["could_not_check"],
+        serde_json::json!(["btrfs_snapshots", "trash"])
+    );
+}
+
+#[test]
+fn desktop_metadata_identifies_entries_separately_from_being_inside_the_trash() {
+    let root = PathBuf::from("trash");
+    let copies = [
+        KnownCopy::Trash { root: root.clone() },
+        KnownCopy::TrashEntry {
+            parent: (0, 1),
+            root,
+            path: PathBuf::from("old"),
+            date: None,
+        },
+        KnownCopy::Thumbnail {
+            parent: (0, 1),
+            path: PathBuf::from("ab.png"),
+        },
+    ];
+    let expected = [
+        serde_json::json!({"kind":"trash","root":"trash","fails":false}),
+        serde_json::json!({"kind":"trash","root":"trash","path":"old","trashed_on":null,"fails":true}),
+        serde_json::json!({"kind":"thumbnail","path":"ab.png","fails":true}),
+    ];
+    for (copy, expected) in copies.iter().zip(expected) {
+        let mut out = String::new();
+        push_copy(&mut out, copy);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&out).unwrap(),
+            expected
+        );
+    }
 }
 
 #[cfg(unix)]

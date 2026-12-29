@@ -278,11 +278,11 @@ fn an_unknown_kind_is_a_usage_error_with_the_help_of_check() {
     crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     write_file(&root, "a.txt");
-    let out = check(&root, &["--fail-on", "git,trash", "a.txt"]);
+    let out = check(&root, &["--fail-on", "git,unknown", "a.txt"]);
     assert_exit(&out, 2);
     let text = stderr(&out);
     assert!(
-        text.starts_with("error: invalid value 'trash' for '--fail-on <KINDS>'"),
+        text.starts_with("error: invalid value 'unknown' for '--fail-on <KINDS>'"),
         "{text}"
     );
     assert!(

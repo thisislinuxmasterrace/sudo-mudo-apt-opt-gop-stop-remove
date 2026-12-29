@@ -48,6 +48,10 @@ pub(crate) enum CouldNotCheck {
         allow(dead_code, reason = "read on linux only")
     )]
     SharedBlocks,
+    /// the desktop check could not read or confirm all the relevant metadata.
+    Trash,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "linux only"))]
+    Thumbnail,
 }
 
 impl CouldNotCheck {
@@ -63,6 +67,8 @@ impl CouldNotCheck {
             Self::GitHistoryShallow => "git_history_shallow",
             Self::Cloud => "cloud",
             Self::SharedBlocks => "shared_blocks",
+            Self::Trash => "trash",
+            Self::Thumbnail => "thumbnail",
         }
     }
 
@@ -78,6 +84,8 @@ impl CouldNotCheck {
             Self::GitHistoryShallow => "git history (shallow clone)",
             Self::Cloud => "cloud placeholders (windows may hide their attributes)",
             Self::SharedBlocks => "shared blocks (could not read)",
+            Self::Trash => "trash (incomplete search)",
+            Self::Thumbnail => "thumbnails (incomplete search)",
         }
     }
 }

@@ -18,6 +18,9 @@ use crate::ui::{count, shown, shown_str};
 const NEVER_CHECKED: [&str; 9] = [
     "renames and unreachable objects in git",
     "editor history elsewhere",
+    #[cfg(target_os = "linux")]
+    "other thumbnails and application caches",
+    #[cfg(not(target_os = "linux"))]
     "application caches and thumbnails",
     "desktop search indexes",
     "sudo's log and shell history (the names you typed)",

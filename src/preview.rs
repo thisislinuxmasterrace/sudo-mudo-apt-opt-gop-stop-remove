@@ -21,7 +21,7 @@ type DataId = crate::platform::windows::FileId;
 /// state shared by the walks of one `summarize` call.
 struct Walk<'a> {
     recursive: bool,
-    refuse_hard_links: bool,
+    enforce_root_rules: bool,
     excludes: &'a [String],
     /// data already counted, so hard links add their size once, also across paths.
     seen: HashSet<DataId>,
@@ -60,7 +60,7 @@ fn summarize_paths(
     let mut mounts = erase::MountScan::default();
     let mut walk = Walk {
         recursive,
-        refuse_hard_links: erase::running_as_root() && !allow_protected,
+        enforce_root_rules: erase::running_as_root() && !allow_protected,
         excludes,
         seen: HashSet::new(),
         names: HashMap::new(),
@@ -140,8 +140,8 @@ fn add(
     // the spinner's count grows only here, so a check that hangs shows a count that stays.
     crate::progress::counted();
 
-    // refuse_hard_links is unix-only (root): on windows the link count is not read for it.
-    if walk.refuse_hard_links && meta.is_file() && erase::link_count(path, &meta) > 1 {
+    // enforce_root_rules is unix-only (root): on windows the link count is not read for it.
+    if walk.enforce_root_rules && meta.is_file() && erase::link_count(path, &meta) > 1 {
         summary.coverage_limited = true;
     }
     let file_type = meta.file_type();
@@ -156,6 +156,10 @@ fn add(
         }
     } else if file_type.is_dir() {
         summary.dirs += 1;
+        #[cfg(target_os = "linux")]
+        if walk.enforce_root_rules && !summary.contains_protected {
+            summary.contains_protected = crate::safety::unix::protected_directory(&meta);
+        }
         if walk.recursive && add_children(walk, summary, path, &meta, rel, mounts) {
             summary.kept_dirs += 1;
         }

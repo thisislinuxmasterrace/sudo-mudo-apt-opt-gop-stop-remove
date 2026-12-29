@@ -226,7 +226,14 @@ fn a_failed_restore_names_the_file_even_when_a_parent_alias_is_gone() {
         fs::write(taken, b"late").unwrap();
     });
     let err = crate::fault::with_failure("write", 1, libc::EIO, || {
-        super::erase_selected(&shown, &selected, &options(), &[], None)
+        super::erase_selected(
+            &shown,
+            &selected,
+            &options(),
+            &[],
+            None,
+            &super::Removals::default(),
+        )
     })
     .unwrap_err();
     let text = err.to_string();

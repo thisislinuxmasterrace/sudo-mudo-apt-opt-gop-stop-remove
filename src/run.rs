@@ -144,10 +144,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         selected
     };
     #[cfg(unix)]
-    let (kept, selected) = {
+    let (kept, selected, repeats) = {
         let folded = nested::fold(paths.to_vec(), selected, &cli.exclude);
         folded.print_notes();
-        (folded.paths, folded.selected)
+        (folded.paths, folded.selected, folded.repeats)
     };
     #[cfg(unix)]
     let paths: &[PathBuf] = &kept;
@@ -168,12 +168,20 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     probes.join();
     #[cfg(target_os = "linux")]
     let report_cache = crate::storage::mountinfo::cache_reports();
+    #[cfg(unix)]
+    let real = selected.iter().map(erase::Selected::real);
+    #[cfg(not(unix))]
+    let real = paths.iter().map(PathBuf::as_path);
+    #[cfg(not(unix))]
+    let repeats = Vec::new();
     let card = Card::build(
         paths,
         &parts,
         &cli.exclude,
         cli.dry_run && cli.log.is_some(),
-    );
+        repeats,
+    )
+    .for_erase(real);
     drop(checking);
     // the log's target records repeat the document's targets, from the same reports as the card.
     let planned = if cli.json || (cli.log.is_some() && !cli.dry_run) {
@@ -251,6 +259,8 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     };
     // one bar for every target of the run; the result takes its place.
     let bar = crate::progress::start(Work::Erase, Some(card.bytes()), opts.quiet, cli.verbose);
+    #[cfg(unix)]
+    let removals = card.watch_copies(&selected);
     let outcome = Targets {
         paths,
         cli,
@@ -259,9 +269,13 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         log: log_file.as_deref(),
         #[cfg(unix)]
         selected: &selected,
+        #[cfg(unix)]
+        removals: &removals,
     }
     .erase();
     let elapsed = bar.finish();
+    #[cfg(unix)]
+    let card = card.after_erase(&removals);
     conclude(&card, &outcome, elapsed, cli)
 }
 
@@ -292,7 +306,7 @@ fn conclude(card: &Card<'_>, outcome: &Outcome, elapsed: Duration, cli: &Cli) ->
                 &outcome.tally,
                 erase::disk_error_seen(),
             ));
-            leftovers(card, cli.quiet && cli.yes);
+            leftovers(card, cli.quiet && cli.yes, true);
             ExitCode::from(EXIT_INCOMPLETE)
         }
         End::Finished { failed: false } => {
@@ -306,7 +320,7 @@ fn conclude(card: &Card<'_>, outcome: &Outcome, elapsed: Duration, cli: &Cli) ->
                 }
                 print_lines(Stream::Stderr, &lines);
             }
-            leftovers(card, cli.quiet && cli.yes);
+            leftovers(card, cli.quiet && cli.yes, false);
             ExitCode::from(EXIT_DONE)
         }
     }

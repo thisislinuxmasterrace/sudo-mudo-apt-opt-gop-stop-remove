@@ -2,6 +2,14 @@
 
 use std::path::Path;
 
+#[cfg(unix)]
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    ffi::{OsStr, OsString},
+    path::PathBuf,
+};
+
 use crate::log::Log;
 
 /// bounds recursive stack and descriptor use; deeper entries stay untouched.
@@ -19,6 +27,51 @@ pub(crate) fn check_depth(rel: &Path) -> std::io::Result<()> {
 #[cfg(unix)]
 use super::mount::MountTable;
 
+#[cfg(unix)]
+type DirectoryId = (u64, u64);
+
+/// the same name can be reached through a bind mount. use the directory
+/// and the name within it, so another hard link does not count as a removal.
+#[cfg(unix)]
+#[derive(Default)]
+pub(crate) struct Removals {
+    names: HashMap<DirectoryId, HashMap<OsString, Cell<bool>>>,
+    parents: HashMap<PathBuf, DirectoryId>,
+}
+
+#[cfg(unix)]
+impl Removals {
+    pub(crate) fn watch(&mut self, parent: DirectoryId, path: &Path) {
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+            self.parents.insert(dir.to_path_buf(), parent);
+            self.names
+                .entry(parent)
+                .or_default()
+                .insert(name.to_owned(), Cell::new(false));
+        }
+    }
+
+    #[allow(clippy::unnecessary_cast)]
+    pub(super) fn record(&self, parent: &nix::sys::stat::FileStat, name: &OsStr) {
+        let key = (parent.st_dev as u64, parent.st_ino as u64);
+        if let Some(removed) = self.names.get(&key).and_then(|names| names.get(name)) {
+            removed.set(true);
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    pub(crate) fn removed(&self, path: &Path) -> Option<bool> {
+        let parent = self.parents.get(path.parent()?)?;
+        self.names
+            .get(parent)?
+            .get(path.file_name()?)
+            .map(Cell::get)
+    }
+}
+
 /// where an entry sits in a walk: `rel` is its path from the command-line argument (empty for the
 /// argument itself), `excludes` are the `--exclude` patterns, and `log` is the `--log` file, if any.
 /// on unix `mounts` is the mount table read for this argument.
@@ -31,6 +84,10 @@ pub(super) struct Walk<'a> {
     pub(super) mounts: &'a MountTable,
     #[cfg(unix)]
     pub(super) tree_links: &'a super::tree_links::TreeLinks,
+    #[cfg(unix)]
+    pub(super) removals: &'a Removals,
+    #[cfg(unix)]
+    pub(super) parent: &'a nix::sys::stat::FileStat,
 }
 
 /// true when `rel`, the path of an entry from its command-line argument, matches an `--exclude`

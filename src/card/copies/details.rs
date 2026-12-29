@@ -3,7 +3,8 @@
 
 use super::entry::{Action, Entry};
 use super::{
-    cloud_text, git_card, in_repository, shared_text, staged_only, sync_entry, written_like,
+    cloud_text, desktop, git_card, in_repository, shared_text, staged_only, sync_entry,
+    written_like,
 };
 use crate::assessment::known_copies::{GitCopy, GitScope, KnownCopy};
 use crate::assessment::target::TargetVolume;
@@ -51,6 +52,8 @@ pub(in crate::card) fn depth_lines(target: &Target<'_>, indent: usize) -> Vec<Li
                 whole(shown(root)),
                 words("; other trash folders may hold more copies"),
             ]),
+            KnownCopy::TrashEntry { path, date, .. } => desktop::trash(path, date.as_deref()),
+            KnownCopy::Thumbnail { path, .. } => desktop::thumbnail(path),
             KnownCopy::Cloud { count, state } => {
                 Entry::new(vec![words(cloud_text(*count, *state))])
             }

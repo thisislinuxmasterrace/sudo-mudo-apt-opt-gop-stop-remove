@@ -71,9 +71,7 @@ fn protected() -> &'static Protected {
     })
 }
 
-/// refuses a directory that is one of the protected roots or homes. `erase` adds the roots and
-/// homes that only erasing protects.
-fn refuse_protected_identity(entry: &FileStat, allow: bool, erase: bool) -> io::Result<()> {
+fn protected_entries(erase: bool) -> impl Iterator<Item = &'static FileStat> {
     let Protected {
         subtree,
         exact,
@@ -81,19 +79,27 @@ fn refuse_protected_identity(entry: &FileStat, allow: bool, erase: bool) -> io::
         erase_exact,
         homes,
     } = protected();
-    if !allow
-        && subtree
+    subtree.iter().chain(exact).chain(
+        erase_subtree
             .iter()
-            .chain(exact)
-            .chain(
-                erase_subtree
-                    .iter()
-                    .chain(erase_exact)
-                    .chain(homes)
-                    .filter(|_| erase),
-            )
-            .any(|root| same(entry, root))
-    {
+            .chain(erase_exact)
+            .chain(homes)
+            .filter(move |_| erase),
+    )
+}
+
+/// the preview may count a copy below a protected directory that the
+/// erase will refuse to enter. that copy still needs a warning.
+#[cfg(target_os = "linux")]
+pub(crate) fn protected_directory(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    protected_entries(true).any(|root| meta.dev() == root.st_dev && meta.ino() == root.st_ino)
+}
+
+/// refuses a directory that is one of the protected roots or homes. `erase` adds the roots and
+/// homes that only erasing protects.
+fn refuse_protected_identity(entry: &FileStat, allow: bool, erase: bool) -> io::Result<()> {
+    if !allow && protected_entries(erase).any(|root| same(entry, root)) {
         return Err(protected_refusal());
     }
     Ok(())

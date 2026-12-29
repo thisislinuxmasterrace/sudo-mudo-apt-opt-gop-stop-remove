@@ -104,6 +104,8 @@ impl Check<'_, '_> {
                     | CouldNotCheck::ZfsSnapshots => &["snapshots"],
                     CouldNotCheck::SharedBlocks => &["shared_blocks"],
                     CouldNotCheck::Cloud => &["cloud"],
+                    CouldNotCheck::Trash => &["trash"],
+                    CouldNotCheck::Thumbnail => &["thumbnail"],
                 };
                 if kinds.iter().any(|kind| self.fail_on.contains(kind)) && !could.contains(item) {
                     could.push(*item);
@@ -205,7 +207,15 @@ impl Check<'_, '_> {
     /// what the result line speaks of. a copy of a kind left out of `--fail-on` is still listed
     /// above it, so then the line names only the kinds the run fails on.
     fn kinds(&self) -> &'static str {
-        let every = ["git", "editor_backup", "sync", "cloud", "shared_blocks"];
+        let every = [
+            "git",
+            "editor_backup",
+            "sync",
+            "cloud",
+            "shared_blocks",
+            "trash",
+            "thumbnail",
+        ];
         if every.iter().all(|kind| self.fail_on.contains(kind)) {
             "known kinds"
         } else {

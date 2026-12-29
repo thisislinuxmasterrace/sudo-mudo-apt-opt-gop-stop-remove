@@ -151,7 +151,9 @@ fn check_is_a_mode_with_its_own_options_and_kinds() {
             CopyKind::EditorBackup,
             CopyKind::Sync,
             CopyKind::Cloud,
-            CopyKind::SharedBlocks
+            CopyKind::SharedBlocks,
+            CopyKind::Trash,
+            CopyKind::Thumbnail,
         ]
     );
     let named = parse(&["check", "--fail-on", "snapshots,editor_backup", "-r", "a"]).unwrap();
@@ -164,7 +166,8 @@ fn check_is_a_mode_with_its_own_options_and_kinds() {
     // the list replaces the paths, and the kinds are the json names only.
     assert!(parse(&["check", "--files-from", "-"]).is_ok());
     assert!(parse(&["check"]).is_err());
-    assert!(parse(&["check", "--fail-on", "trash", "a"]).is_err());
+    assert!(parse(&["check", "--fail-on", "trash,thumbnail", "a"]).is_ok());
+    assert!(parse(&["check", "--fail-on", "unknown", "a"]).is_err());
     assert!(parse(&["check", "--fail-on", "editor-backup", "a"]).is_err());
     // written as a path or after `--`, it is a file to erase.
     for list in [&["--", "check"][..], &["./check"], &["a", "check"]] {

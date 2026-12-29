@@ -192,7 +192,7 @@ fn named_reparse_points_keep_their_kind_without_copy_or_volume_probes() {
         return;
     };
     let parts = preview::summarize_for_check(&paths, &[]);
-    let card = Card::build(&paths, &parts, &[], false).for_check();
+    let card = Card::build(&paths, &parts, &[], false, Vec::new()).for_check();
     assert!(matches!(
         card.check(&["git", "editor_backup", "sync"]).ending(),
         Ending::NotFullyChecked(_)
@@ -235,7 +235,7 @@ fn a_reparse_point_in_place_of_a_walked_directory_hides_its_old_backups() {
     let Some(_replacement) = Fixture::new(dir, true).unwrap() else {
         return;
     };
-    let card = Card::build(&paths, &parts, &[], false).for_check();
+    let card = Card::build(&paths, &parts, &[], false, Vec::new()).for_check();
     assert!(card.targets[0].copies.copies.is_empty());
     assert!(!card.targets[0].copies.ran.editor_backups);
     assert!(matches!(

@@ -20,6 +20,8 @@ pub(super) struct Targets<'a> {
     pub(super) log: Option<&'a log::Log>,
     #[cfg(unix)]
     pub(super) selected: &'a [erase::Selected],
+    #[cfg(unix)]
+    pub(super) removals: &'a erase::Removals,
 }
 
 /// how the erase of the targets ended.
@@ -87,6 +89,7 @@ impl Targets<'_> {
                 self.opts,
                 &self.cli.exclude,
                 self.log,
+                self.removals,
             );
             #[cfg(not(unix))]
             let result = erase::erase_path(path, self.opts, &self.cli.exclude, self.log);

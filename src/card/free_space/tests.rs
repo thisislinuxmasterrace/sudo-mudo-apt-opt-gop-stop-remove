@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::assessment::known_copies::SnapshotScope;
-use crate::assessment::not_checked::CouldNotCheck;
 use crate::assessment::target::{Os, TargetVolume};
 use crate::storage::{Encryption, Layers, Medium};
 use crate::ui::stream::{ColorChoice, Env, Output};
@@ -26,6 +25,7 @@ fn card(volume: TargetVolume) -> FreeSpace {
         source: Some("/dev/sda2".to_owned()),
         verdict: verdict::decide_fill(&facts),
         snapshots: KnownCopies::default(),
+        trash: TrashUsage::default(),
         not_checked: not_checked::for_free_space(facts.volume.os),
         trim: None,
         facts,
@@ -176,6 +176,69 @@ fn snapshots_are_a_fact_and_an_unanswered_count_is_not_checked() {
         held_by_snapshots("vss", 1),
         "1 shadow copy holds blocks that are not free space"
     );
+}
+
+#[test]
+fn trash_reports_file_sizes_without_changing_free_space() {
+    let mut card = card(linux(Medium::Rotational));
+    let free = card.free();
+    let question = card.question().text;
+    card.trash = TrashUsage {
+        files: 2,
+        bytes: 3 << 20,
+        incomplete: false,
+    };
+    assert_eq!(card.trash().unwrap().bytes, 3 << 20);
+    assert!(card.gaps().is_empty());
+    for view in [text(&card.lines()), text(&card.depth())] {
+        let fact = "- trash on this volume: 2 top-level files, 3.0 mib in file sizes. the fill skips them\n";
+        assert!(view.contains(fact), "{view}");
+    }
+    assert_eq!(card.free(), free);
+    assert_eq!(card.question().text, question);
+}
+
+#[test]
+fn no_trash_matches_make_no_claim_even_when_the_probe_fails() {
+    let mut card = card(linux(Medium::Rotational));
+    assert!(card.trash().is_none());
+    for view in [text(&card.lines()), text(&card.depth())] {
+        assert!(!view.contains("trash"), "{view}");
+    }
+
+    card.trash.incomplete = true;
+    assert!(card.trash().unwrap().incomplete);
+    let gap = format!("not checked: {}", CouldNotCheck::Trash.text());
+    for view in [text(&card.lines()), text(&card.depth())] {
+        assert!(!view.contains("trash on this volume"), "{view}");
+        assert!(view.contains(&gap), "{view}");
+    }
+}
+
+#[test]
+fn an_incomplete_trash_count_keeps_zero_length_files_and_other_gaps() {
+    let mut card = card(TargetVolume {
+        filesystem: Some("btrfs".to_owned()),
+        ..linux(Medium::Rotational)
+    });
+    card.snapshots
+        .could_not_check
+        .push(CouldNotCheck::BtrfsSnapshots);
+    card.trash = TrashUsage {
+        files: 1,
+        bytes: 0,
+        incomplete: true,
+    };
+    for view in [text(&card.lines()), text(&card.depth())] {
+        let fact = "trash on this volume (incomplete count): 1 top-level file of 0 bytes. the fill skips it\n";
+        assert!(view.contains(fact), "{view}");
+        let (_, gaps) = view.split_once("not checked: ").unwrap();
+        assert!(
+            gaps.contains(CouldNotCheck::BtrfsSnapshots.text()),
+            "{view}"
+        );
+        assert!(gaps.contains(CouldNotCheck::Trash.text()), "{view}");
+    }
 }
 
 #[test]

@@ -17,7 +17,8 @@ pub(super) fn add(path: &Path, facts: &TargetFacts, known: &mut KnownCopies) {
     if volume.lower.is_some()
         && volume.filesystem.as_deref() == Some("btrfs")
         && !volume.mount.as_ref().is_some_and(|point| {
-            facts.kind == super::TargetKind::Dir && super::real_dir(path) == *point
+            facts.kind == super::TargetKind::Dir
+                && std::fs::canonicalize(path).is_ok_and(|dir| dir == *point)
         })
     {
         known.could_not(CouldNotCheck::BtrfsSnapshots);

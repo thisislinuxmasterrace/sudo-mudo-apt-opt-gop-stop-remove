@@ -6,10 +6,21 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "linux")]
+pub(crate) mod desktop;
 pub(crate) mod git;
 pub(crate) mod sync;
 
 use sync::Provider;
+
+/// top-level regular names in this user's trash on the selected volume.
+/// bytes are file lengths, never an estimate of space that deletion would free.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TrashUsage {
+    pub(crate) files: u64,
+    pub(crate) bytes: u64,
+    pub(crate) incomplete: bool,
+}
 
 /// how many ancestors of a path are looked at.
 const MAX_DEPTH: usize = 64;

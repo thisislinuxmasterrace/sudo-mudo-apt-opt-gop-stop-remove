@@ -96,7 +96,7 @@ from the top:
    ```
 
    other rows name compressed files, or the fscrypt folder, luks container or (on windows) bitlocker virtual disk that holds the target.
-3. **copies of known kinds**: other places the same data may still exist, of the kinds the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders and snapshots. each kind gets one `→` suggestion. mudo never adds copies to the erase. an editor backup inside a selected tree goes with the tree unless excluded. to include the backup in the example, cancel the first prompt and run the suggested command from `/home/ann`. if you already erased the file, name just the backup. when nothing is found, the line says `no copies of known kinds found (git, editor backups, sync)`, naming the checks that gave a full answer, and adds `git: could not check (...)` when git gave none. finding none does not prove there are no other copies. every kind is described in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
+3. **copies of known kinds**: other places the same data may still exist, of the kinds the tool knows how to look for: git, editor backups, sync folders, cloud placeholders, shared blocks, snapshots and [linux trash entries and thumbnails](check.md#linux-trash-and-thumbnails). a `→` marks a suggested action. mudo never adds copies to the erase. an editor backup inside a selected tree goes with the tree unless excluded. to include the backup in the example, cancel the first prompt and run the suggested command from `/home/ann`. if you already erased the file, name just the backup. when nothing is found, the line says `no copies of known kinds found (git, editor backups, sync)`, naming the checks that gave a full answer, and adds `git: could not check (...)` when git gave none. finding none does not prove there are no other copies. every kind is described in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
 4. **the verdict line**: whether overwriting the file writes over the old physical blocks on this storage. a filesystem that writes in place puts the new bytes into the same disk blocks as the old ones. copy-on-write filesystems and ssds put them elsewhere, and the old blocks survive until they happen to be reused ([by kind of storage](guarantees-and-limits.md#by-kind-of-storage)). the glyph tells you how to read the line:
 
    | glyph | example | meaning |
@@ -108,7 +108,7 @@ from the top:
    the card shows one verdict, the worst of the run; a link or a dataless macos file has no local contents to overwrite, so its verdict comes last. on windows, opening a plain offline file can download data before the overwrite. with several targets it adds how many paths that verdict covers and how many other verdicts there are: `... (2 paths), and 1 more (? lists them)`. no verdict ever says the data is gone. every verdict, including the ones for a link and a cloud placeholder, and what to do about it: [the verdict line](guarantees-and-limits.md#the-verdict-line).
 5. **not checked**: two to four places this run did not or could not look at, with the checks that gave no answer first (`git (no answer)`). the details list every one, including places no run ever looks at. the order is in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
 6. **the question**: the action and its size. it says `anyway` here because copies were found. see [confirmation](#confirmation).
-7. **the result**: the question again in the past tense, then `still there:` with copies to check. a sync folder and a placeholder can refer to the same online file. mudo cannot confirm what the provider kept. other results:
+7. **the result**: the question again in the past tense, then `still there:` with copies to check. after a failure with linux trash or thumbnail matches, `copies to check (original paths):` gives their locations before the erase. check the error for a new name if restoration failed. a sync folder and a placeholder can refer to the same online file. mudo cannot confirm what the provider kept. other results:
    - a tree: `erased 1 directory (1,291 entries, 2.3 gib) in 11 s`.
    - when `--exclude` kept directories, entries are counted instead: `erased 3 of 4 entries; 1 directory kept because of --exclude`.
    - when some entries failed: `not finished:` and the counts, such as `not finished: erased 0 of 2 entries; kept 1 entry and the directory that holds it`.
@@ -138,8 +138,8 @@ the card is kept short so that it and the question fit on an 80 by 24 terminal. 
     → earlier versions may remain. preview a free-space fill from a folder on this volume:
       sudo mudo apt opt gop stop remove free-space -n .
     not checked: other clones and forks; earlier versions in free space; backup tools; swap;
-      renames and unreachable objects in git; editor history elsewhere; application caches and
-      thumbnails; desktop search indexes; sudo's log and shell history (the names you typed);
+      renames and unreachable objects in git; editor history elsewhere; other thumbnails and
+      application caches; desktop search indexes; sudo's log and shell history (the names you typed);
       attachments in mail and chat; the filesystem journal; the page cache; hibernation
 
     swap: memory, an open file's contents included, may be paged out to /swap.img (a file),
@@ -166,6 +166,7 @@ mudo checks every named path first. a [refusal at this stage](safety.md) stops t
 then every erase, with or without `-y`, `-n` or `--json`, gathers what the card needs. all of it is read-only:
 
 - it counts each tree.
+- on linux it looks for [trash entries and thumbnails](check.md#linux-trash-and-thumbnails) for each target left after it combines nested paths. when you give several names for one entry, the preview checks those names too. to check the files in a directory, run `check` on their individual paths before you erase it. a match identifies a path, even if the contents have changed.
 - for a target inside a git work tree, it asks git about the index, the history and the fetched remote branches, for up to five seconds per repository and fifteen seconds for all repositories of the run. on unix, git runs as the user who ran sudo.
 - once per volume, it reads the snapshots and the volume encryption: `tmutil` and `diskutil` on macos, one powershell query on windows, `btrfs` or `zfs` on a linux subvolume or dataset. each has a [time limit](reference.md#time-limits) of a few seconds, and gets paths as arguments, never through a shell.
 
@@ -211,7 +212,7 @@ the confirmation question is the last line of the card. it names the action and 
 - anything else prints `nothing was erased` and ends the run with exit code 3.
 - end of input (ctrl+d) prints `nothing was erased (no answer)`, also exit code 3.
 
-when a copy tied to a target was found (a git index or history, an editor backup, a sync folder, cloud placeholders), the question says `anyway`: `erase 1 file (312 bytes) anyway? [y/N/?]`. snapshots, the verdict and checks that gave no answer never add it: on macos and windows almost every run would say `anyway`, and the word would stop meaning anything.
+when a copy tied to a target was found (git, editor backups, sync folders, cloud placeholders, shared blocks, matching trash entries or thumbnails), the question says `anyway`: `erase 1 file (312 bytes) anyway? [y/N/?]`. snapshots, the verdict and checks that gave no answer never add it: on macos and windows almost every run would say `anyway`, and the word would stop meaning anything.
 
 the question is asked only when stdin and stderr are both terminals. an answer is never read from a pipe, and a question is never asked where nobody sees it (`2>/dev/null`). otherwise a run without `-y` or `-n` stops before it looks at the paths, with exit code 2:
 

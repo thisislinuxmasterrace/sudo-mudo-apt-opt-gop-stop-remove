@@ -60,7 +60,6 @@ mod ui;
 mod verify;
 mod wipe;
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -183,14 +182,7 @@ fn run_paths(cli: cli::Cli, placeholders_visible: bool) -> ExitCode {
     // other spellings (`a/../a.txt`) and paths inside a directory target are folded on unix once
     // the targets are opened (`run::nested`); on windows their second erase fails with NotFound
     // (exit 4), and the data is not lost, the first erase already removed it.
-    let mut seen = HashSet::new();
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for path in &given {
-        let path = normalize(path);
-        if seen.insert(path.clone()) {
-            paths.push(path);
-        }
-    }
+    let paths = paths::unique(&given);
 
     if let Some(kinds) = &cli.check {
         if paths.is_empty() {

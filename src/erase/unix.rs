@@ -48,7 +48,14 @@ pub fn erase_path(
     log: Option<&Log>,
 ) -> io::Result<bool> {
     let selected = Selected::open(path)?;
-    erase_selected(path, &selected, opts, excludes, log)
+    erase_selected(
+        path,
+        &selected,
+        opts,
+        excludes,
+        log,
+        &super::Removals::default(),
+    )
 }
 
 pub fn erase_selected(
@@ -57,6 +64,7 @@ pub fn erase_selected(
     opts: &Options,
     excludes: &[String],
     log: Option<&Log>,
+    removals: &super::Removals,
 ) -> io::Result<bool> {
     let Selected { dir, entry, st, .. } = selected;
     let current_real = selected
@@ -101,6 +109,8 @@ pub fn erase_selected(
         log,
         mounts: &mounts,
         tree_links: &tree_links,
+        removals,
+        parent: &parent_st,
     };
     erase_object(dir, entry.as_c_str(), st, path, real, walk, opts)
 }
@@ -135,6 +145,10 @@ fn erase_object(
     // checked before each object, so nothing new is started after a signal.
     let handled =
         check_interrupted().and_then(|()| erase_entry(parent, name, st, shown, real, walk, opts));
+    if matches!(handled, Ok(Handled::Erased | Handled::NameOnly)) {
+        walk.removals
+            .record(walk.parent, OsStr::from_bytes(name.to_bytes()));
+    }
     if matches!(handled, Ok(Handled::NameOnly)) {
         log_object(
             walk.log,
@@ -308,10 +322,8 @@ fn erase_contents(
         }
         let child = Walk {
             rel: &entry_rel,
-            excludes: walk.excludes,
-            log: walk.log,
-            mounts: walk.mounts,
-            tree_links: walk.tree_links,
+            parent: dir_st,
+            ..walk
         };
         let result = match fstatat(dir, name.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW) {
             Ok(st) => match is_boundary(&st, dir_st, &entry_real, walk.mounts) {

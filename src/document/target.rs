@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use crate::assessment::known_copies::{GitCopy, GitScope, KnownCopies, KnownCopy};
+use crate::assessment::not_checked::CouldNotCheck;
 use crate::assessment::report::TargetReport;
 use crate::assessment::target::{TargetFacts, TargetKind};
 use crate::json;
@@ -125,13 +126,32 @@ impl Target {
     }
 
     /// the directory whose volume a free-space erase fills, with the free bytes it measured.
-    pub(crate) fn free_space(path: &Path, free_bytes: Option<u64>) -> Self {
+    pub(crate) fn free_space(
+        path: &Path,
+        free_bytes: Option<u64>,
+        trash: Option<&crate::copies::TrashUsage>,
+        gaps: &[CouldNotCheck],
+    ) -> Self {
         let mut out = String::new();
         json::push_path_fields(&mut out, path);
         out.push_str(",\"kind\":\"free_space\",\"free_bytes\":");
         match free_bytes {
             Some(bytes) => json::push_u64(&mut out, bytes),
             None => out.push_str("null"),
+        }
+        if let Some(trash) = trash {
+            out.push_str(",\"trash\":{");
+            push_counts(
+                &mut out,
+                &[("files", trash.files), ("logical_bytes", trash.bytes)],
+            );
+            out.push_str(",\"incomplete\":");
+            out.push_str(json::bool_str(trash.incomplete));
+            out.push('}');
+        }
+        if !gaps.is_empty() {
+            out.push_str(",\"could_not_check\":");
+            push_codes(&mut out, gaps.iter().map(|gap| gap.code()));
         }
         Self {
             fields: out,
@@ -338,7 +358,7 @@ fn push_copy_failing(out: &mut String, copy: &KnownCopy, fails: bool) {
     json::push_str(out, copy.kind());
     match copy {
         KnownCopy::Git(git) => push_git(out, git),
-        KnownCopy::EditorBackup { path } => {
+        KnownCopy::EditorBackup { path } | KnownCopy::Thumbnail { path, .. } => {
             out.push(',');
             json::push_path_fields(out, path);
         }
@@ -351,6 +371,16 @@ fn push_copy_failing(out: &mut String, copy: &KnownCopy, fails: bool) {
         KnownCopy::Trash { root } => {
             out.push(',');
             json::push_named_path(out, "root", root);
+        }
+        KnownCopy::TrashEntry {
+            root, path, date, ..
+        } => {
+            out.push(',');
+            json::push_named_path(out, "root", root);
+            out.push(',');
+            json::push_path_fields(out, path);
+            out.push(',');
+            push_optional(out, "trashed_on", date.as_deref());
         }
         KnownCopy::Cloud { count, state } => {
             out.push(',');

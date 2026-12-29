@@ -119,9 +119,9 @@ see the [reference](reference.md#json-document) for every field.
 
 ## copies of known kinds
 
-copies of known kinds are other places the same data may still exist, which the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders, blocks shared with another file, snapshots and the trash. finding a copy never adds it to the erase. a copy already inside a selected tree can be erased with that tree. finding none does not prove there are no other copies.
+copies of known kinds are other places the same data may still exist, which the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders, blocks shared with another file, snapshots, trash entries and thumbnails. finding a copy never adds it to the erase. a copy already inside a selected tree can be erased with that tree. finding none does not prove there are no other copies.
 
-the card before an erase names the copies it found next to each target, with one suggested action each; `-v` and `?` give every copy and every command.
+the card before an erase names the copies it found next to each target, with up to one suggestion per kind. `-v` and `?` give the individual paths and commands.
 
 | kind | what the card says | the question says `anyway` |
 | --- | --- | --- |
@@ -131,7 +131,9 @@ the card before an erase names the copies it found next to each target, with one
 | cloud | placeholders with no local data (macos), cloud placeholders that are refused, or files offline or recalled on access (windows) | yes |
 | shared blocks | linux on xfs and ocfs2 reports shared blocks, for example after `cp --reflink`. mudo cannot name the other file or tell you which bytes match. check copies and backups separately. the other file can be in the same erase | yes |
 | snapshots | the btrfs subvolume, zfs dataset, apfs volume or windows drive count | no |
-| trash | only in the details: the target is inside a trash folder | no |
+| [trash entry](check.md#linux-trash-and-thumbnails) | linux found a file or directory in the trash with this original path. the date comes from its trash record | yes |
+| [thumbnail](check.md#linux-trash-and-thumbnails) | linux found a cached preview for this path. the file at the path may have changed since then | yes |
+| inside a trash folder | only in the details and json | no |
 
 the verdict, snapshots and checks that gave no answer never make the question say `anyway`: on macos and windows almost every run would.
 
@@ -144,7 +146,7 @@ the verdict, snapshots and checks that gave no answer never make the question sa
 3. what a finding implies: other clones and forks of a repository, other devices of a sync account, earlier versions in free space when the overwrite may reach the current blocks.
 4. backup tools and swap, the trash or the recycle bin.
 
-the details list every one, and the places no run ever looks at: renames and unreachable objects in git, editor history elsewhere, application caches and thumbnails, desktop search indexes, sudo's log and shell history (the names you typed: see [file names in logs and shell history](usage.md#file-names-in-logs-and-shell-history) for a way to keep a name off the command line), attachments in mail and chat, the filesystem journal, the page cache and hibernation.
+the details list every one, and the places no run ever looks at: renames and unreachable objects in git, editor history elsewhere, application caches and thumbnails outside the [linux search](check.md#linux-trash-and-thumbnails), desktop search indexes, sudo's log and shell history (the names you typed: see [file names in logs and shell history](usage.md#file-names-in-logs-and-shell-history) for a way to keep a name off the command line), attachments in mail and chat, the filesystem journal, the page cache and hibernation.
 
 for example, [VS Code local history](https://code.visualstudio.com/updates/v1_66#_local-history) can keep the full contents of a file each time you save it. for local files, check `User/History` in the editor's user data folder.
 

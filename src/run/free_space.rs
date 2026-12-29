@@ -32,7 +32,15 @@ pub fn run_free_space(dir: &Path, cli: &Cli, opts: &erase::Options) -> ExitCode 
     let card = FreeSpace::build(dir, &filled, &selected, cli.dry_run && cli.log.is_some());
     drop(checking);
     let free = card.free();
-    document::set_targets(vec![document::Target::free_space(dir, free)], None);
+    document::set_targets(
+        vec![document::Target::free_space(
+            dir,
+            free,
+            card.trash(),
+            &card.gaps(),
+        )],
+        None,
+    );
 
     if cli.dry_run {
         if !cli.json {

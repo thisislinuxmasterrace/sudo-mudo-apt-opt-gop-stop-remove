@@ -23,7 +23,7 @@ const RUN_BUDGET: Duration = Duration::from_secs(15);
 
 /// the state of one run's copies pass.
 #[derive(Debug, Default)]
-pub(crate) struct Pass {
+pub(super) struct Pass {
     repositories: HashMap<PathBuf, Result<Repository, Failure>>,
     /// set when the first repository is opened.
     run_deadline: Option<Instant>,

@@ -133,7 +133,7 @@ fn a_run_has_start_target_entries_and_end() {
     let paths = [PathBuf::from("dir")];
     log.start(&start(&paths)).unwrap();
     assert!(log.read_back());
-    let target = crate::document::Target::free_space(Path::new("dir"), None);
+    let target = crate::document::Target::free_space(Path::new("dir"), None, None, &[]);
     log.target(&target);
     log.entry(&erased(Path::new("dir/a")));
     log.entry(&Entry {

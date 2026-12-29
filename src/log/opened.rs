@@ -62,6 +62,24 @@ fn checked_parent(path: &Path, file: &File) -> io::Result<(File, std::ffi::CStri
     Ok((dir, name))
 }
 
+/// give the caller access to a log in their own directory. check the parent against the
+/// created file and change only that descriptor, even if a directory entry is replaced.
+#[cfg(unix)]
+pub(super) fn set_owner(requested: &Path, file: &File, uid: nix::unistd::Uid) -> io::Result<()> {
+    use nix::sys::stat::fstat;
+    use nix::unistd::fchown;
+
+    if uid.is_root() {
+        return Ok(());
+    }
+    let path = path_from_handle(file).unwrap_or_else(|_| requested.to_path_buf());
+    let (parent, _) = checked_parent(&path, file)?;
+    if fstat(&parent)?.st_uid == uid.as_raw() {
+        fchown(file, Some(uid), None)?;
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 #[allow(clippy::unnecessary_cast)]
 pub(super) fn directory_chain(requested: &Path, file: &File) -> io::Result<Vec<Identity>> {
@@ -145,6 +163,26 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn only_a_log_in_the_callers_own_directory_changes_owner() {
+        use nix::unistd::{Uid, fchown, geteuid};
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log");
+        let file = File::create_new(&path).unwrap();
+        let original = file.metadata().unwrap().uid();
+        let caller = Uid::from_raw(if original == 1 { 2 } else { 1 });
+        set_owner(&path, &file, caller).unwrap();
+        assert_eq!(file.metadata().unwrap().uid(), original);
+        if geteuid().is_root() {
+            let parent = File::open(dir.path()).unwrap();
+            fchown(&parent, Some(caller), None).unwrap();
+            set_owner(&path, &file, caller).unwrap();
+            assert_eq!(file.metadata().unwrap().uid(), caller.as_raw());
+        }
+    }
 
     #[test]
     fn checked_parent_rejects_a_symlink_or_another_regular_file() {

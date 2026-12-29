@@ -132,6 +132,11 @@ pub(crate) fn run_as_sudo_user(command: &mut Command) -> bool {
     true
 }
 
+/// only the id checked against the account database at startup.
+pub(crate) fn sudo_uid() -> Option<Uid> {
+    SUDO_IDS.get().map(|ids| Uid::from_raw(ids.uid))
+}
+
 /// use the account database because sudo normally replaces the invoking user's home environment.
 pub(crate) fn sudo_home() -> Option<PathBuf> {
     SUDO_HOME.get().cloned()

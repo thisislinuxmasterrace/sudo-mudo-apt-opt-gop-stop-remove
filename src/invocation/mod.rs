@@ -10,7 +10,7 @@ mod windows_advice;
 pub(crate) mod windows_sudo;
 
 #[cfg(unix)]
-pub(crate) use unix::{run_as_sudo_user, sudo_home};
+pub(crate) use unix::{run_as_sudo_user, sudo_home, sudo_uid};
 #[cfg(windows)]
 pub(crate) use windows::invoking_home;
 

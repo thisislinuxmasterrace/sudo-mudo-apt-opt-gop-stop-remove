@@ -172,6 +172,12 @@ impl Log {
     /// writes the `start` record, before anything is changed. its error is the caller's to report:
     /// a log that cannot take its first line was never usable, so the run stops with nothing changed.
     pub(crate) fn start(&self, start: &Start<'_>) -> io::Result<()> {
+        #[cfg(unix)]
+        if let Some(uid) = crate::invocation::sudo_uid()
+            && let Some(file) = self.sink.borrow().file()
+        {
+            opened::set_owner(&self.path, file, uid)?;
+        }
         self.read_back.set(start.read_back);
         self.free_space.set(start.volume.is_some());
         self.write(&record::start(start, &record::run_id()))

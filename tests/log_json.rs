@@ -298,7 +298,7 @@ fn a_special_file_is_refused_and_the_run_ends_incomplete() {
 #[cfg(unix)]
 #[test]
 fn log_is_created_with_mode_0600() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
@@ -307,10 +307,9 @@ fn log_is_created_with_mode_0600() {
     let out = run(&["-y", "--log", path_str(&log), path_str(&file)], "");
 
     assert_exit(&out, 0);
-    assert_eq!(
-        fs::metadata(&log).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    let metadata = fs::metadata(&log).unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    assert_eq!(metadata.uid(), fs::metadata(dir.path()).unwrap().uid());
     assert!(
         String::from_utf8_lossy(&out.stderr)
             .contains("note: the log contains file names; it is created with mode 0600")

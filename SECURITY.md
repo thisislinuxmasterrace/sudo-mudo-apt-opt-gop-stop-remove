@@ -6,6 +6,6 @@ report a bypass of a [safety check](docs/safety.md) or any change to data outsid
 
 report misleading output privately if it could give someone false confidence that sensitive data is gone. for example, a successful read-back cannot prove that old copies are gone.
 
-include the mudo version, operating system, filesystem and command. explain what happened and which data was at risk. replace real paths and secrets with examples. do not repeat an erase on real data.
+include the mudo version, operating system, filesystem and command if known. explain what happened and which data was at risk. replace real paths and secrets with examples. do not repeat an erase on real data.
 
-we respond as time allows. for other errors in the verdict or wording, [open an issue](https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/issues/new/choose).
+we respond as time allows. if you are unsure, report privately. for wording errors that pose no risk to data, [open an issue](https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/issues/new/choose).

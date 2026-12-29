@@ -5,6 +5,7 @@ use std::fs;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
+use super::partitions;
 use super::refusal::{not_block, virtual_device};
 use super::sysfs::read_required;
 use crate::run::refusal::plain;
@@ -31,6 +32,12 @@ impl Target {
                 text("the path is not valid utf-8, it cannot be typed to confirm".to_owned())
             })?
             .to_owned();
+        if !confirmable(&typed) {
+            return Err(text(
+                "the device path cannot be typed unambiguously, use another name for the device"
+                    .to_owned(),
+            ));
+        }
         let path = fs::canonicalize(shown).map_err(|err| text(err.to_string()))?;
         let meta = fs::metadata(&path).map_err(|err| text(err.to_string()))?;
         if !meta.file_type().is_block_device() {
@@ -78,25 +85,57 @@ impl Target {
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
     }
+
+    /// compares a selected device with another target or a device holding the log.
+    pub(super) fn overlaps(&self, sys: &Path, disk: &Path) -> Result<bool, String> {
+        let selected_disk = self.disk_dir();
+        if self.sys == sys || self.sys == disk || selected_disk == sys {
+            return Ok(true);
+        }
+        if selected_disk != disk {
+            if sys.parent() == Some(selected_disk.as_path()) {
+                return Err(format!(
+                    "could not identify the partition at {}",
+                    crate::ui::shown(sys)
+                ));
+            }
+            return Ok(false);
+        }
+        partitions::overlap(disk, &self.sys, sys)
+    }
 }
 
-/// the first target that names a device already listed, or a disk together with one of its partitions.
-/// two partitions of one disk do not overlap each other.
+/// a relative node name must not let an ordinary yes, refusal or details request confirm an erase.
+fn confirmable(typed: &str) -> bool {
+    !typed.is_empty()
+        && typed.trim() == typed
+        && crate::ui::shown_str(typed) == typed
+        && !matches!(
+            typed.to_ascii_lowercase().as_str(),
+            "?" | "n" | "no" | "y" | "yes"
+        )
+}
+
+/// two selections on the same disk must be provably disjoint.
 pub(super) fn overlap_error(targets: &[Target]) -> Option<String> {
     for (index, target) in targets.iter().enumerate() {
         for other in &targets[..index] {
-            if target.rdev == other.rdev {
+            if target.shown == other.shown || target.rdev == other.rdev {
                 return Some(format!(
                     "{}: the same device is listed more than once",
                     crate::ui::shown(&target.shown)
                 ));
             }
-            if target.partition != other.partition && target.disk_name() == other.disk_name() {
-                return Some(format!(
-                    "{}: the disk or partition overlaps {}",
-                    crate::ui::shown(&target.shown),
-                    crate::ui::shown(&other.shown)
-                ));
+            match target.overlaps(&other.sys, &other.disk_dir()) {
+                Ok(false) => {}
+                Ok(true) => {
+                    return Some(format!(
+                        "{}: the disk or partition overlaps {}",
+                        crate::ui::shown(&target.shown),
+                        crate::ui::shown(&other.shown)
+                    ));
+                }
+                Err(err) => return Some(format!("{}: {err}", crate::ui::shown(&target.shown))),
             }
         }
     }
@@ -148,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disk_and_its_partition_overlap_but_two_partitions_do_not() {
+    fn a_disk_and_its_partition_overlap_but_another_disk_does_not() {
         let disk = target("sdb", "/sys/devices/pci/block/sdb", false, 0x800);
         let part = target("sdb1", "/sys/devices/pci/block/sdb/sdb1", true, 0x801);
         let part2 = target("sdb2", "/sys/devices/pci/block/sdb/sdb2", true, 0x802);
@@ -158,6 +197,39 @@ mod tests {
         assert!(overlap_error(&[part2, other]).is_none());
         let first = target("sdb", "/sys/devices/pci/block/sdb", false, 0x800);
         let second = target("sdb", "/sys/devices/pci/block/sdb", false, 0x800);
+        assert!(overlap_error(&[first, second]).is_some());
+    }
+
+    #[test]
+    fn only_known_disjoint_siblings_can_be_selected_together() {
+        let disk = tempfile::tempdir().unwrap();
+        let disk = disk.path();
+        fs::write(disk.join("size"), "100\n").unwrap();
+        let pair = || {
+            [1, 2].map(|index| {
+                let name = format!("sdb{index}");
+                let sys = disk.join(&name);
+                target(&name, sys.to_str().unwrap(), true, 0x810 + index)
+            })
+        };
+        for part in pair() {
+            fs::create_dir(&part.sys).unwrap();
+            fs::write(part.sys.join("size"), "20\n").unwrap();
+        }
+        fs::write(disk.join("sdb1/start"), "1\n").unwrap();
+        assert!(overlap_error(&pair()).unwrap().contains("sdb2/start"));
+        fs::write(disk.join("sdb2/start"), "20\n").unwrap();
+        assert!(overlap_error(&pair()).unwrap().contains("overlaps"));
+        fs::write(disk.join("sdb2/start"), "21\n").unwrap();
+        assert!(overlap_error(&pair()).is_none());
+    }
+
+    #[test]
+    fn a_repeated_name_cannot_select_two_devices_if_the_alias_changes() {
+        let mut first = target("sdb", "/sys/devices/pci/block/sdb", false, 0x810);
+        let mut second = target("sdc", "/sys/devices/pci/block/sdc", false, 0x820);
+        first.shown = "/dev/disk/by-id/id".into();
+        second.shown = first.shown.clone();
         assert!(overlap_error(&[first, second]).is_some());
     }
 
@@ -174,6 +246,28 @@ mod tests {
             overlap_error(&[first, second]).as_deref(),
             Some(expected.as_str())
         );
+    }
+
+    #[test]
+    fn ambiguous_answers_and_escaped_paths_cannot_confirm_a_device() {
+        for name in [
+            "",
+            "?",
+            "n",
+            "NO",
+            "y",
+            "Yes",
+            " disk",
+            "disk ",
+            "disk\t1",
+            "disk\n1",
+            "disk\u{202e}1",
+        ] {
+            assert!(!confirmable(name), "{name:?}");
+        }
+        for name in ["/dev/sdb", "./no", "/dev/disk/by-label/disk 1", "disk.1"] {
+            assert!(confirmable(name), "{name:?}");
+        }
     }
 
     #[test]

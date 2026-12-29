@@ -41,15 +41,13 @@ impl Pass {
     ) {
         let target = resolved.real.as_path();
         let tree = GitScope::Tree { files: None };
-        // the target is the `.git` of a work tree: its repository's history goes with it.
+        // a named `.git` has no parent listing in this walk. its own summary must cover it.
         if kind == TargetKind::Dir
             && target.file_name().is_some_and(|name| name == ".git")
             && let Some(root) = target.parent()
         {
-            known
-                .copies
-                .push(KnownCopy::Git(GitCopy::erased(root.to_path_buf(), tree)));
-            known.ran.git = true;
+            let erased = covered(summary) && crate::copies::git::local_history(root);
+            known.ran.git = self.work_tree(root, erased, known);
             return;
         }
         let nested = nested(summary, resolved);
@@ -59,18 +57,11 @@ impl Pass {
             if kind == TargetKind::File {
                 ran &= self.ask(root, relative, GitScope::File, known);
             } else if relative.as_os_str().is_empty() {
-                // the work tree itself: its `.git` goes with it unless the walk kept it.
+                // the existence of `.git` alone says nothing about what the walk covered.
                 let erased = nested
                     .iter()
-                    .find(|(nested, _)| nested == root)
-                    .map_or_else(|| root.join(".git").is_dir(), |(_, erased)| *erased);
-                if erased {
-                    known
-                        .copies
-                        .push(KnownCopy::Git(GitCopy::erased(root.to_path_buf(), tree)));
-                } else {
-                    ran &= self.ask(root, Path::new("."), tree, known);
-                }
+                    .any(|(nested, erased)| nested == root && *erased);
+                ran &= self.work_tree(root, erased, known);
             } else {
                 ran &= self.ask(root, relative, tree, known);
             }
@@ -80,19 +71,91 @@ impl Pass {
             .iter()
             .filter(|(nested, _)| Some(nested.as_path()) != above)
         {
-            if *erased {
-                known
-                    .copies
-                    .push(KnownCopy::Git(GitCopy::erased(root.clone(), tree)));
-            } else if asked < NESTED_QUERIES {
-                asked += 1;
-                ran &= self.ask(root, Path::new("."), tree, known);
-            } else {
+            if !*erased && asked == NESTED_QUERIES {
                 ran = false;
-                known.could_not(CouldNotCheck::Git);
+                known.could_not(CouldNotCheck::GitRepositoryLimit);
+                continue;
             }
+            asked += usize::from(!*erased);
+            ran &= self.work_tree(root, *erased, known);
         }
         known.ran.git = ran;
+    }
+
+    fn work_tree(&mut self, root: &Path, erased: bool, known: &mut KnownCopies) -> bool {
+        let scope = GitScope::Tree { files: None };
+        if !erased {
+            return self.ask(root, Path::new("."), scope, known);
+        }
+        known
+            .copies
+            .push(KnownCopy::Git(GitCopy::erased(root.to_path_buf(), scope)));
+        true
+    }
+
+    /// bind mounts can give the same entry different work tree paths. the retained walk
+    /// already covered repositories inside the entry, so only check enclosing work trees.
+    #[cfg(unix)]
+    pub(super) fn add_aliases(
+        &mut self,
+        target: &Resolved,
+        kind: TargetKind,
+        aliases: &[PathBuf],
+        known: &mut KnownCopies,
+    ) {
+        use std::os::unix::fs::MetadataExt;
+
+        let identity = |path: &Path| {
+            let meta = std::fs::symlink_metadata(path).ok()?;
+            let matches = match kind {
+                TargetKind::File => meta.is_file(),
+                TargetKind::Dir => meta.is_dir(),
+                _ => false,
+            };
+            matches.then(|| (meta.dev(), meta.ino()))
+        };
+        let original = identity(&target.real);
+        let mut seen = std::collections::HashSet::new();
+        for path in aliases {
+            let alias = Resolved::of(path, kind);
+            if !target.verified
+                || !alias.verified
+                || original.is_none()
+                || identity(path) != original
+                || (alias.real != *path && identity(&alias.real) != original)
+            {
+                known.could_not(CouldNotCheck::TargetMetadata);
+                known.ran.git = false;
+                continue;
+            }
+            if alias.real == target.real || !seen.insert(alias.real.clone()) {
+                continue;
+            }
+            let Some(parent) = alias.real.parent() else {
+                continue;
+            };
+            let dir = if kind == TargetKind::Dir {
+                alias.real.as_path()
+            } else {
+                parent
+            };
+            let Some(root) = crate::copies::ancestry(dir).git else {
+                continue;
+            };
+            let Ok(relative) = alias.real.strip_prefix(&root) else {
+                continue;
+            };
+            if relative.as_os_str().is_empty() {
+                continue;
+            }
+            known.ambiguous_git_path = true;
+            let scope = if kind == TargetKind::Dir {
+                GitScope::Tree { files: None }
+            } else {
+                GitScope::File
+            };
+            known.ran.git &= self.ask(&root, relative, scope, known);
+        }
     }
 
     /// asks the repository at `root` about `relative`, and adds a copy when git has it. true when
@@ -133,9 +196,10 @@ impl Pass {
                     unanswered(failure, known);
                 }
                 if answer.is_copy() {
-                    known
-                        .copies
-                        .push(KnownCopy::Git(copy(root.to_path_buf(), &answer, scope)));
+                    let finding = KnownCopy::Git(copy(root.to_path_buf(), &answer, scope));
+                    if !known.copies.contains(&finding) {
+                        known.copies.push(finding);
+                    }
                 }
                 answer.stopped.is_none() && !shallow
             }
@@ -147,6 +211,14 @@ impl Pass {
     }
 }
 
+fn covered(summary: &Summary) -> bool {
+    #[cfg(target_os = "linux")]
+    if summary.contains_protected {
+        return false;
+    }
+    summary.dirs > 0 && !summary.incomplete() && !summary.depth_limited
+}
+
 /// the repositories the walk met inside a tree, at the target's resolved path, and whether each
 /// goes with the tree. a `.git` file whose history lives inside a `.git` directory that the erase
 /// removes, as for a linked work tree of a repository in the tree or a submodule kept in its
@@ -155,7 +227,11 @@ fn nested(summary: &Summary, resolved: &Resolved) -> Vec<(PathBuf, bool)> {
     let roots: Vec<(PathBuf, bool)> = summary
         .repositories
         .iter()
-        .map(|repository| (resolved.walked(&repository.root), repository.history_erased))
+        .map(|repository| {
+            let root = resolved.walked(&repository.root);
+            let erased = repository.history_erased && crate::copies::git::local_history(&root);
+            (root, erased)
+        })
         .collect();
     let erased: Vec<PathBuf> = roots
         .iter()

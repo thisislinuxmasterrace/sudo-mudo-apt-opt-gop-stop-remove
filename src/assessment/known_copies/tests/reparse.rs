@@ -88,6 +88,10 @@ fn an_unread_volume_and_a_refused_child_do_not_hide_the_parent_folders_copies() 
     let tree = Summary {
         dirs: 1,
         other: 1,
+        repositories: vec![NestedRepository {
+            root: root.clone(),
+            history_erased: true,
+        }],
         ..Summary::default()
     };
     let known = Pass::default().find(&root, &windows_target(TargetKind::Dir), &tree);

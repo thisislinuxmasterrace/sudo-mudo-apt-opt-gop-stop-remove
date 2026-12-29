@@ -27,6 +27,11 @@ impl Screen {
         Self { drawn: 0 }
     }
 
+    /// spaces past the right edge of a resized terminal would wrap onto the next line.
+    pub(super) fn fit(&mut self, width: usize) {
+        self.set(self.drawn.min(width.saturating_sub(1)));
+    }
+
     /// draws `text`, which takes `columns` columns once its colors are left out, over the line
     /// that is there. a shorter line is padded so nothing of the longer one stays. a failed write
     /// is ignored: the live line must never change the outcome of the run.
@@ -34,13 +39,16 @@ impl Screen {
         let pad = " ".repeat(self.drawn.saturating_sub(columns));
         let _ = write!(out, "\r{text}{pad}");
         let _ = out.flush();
-        self.set(columns.max(self.drawn));
+        self.set(columns);
     }
 
     /// blanks the line and puts the cursor at its start, so the next output begins there.
     pub(super) fn clear(&mut self, out: &mut impl Write) {
         if self.drawn == 0 {
             return;
+        }
+        if let Some(width) = crate::ui::stream::width(crate::ui::stream::Stream::Stderr) {
+            self.fit(width);
         }
         let _ = write!(out, "\r{}\r", " ".repeat(self.drawn));
         let _ = out.flush();
@@ -120,9 +128,24 @@ mod tests {
         screen.clear(&mut out);
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "\rerasing 10%\rerasing 9% \r           \r"
+            "\rerasing 10%\rerasing 9% \r          \r"
         );
         assert_eq!(ON_SCREEN.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_narrower_terminal_limits_padding_and_clearing() {
+        let mut screen = Screen::new();
+        let mut out = Vec::new();
+        screen.draw(&mut out, &"x".repeat(99), 99);
+        screen.fit(30);
+        out.clear();
+        screen.draw(&mut out, "short", 5);
+        screen.clear(&mut out);
+        assert_eq!(
+            out,
+            format!("\rshort{}\r     \r", " ".repeat(24)).as_bytes()
+        );
     }
 
     #[test]

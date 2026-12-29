@@ -64,7 +64,7 @@ the verdict is the one line on the card that says whether overwriting this targe
 | `!` | `overwrite will not reach old blocks: btrfs is copy-on-write` | the new bytes go somewhere else. the old blocks can survive | check snapshots and other copies. [filling free space](free-space.md#limits) cannot reach blocks they still use | `will_not_reach` |
 | `?` | `cannot tell if overwrite reaches old blocks: / does not report its disk type` | the tool cannot tell how the storage writes | find out what the disk or the server is (the details print the command), then read this table again | `unknown` |
 | `·` | `removes the link only; real is not touched` | a symlink: only the link goes, no data is written | name the file itself if you meant to erase it | `link_only` |
-| `·` | `no local data. removing the name may delete the file online` | every file is a cloud placeholder | to keep the original online, [remove only the download](usage.md#cloud-copies) in the sync client | `name_only` |
+| `·` | `no local data. removing the name may delete the file online` | every selected file has no local data and the walk has no gaps | to keep the original online, [remove only the download](usage.md#cloud-copies) in the sync client | `name_only` |
 
 `in_place` is not a promise either. the disk only reports itself rotational, and shingled (smr) disks, raid arrays and network block storage (san, iscsi) report rotational too. such a target always lists earlier versions in free space as not checked (`earlier_versions_in_free_space`), because an editor or a save may have written older copies to other blocks before. on macos and windows a file never gets `in_place`: what those systems report about the disk does not prove it rotates, so the best verdict an overwritten file can get there is `?`.
 
@@ -78,9 +78,11 @@ each reason has a json cause code in `verdict.causes`. when several apply, the o
 | --- | --- | --- |
 | the whole line `removes the link only; <target> is not touched` | `link` | `link_only` |
 | the whole line `no local data. removing the name may delete the file online` | `placeholder` | `name_only` |
+| `<fs> keeps them for other files` | `shared_blocks` | `will_not_reach` |
 | `<fs> is copy-on-write`, `<fs> is log-structured` | `copy_on_write` | `will_not_reach` |
 | `overlay copies the file up; the lower layer is never written` | `overlay` | `will_not_reach` |
 | `<fs> compresses this file` (or `these files`, `2 of these files`) | `compression` | `will_not_reach` |
+| `<fs> is read-only` | `read_only` | `will_not_reach` |
 | `<fs> is a network filesystem; the server writes`, or `a windows drive seen through wsl; run mudo on windows for its facts` (`/mnt/c` and the like, filesystem `drvfs`) | `network` | `unknown` |
 | `<drive> is a remote drive; the server writes` | `remote_drive` | `unknown` |
 | `<fs> is fuse or unrecognized` | `fuse_or_unknown` | `unknown` |
@@ -88,6 +90,7 @@ each reason has a json cause code in `verdict.causes`. when several apply, the o
 | `ssd (<disk>), <fs>` | `flash` | `may_miss` |
 | `<fs> lives in ram; old pages may be in swap` (the line starts `overwrite may miss old copies`) | `memory` | `may_miss` |
 | `<fs> journals file data (data=journal)` | `data_journal` | `may_miss` |
+| `could not check for shared blocks on <fs>` | `shared_blocks_unknown` | `unknown` |
 | `<mount> does not report its disk type` | `medium_unknown` | `unknown` |
 | `lvm volume; its snapshots are not checked` | `lvm` | `unknown` |
 | `a device-mapper or loop layer sits under <fs>`, `the device layers under <fs> could not be read` | `device_layer` | `unknown` |
@@ -104,14 +107,14 @@ the verdict is per command-line target, the same in the [`--json` output](refere
 
 before it renames or deletes anything, the tool reads facts about each target's disk and filesystem. they are advice: they never authorize an erase or replace the identity checks in [safety](safety.md).
 
-- linux counts `queue/rotational` 0 as flash. a 1 is only "reported rotational", and on usb, removable or virtual disks it leaves the medium unknown, because a usb bridge or a hypervisor can make the value up.
+- linux counts `queue/rotational` 0 as flash. a 1 is only "reported rotational", and on usb, removable or virtual disks it leaves the medium unknown, because a usb bridge or a hypervisor can make the value up. mixed or incomplete btrfs disk reports leave the medium unknown.
 - macos counts a disk that diskutil reports as solid state as flash; windows counts an nvme bus on every disk of the volume. other answers leave the medium unknown and never mean a spinning disk.
 - filesystem names are queried where supported. failures leave facts unknown.
 - linux compression facts come from mount options, not individual files. missing options do not prove compression is off.
 - when the system marks a file as compressed (macos `UF_COMPRESSED`, windows `FILE_ATTRIBUTE_COMPRESSED`), the tool counts it as compressed. an unset flag does not prove that an overwrite reaches old blocks. on windows directories the flag describes the default for newly created files.
 - linux detects dm-crypt, ecryptfs and supported fscrypt metadata, without reading file contents. a file in an ecryptfs mount is judged by the filesystem below it, where its encrypted copy is written. these facts do not prove that keys or backups are gone, and `encryption: none_detected` does not prove plaintext; self-encrypting drives and some underlying storage are not detected. `encryption` stays `not_checked` on other platforms; macos and windows report volume protection (filevault, bitlocker) under `facts.protection`.
 - if windows marks regular files as encrypted with EFS, mudo shows just the count for each target in the [details](usage.md#details) with `-v` or `?`. it reports BitLocker protection for the volume separately.
-- snapshots of a single file remain unknown. macos and windows report the volume's local snapshot or shadow copy count, and filevault or bitlocker state; linux reports the direct snapshots of a btrfs subvolume and the snapshots of the zfs dataset that holds the target (the one mounted there, as the mount table names it). a count of 0 or protection that is off proves nothing about other copies or plaintext.
+- a snapshot count covers a volume on apfs or windows, a btrfs subvolume or a zfs dataset. it cannot tell you whether the snapshot holds this file. mudo skips the macos lookup on known non-apfs volumes. an unreadable or malformed listing leaves the count unknown.
 - git counts as a copy only when it tracks the path, holds it only in the index or has it in its history, as git last saw it: remote branches are known as of the last fetch, other clones and forks never. a shallow clone, a git that runs out of its five seconds, a repository too large for the bounded path count, and a work tree git cannot answer for (git missing, a repository of another user) count as checks that gave no answer (`could_not_check` in json).
 - sync folders are known by the names their clients use today, which change.
 
@@ -126,7 +129,7 @@ the card before an erase names the copies it found next to each target, with up 
 | kind | what the card says | the question says `anyway` |
 | --- | --- | --- |
 | git | tracked, in the history, on a fetched remote branch, or only staged in the index; a tree counts its files; a repository erased with the tree says so and is not a copy | yes, unless erased with the tree |
-| editor backup | the non-empty backup, swap and auto-save files next to a named file (`name~`, `.name.swp`, ...), with the command that erases them too | yes |
+| editor backup | the non-empty backup, swap and auto-save files next to a named file (`name~`, `.name.swp`, ...), with a command when it can represent each name safely | yes |
 | sync | the provider whose folder holds the target (dropbox, onedrive, icloud drive, syncthing, ...) | yes |
 | cloud | placeholders with no local data (macos), cloud placeholders that are refused, or files offline or recalled on access (windows) | yes |
 | shared blocks | linux on xfs and ocfs2 reports shared blocks, for example after `cp --reflink`. mudo cannot name the other file or tell you which bytes match. check copies and backups separately. the other file can be in the same erase | yes |
@@ -158,7 +161,7 @@ for example, [VS Code local history](https://code.visualstudio.com/updates/v1_66
 - a sparse file is read back over its whole logical length, holes included.
 - linux asks the kernel to drop the file from its cache before reading (`posix_fadvise(DONTNEED)`). the kernel can ignore this request. macos and windows make no such request.
 - a mismatch (`read-back found different bytes`) keeps the file with its new contents. the run continues with other paths and returns exit code 4.
-- on unix mudo restores temporary owner permissions and the original name. if either step fails, check the error for changed permissions or a hidden name. the [log](reference.md#log-format) can help locate the file after an interruption.
+- on unix mudo tries to restore temporary owner permissions and the original name. if either step fails, check the error for changed permissions or a hidden name. the [log](reference.md#log-format) can help locate the file after an interruption.
 - it is refused for devices (exit code 1), is an argument error with `free-space` (exit code 2), and is ignored in a dry run. the old name `--verify` is a [removed option](reference.md#removed-options).
 
 ## other limits

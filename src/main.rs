@@ -176,15 +176,18 @@ fn run_paths(cli: cli::Cli, placeholders_visible: bool) -> ExitCode {
         }
     }
 
-    // trailing slashes and `.` make `lstat` follow a symlink (`link/` is the target directory),
-    // so every path is normalized before it is checked or used.
-    // a repeated path is kept once: erasing it twice would fail with NotFound on the second run.
-    // other spellings (`a/../a.txt`) and paths inside a directory target are folded on unix once
-    // the targets are opened (`run::nested`); on windows their second erase fails with NotFound
-    // (exit 4), and the data is not lost, the first erase already removed it.
-    let paths = paths::unique(&given);
+    // a one-letter name followed by a stream can become a drive prefix during normalization.
+    #[cfg(windows)]
+    for path in given.iter().chain(cli.free_space.iter()) {
+        if let Err(err) = paths::check_base_path(path) {
+            let text = format!("{}: {err}", ui::shown(path));
+            ui::refusal(document::Code::Io, Some(path), &run::refusal::plain(text));
+            return run::stopped();
+        }
+    }
 
     if let Some(kinds) = &cli.check {
+        let paths = paths::unique(&given);
         if paths.is_empty() {
             crate::ui::failure!("{NAME}: no paths were given");
             document::error(document::Code::NoPaths, None, "no paths were given");
@@ -202,7 +205,7 @@ fn run_paths(cli: cli::Cli, placeholders_visible: bool) -> ExitCode {
         Some(dir) => run_free_space(&normalize(dir), &cli, &opts),
         // only an empty list gets here: clap asks for a path when there is no --files-from. the list
         // is input like the paths themselves, so this is a stop (1), not a usage error.
-        None if paths.is_empty() => {
+        None if given.is_empty() => {
             crate::ui::failure!("{NAME}: no paths were given");
             document::error(document::Code::NoPaths, None, "no paths were given");
             ExitCode::from(EXIT_STOPPED)
@@ -218,7 +221,7 @@ fn run_paths(cli: cli::Cli, placeholders_visible: bool) -> ExitCode {
             );
             run::stopped()
         }
-        None => run_erase(&paths, &cli, &opts),
+        None => run_erase(&given, &cli, &opts),
     }
 }
 
@@ -255,6 +258,16 @@ fn stopped(stop: cli::Stop) -> ExitCode {
                     .with_help(Help::command(cli::CHECK_HELP)),
             )
         }
+        cli::Stop::MisplacedMode(word) => crate::ui::report(
+            document::Code::Usage,
+            &ui::error::Error::new(
+                EXIT_USAGE,
+                Message::text(format!("put {word} before all options to select that mode")),
+            )
+            .with_help(Help::fix(Message::text(format!(
+                "to erase a file named {word}, use ./{word} or -- {word}"
+            )))),
+        ),
         cli::Stop::JoinedMode(first) => crate::ui::report(
             document::Code::Usage,
             &ui::error::Error::new(EXIT_USAGE, Message::text(cli::joined_mode_text(&first)))

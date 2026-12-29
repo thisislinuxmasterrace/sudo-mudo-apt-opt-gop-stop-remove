@@ -200,18 +200,14 @@ fn volume_key(volume: &Volume) -> VolumeId {
 fn cached(volume: &Volume, details: bool) -> (DiskInfo, Option<Evidence<usize>>) {
     CACHE.get_or_probe(
         volume_key(volume),
-        details,
+        details && volume.apfs,
         || disk_info(volume),
         || local_snapshots(volume),
     )
 }
 
 fn local_snapshots(volume: &Volume) -> Evidence<usize> {
-    if volume.apfs {
-        volume_snapshots(volume).unwrap_or_default()
-    } else {
-        Evidence::Unknown
-    }
+    volume_snapshots(volume).unwrap_or_default()
 }
 
 /// one job per volume under `paths` that counts its local snapshots: a volume is claimed once
@@ -226,7 +222,9 @@ pub(super) fn detail_jobs(paths: &[PathBuf]) -> Vec<super::Job> {
         let Some(volume) = self::volume(path) else {
             continue;
         };
-        if let Some(claim) = CACHE.claim_details(volume_key(&volume)) {
+        if volume.apfs
+            && let Some(claim) = CACHE.claim_details(volume_key(&volume))
+        {
             jobs.push(Box::new(move || claim.fill(local_snapshots(&volume))));
         }
     }

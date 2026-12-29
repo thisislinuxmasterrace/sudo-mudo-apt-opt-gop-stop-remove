@@ -1,10 +1,10 @@
 //! windows named data streams, enumerated through the retained base file or directory.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::mem::{offset_of, size_of_val};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr;
@@ -17,6 +17,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::SystemServices::FILE_NAMED_STREAMS;
 
+pub(super) use crate::paths::check_base_path;
 use crate::platform::windows::file_id_of;
 
 /// the unnamed main stream, as windows reports it.
@@ -27,18 +28,6 @@ const STREAM_SUFFIX: &str = ":$DATA";
 /// UTF-16 code units of `text`, the form stream names come in.
 fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
-}
-
-pub(super) fn check_base_path(path: &Path) -> io::Result<()> {
-    if path.components().any(|part| {
-        matches!(part, std::path::Component::Normal(name)
-        if name.encode_wide().any(|ch| ch == b':' as u16))
-    }) {
-        return Err(io::Error::other(
-            "name the base file, not an individual data stream",
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn names(file: &File) -> io::Result<Vec<OsString>> {
@@ -158,6 +147,13 @@ fn parse_records(mut records: &[u8]) -> io::Result<Vec<OsString>> {
     Ok(names)
 }
 
+/// a named stream is written before the main stream, so its failure cannot certify a full pass.
+pub(super) fn named_error(name: &OsStr, err: io::Error) -> io::Error {
+    let name = crate::ui::shown_str(&name.to_string_lossy());
+    let message = format!("data stream {name}: {err}");
+    super::stream_error(err, message)
+}
+
 /// opens all streams before any content is touched; a locked stream keeps the entire file.
 pub(super) fn open_named(path: &Path, base: &File) -> io::Result<(Vec<OsString>, Vec<File>)> {
     check_base_path(path)?;
@@ -170,18 +166,15 @@ pub(super) fn open_named(path: &Path, base: &File) -> io::Result<(Vec<OsString>,
         stream_path.push(name);
         let file =
             crate::platform::windows::open_for_erase(Path::new(&stream_path)).map_err(|err| {
-                io::Error::new(
-                    err.kind(),
-                    format!(
-                        "could not open data stream {}: {err}; the file is kept",
-                        crate::ui::shown_str(&name.to_string_lossy())
-                    ),
-                )
+                let message = format!(
+                    "could not open data stream {}: {err}; the file is kept",
+                    crate::ui::shown_str(&name.to_string_lossy())
+                );
+                super::stream_error(err, message)
             })?;
-        if file_id_of(&file)? != expected {
-            return Err(io::Error::other(
-                "data stream belongs to a replaced file; refusing to overwrite it",
-            ));
+        if file_id_of(&file).map_err(|err| named_error(name, err))? != expected {
+            let err = io::Error::other("belongs to a replaced file, refusing to overwrite it");
+            return Err(named_error(name, err));
         }
         files.push(file);
     }
@@ -198,6 +191,7 @@ pub(super) fn open_named(path: &Path, base: &File) -> io::Result<(Vec<OsString>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::Code;
     use proptest::prelude::*;
 
     fn append_record(records: &mut Vec<u8>, name: &str, last: bool) {
@@ -318,6 +312,16 @@ mod tests {
         let stream = dir.path().join("file:secret");
         std::fs::write(&stream, b"secret").unwrap();
         let base = crate::platform::windows::open_for_erase(&path).unwrap();
+        for code in [32, 33] {
+            let err =
+                crate::fault::with_failure("create_file", 1, code, || open_named(&path, &base))
+                    .unwrap_err();
+            let (cause, _, incomplete) = crate::erase::cause(&err);
+            assert_eq!(cause.raw_os_error(), Some(code));
+            assert!(incomplete);
+            assert!(err.to_string().contains(":secret:"), "{err}");
+            assert_eq!(Code::of_io(&err, Code::Io), Code::Locked);
+        }
         let (names, files) = open_named(&path, &base).unwrap();
         assert_eq!(names, [OsString::from(":secret:$DATA")]);
         assert_eq!(files.len(), 1);

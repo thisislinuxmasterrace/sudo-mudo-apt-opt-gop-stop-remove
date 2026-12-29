@@ -41,6 +41,25 @@ Write-Output "$([Environment]::OSVersion.VersionString)"
 Invoke-Step 'unit tests' { & (Join-Path $here 'unit.exe') }
 Invoke-Step 'invocation tests' { & (Join-Path $here 'invocation.exe') }
 Invoke-Step 'native sudo' { & "$env:SystemRoot\System32\sudo.exe" $release apt opt gop stop remove --version }
+Invoke-Step 'individual data stream refusal' {
+    $stream = 'C:\work\c:notes'
+    foreach ($case in @(
+        @{ options = @('-n', '--json', $stream) }
+        @{ options = @('-n', '--json', '--files-from', '-') }
+        @{ options = @('free-space', '-n', '--json', $stream) }
+        @{ options = @('check', '--json', $stream) }
+    )) {
+        $options = $case.options
+        $text = $stream | & "$env:SystemRoot\System32\sudo.exe" $release apt opt gop stop remove @options 2>$null
+        if ($LASTEXITCODE -ne 1) { throw "expected a path refusal for $options, got $LASTEXITCODE" }
+        $report = $text | ConvertFrom-Json
+        if ($report.errors.Count -ne 1 -or $report.errors[0].path -cne $stream -or
+            $report.errors[0].message -notmatch 'individual data stream') {
+            throw "the original stream path was not refused for $options"
+        }
+    }
+    $global:LASTEXITCODE = 0
+}
 Invoke-Step 'golden output' {
     # the output goes to the job dir on the share: the runner deletes this local copy.
     $golden = Join-Path $SharePath 'windows.actual.json'

@@ -30,10 +30,14 @@ pub(crate) enum CouldNotCheck {
         allow(dead_code, reason = "counted on linux only")
     )]
     ZfsSnapshots,
+    /// the walk counted a target whose metadata the copies pass could no longer read.
+    TargetMetadata,
     /// windows could not establish that the target was safe to probe by path.
     PathCopies,
     /// git did not answer in time, or its answer was over the limits.
     Git,
+    /// more nested work trees kept their history than the pass can query.
+    GitRepositoryLimit,
     /// a work tree is there, but git is missing, failed or may not read its repository as the
     /// invoking user (one owned by someone else, such as root's `/etc/.git`).
     GitUnavailable,
@@ -61,8 +65,10 @@ impl CouldNotCheck {
             Self::ShadowCopies => "shadow_copies",
             Self::BtrfsSnapshots => "btrfs_snapshots",
             Self::ZfsSnapshots => "zfs_snapshots",
+            Self::TargetMetadata => "target_metadata",
             Self::PathCopies => "path_copies",
             Self::Git => "git",
+            Self::GitRepositoryLimit => "git_repository_limit",
             Self::GitUnavailable => "git_unavailable",
             Self::GitHistoryShallow => "git_history_shallow",
             Self::Cloud => "cloud",
@@ -78,8 +84,10 @@ impl CouldNotCheck {
             Self::ShadowCopies => "shadow copies (could not count)",
             Self::BtrfsSnapshots => "btrfs snapshots (could not count)",
             Self::ZfsSnapshots => "zfs snapshots (could not count)",
+            Self::TargetMetadata => "target metadata (could not read)",
             Self::PathCopies => "git, editor backups and sync folders (path could not be checked)",
             Self::Git => "git (timed out)",
+            Self::GitRepositoryLimit => "git (nested repository limit reached)",
             Self::GitUnavailable => "git (no answer)",
             Self::GitHistoryShallow => "git history (shallow clone)",
             Self::Cloud => "cloud placeholders (windows may hide their attributes)",

@@ -100,7 +100,9 @@ fn an_editor_backup_is_found_and_exit_5_and_nothing_is_erased() {
     assert_exit(&out, 5);
     let text = stdout(&out);
     assert!(
-        text.contains("\n    -> to erase it:\n      sudo mudo apt opt gop stop remove '.env~'\n"),
+        text.contains(
+            "\n    -> to erase it:\n      sudo mudo apt opt gop stop remove -- '.env~'\n"
+        ),
         "{text}"
     );
 

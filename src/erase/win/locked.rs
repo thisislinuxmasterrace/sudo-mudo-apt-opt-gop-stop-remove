@@ -4,24 +4,27 @@
 use std::io;
 use std::path::Path;
 
-use crate::erase::Options;
 use crate::erase::interrupt::check_interrupted;
+use crate::erase::{Options, context};
 use crate::platform::windows;
 use crate::prompt;
 
-use super::file::{ReadOnly, erase_open, open_for_overwrite};
+use super::file::{ReadOnly, erase_open, is_locked, open_for_overwrite};
 
-/// why a locked file has no listed holder. code 5 is also an acl or delete-pending state, so it
-/// does not claim a lock; 32 and 33 are sharing and lock violations, held by something unlisted.
-fn no_holder_reason(err: &io::Error) -> &'static str {
-    match err.raw_os_error() {
-        Some(32 | 33) => {
-            "the file is in use, but no process is listed (a service, driver or antivirus may hold it)"
-        }
-        _ => {
-            "no lock holder was listed, so the file may be pending deletion or its permissions may deny access"
-        }
-    }
+fn lock_error(
+    err: io::Error,
+    listing: &io::Result<Vec<windows::Holder>>,
+    retried: bool,
+) -> io::Error {
+    let message = match listing {
+        Ok(list) if list.is_empty() => format!(
+            "{err}; the file is in use, but no process is listed (a service, driver or antivirus may hold it)"
+        ),
+        Ok(_) if retried => format!("{err}; still locked after closing holders"),
+        Ok(_) => format!("{err}; use --kill-holders to erase it anyway"),
+        Err(list_err) => format!("{err}; could not list lock holders: {list_err}"),
+    };
+    context(err, message)
 }
 
 /// handles a file that another process holds open. restart manager rechecks the file's holders
@@ -58,6 +61,10 @@ pub(super) fn erase_locked_with(
     close_holders: impl FnOnce(&[windows::Holder]) -> io::Result<()>,
     keep: &mut ReadOnly,
 ) -> io::Result<()> {
+    // a process can have the file open without causing an access denial.
+    if !is_locked(&err) {
+        return Err(err);
+    }
     let holders = listing.as_deref().unwrap_or_default();
     for holder in holders {
         crate::ui::failure!(
@@ -81,6 +88,8 @@ pub(super) fn erase_locked_with(
             },
             check_interrupted,
             || {
+                keep.check_before_close(path)?;
+                check_interrupted()?;
                 crate::ui::message!(
                     warning,
                     "warning: closing {} process(es) may lose unsaved data and stop services",
@@ -99,6 +108,7 @@ pub(super) fn erase_locked_with(
 
         match open_for_overwrite(path) {
             Ok(file) => return erase_open(path, file, opts, keep),
+            Err(retry_err) if !is_locked(&retry_err) => return Err(retry_err),
             Err(retry_err) => {
                 // the forced shutdown can leave holders or let new ones open the file: list them again.
                 let remaining = windows::holders(path);
@@ -110,28 +120,33 @@ pub(super) fn erase_locked_with(
                         holder.pid
                     );
                 }
-                return Err(match &remaining {
-                    Ok(list) if list.is_empty() => {
-                        io::Error::other(format!("{retry_err}; {}", no_holder_reason(&retry_err)))
-                    }
-                    Ok(_) => {
-                        io::Error::other(format!("{retry_err}; still locked after closing holders"))
-                    }
-                    Err(list_err) => io::Error::other(format!(
-                        "{retry_err}; could not list lock holders: {list_err}"
-                    )),
-                });
+                return Err(lock_error(retry_err, &remaining, true));
             }
         }
     }
 
-    Err(match &listing {
-        Ok(list) if list.is_empty() => {
-            io::Error::other(format!("{err}; {}", no_holder_reason(&err)))
+    Err(lock_error(err, &listing, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::Code;
+
+    #[test]
+    fn a_lock_retains_the_original_code_with_or_without_a_listing() {
+        for listing in [
+            Ok(Vec::new()),
+            Ok(vec![super::super::tests::holder()]),
+            Err(io::Error::from_raw_os_error(5)),
+        ] {
+            for code in [32, 33] {
+                for retried in [false, true] {
+                    let err = lock_error(io::Error::from_raw_os_error(code), &listing, retried);
+                    assert_eq!(Code::of_io(&err, Code::Io), Code::Locked);
+                    assert_eq!(crate::erase::cause(&err).0.raw_os_error(), Some(code));
+                }
+            }
         }
-        Ok(_) => io::Error::other(format!("{err}; use --kill-holders to erase it anyway")),
-        Err(list_err) => {
-            io::Error::other(format!("{err}; could not list lock holders: {list_err}"))
-        }
-    })
+    }
 }

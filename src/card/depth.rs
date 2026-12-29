@@ -1,5 +1,5 @@
 //! the depth view that `?` at the question and `-v` print, the same in both: every target without
-//! `and N more`, every copy with every action and its exact command, a dim line of facts per
+//! `and N more`, every copy with the available actions, a dim line of facts per
 //! target, what reaches the old blocks, and everything that was not checked. commands are printed,
 //! never run, and the snapshot commands follow the target's own filesystem.
 
@@ -286,17 +286,13 @@ fn reach(target: &Target<'_>) -> Vec<Line> {
     if let Some(what) = what {
         lines.push(action(format!("what reaches old blocks: {what}"), None));
     }
-    let mount = volume
-        .mount
-        .as_deref()
-        .map_or_else(|| "<mount>".to_owned(), shown);
     match cause {
         Cause::Memory => lines.push(action(
             "what reaches old pages: the data is in ram; pages written to swap stay there until swap is overwritten, and encrypted swap with a key made at each boot drops them at shutdown".to_owned(),
             None,
         )),
-        Cause::Flash => lines.extend(trim(target, &mount)),
-        Cause::MediumUnknown => lines.extend(disk_report(volume, &mount, target.path)),
+        Cause::Flash => lines.extend(trim(target)),
+        Cause::MediumUnknown => lines.extend(disk_report(volume, target.path)),
         Cause::Lvm => lines.push(action(
             "list the lvm snapshots:".to_owned(),
             Some("sudo lvs".to_owned()),
@@ -315,12 +311,17 @@ fn reach(target: &Target<'_>) -> Vec<Line> {
 
 /// the command that shows what the disk reports about itself, and the windows seek hint for
 /// `path`.
-pub(super) fn disk_report(volume: &TargetVolume, mount: &str, path: &std::path::Path) -> Vec<Line> {
+pub(super) fn disk_report(volume: &TargetVolume, path: &std::path::Path) -> Vec<Line> {
     let mut lines = vec![action(
         "what the disk reports:".to_owned(),
         Some(match volume.os {
             Os::Linux => "lsblk -d -o NAME,ROTA,TRAN,MODEL".to_owned(),
-            Os::Macos => format!("diskutil info {}", shell_word(mount)),
+            Os::Macos => {
+                let Some(mount) = volume.mount.as_deref().and_then(shell_word) else {
+                    return Vec::new();
+                };
+                format!("diskutil info {mount}")
+            }
             Os::Windows => {
                 "Get-PhysicalDisk | Format-Table FriendlyName,BusType,MediaType".to_owned()
             }
@@ -355,45 +356,42 @@ fn seek_hint(_path: &std::path::Path) -> Option<&'static str> {
 }
 
 /// trim after the erase on flash. it asks the drive to discard freed blocks; it is not an erase.
-fn trim(target: &Target<'_>, mount: &str) -> Vec<Line> {
+fn trim(target: &Target<'_>) -> Vec<Line> {
     let facts = &target.report.facts;
     trim_after(
         "the erase",
         &facts.volume,
         crate::assessment::target::trim(target.path, facts),
-        mount,
     )
 }
 
 /// trim after `work` on flash, from the linux discard facts `trim` of the volume.
-pub(super) fn trim_after(
-    work: &str,
-    volume: &TargetVolume,
-    trim: Option<Trim>,
-    mount: &str,
-) -> Vec<Line> {
+pub(super) fn trim_after(work: &str, volume: &TargetVolume, trim: Option<Trim>) -> Vec<Line> {
     let tail = "asks the drive to discard freed blocks; not an erase".to_owned();
     match volume.os {
-        Os::Linux => match trim {
-            Some(Trim::Plain) => vec![action(
+        Os::Linux => {
+            let note = match trim {
+                Some(Trim::Plain) => "",
+                Some(Trim::MayFail) => "; a layer below may not pass discard",
+                Some(Trim::Online | Trim::Refused) | None => return Vec::new(),
+            };
+            let Some(mount) = volume.mount.as_deref().and_then(shell_word) else {
+                return Vec::new();
+            };
+            vec![action(
+                format!("after {work}, {tail}{note}:"),
+                Some(format!("sudo fstrim -v {mount}")),
+            )]
+        }
+        Os::Windows => {
+            let Some(letter) = volume.drive.filter(char::is_ascii_alphabetic) else {
+                return Vec::new();
+            };
+            vec![action(
                 format!("after {work}, {tail}:"),
-                Some(format!("sudo fstrim -v {}", shell_word(mount))),
-            )],
-            Some(Trim::MayFail) => vec![action(
-                format!("after {work}, {tail}; a layer below may not pass discard:"),
-                Some(format!("sudo fstrim -v {}", shell_word(mount))),
-            )],
-            Some(Trim::Online | Trim::Refused) | None => Vec::new(),
-        },
-        Os::Windows => vec![action(
-            format!("after {work}, {tail}:"),
-            Some(format!(
-                "Optimize-Volume -DriveLetter {} -ReTrim",
-                volume
-                    .drive
-                    .map_or_else(|| "<letter>".to_owned(), String::from)
-            )),
-        )],
+                Some(format!("Optimize-Volume -DriveLetter {letter} -ReTrim")),
+            )]
+        }
         Os::Macos => Vec::new(),
     }
 }

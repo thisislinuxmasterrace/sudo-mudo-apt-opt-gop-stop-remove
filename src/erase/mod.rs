@@ -6,6 +6,7 @@
 mod at;
 #[cfg(all(test, unix))]
 mod document_tests;
+mod errors;
 #[cfg(all(test, unix))]
 mod failure_tests;
 mod hard_link;
@@ -25,6 +26,7 @@ mod placeholder_tests;
 mod report;
 #[cfg(unix)]
 mod selected;
+mod selection;
 #[cfg(unix)]
 mod sparse;
 #[cfg(windows)]
@@ -45,6 +47,9 @@ mod win;
 
 #[cfg(target_os = "linux")]
 pub(crate) use at::mount_id;
+#[cfg(any(windows, test))]
+pub(crate) use errors::stream_error;
+pub(crate) use errors::{cause, context, left_as, read_back_failed, recovery};
 pub(crate) use hard_link::{running_as_root, validate_hard_link};
 pub use interrupt::InterruptGuard;
 #[cfg(unix)]
@@ -58,9 +63,10 @@ pub(crate) use mount::is_mount_boundary_in;
 pub(crate) use mount::unescape_mountinfo;
 pub(crate) use mount::{MountScan, MountTable, device, is_mount_boundary_under, link_count};
 pub(crate) use pattern::{PASS_LINE, fill};
-pub(crate) use report::{Tally, take_tally};
+pub(crate) use report::{Tally, is_held_failures, take_tally};
 #[cfg(unix)]
 pub use selected::Selected;
+pub(crate) use selection::{Selection, changed};
 #[cfg(all(unix, test))]
 pub use unix::erase_path;
 #[cfg(unix)]
@@ -69,8 +75,15 @@ pub use unix::erase_selected;
 pub(crate) use walk::Removals;
 pub(crate) use walk::is_excluded;
 pub(crate) use walk::{MAX_DEPTH, check_depth};
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 pub use win::erase_path;
+#[cfg(windows)]
+pub(crate) use win::erase_planned;
+
+pub(crate) fn selection_changed(err: &std::io::Error) -> bool {
+    use crate::document::Code;
+    Code::of_io(err, Code::Io) == Code::SelectionChanged || report::holds_changed(err)
+}
 
 /// the refusal of a fifo, socket or device node inside a tree: it is kept, and so is its directory.
 fn special_file() -> std::io::Error {
@@ -111,6 +124,7 @@ static DISK_ERROR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 /// records what the summary needs to know about a failed entry or target.
 pub(crate) fn note_error(err: &std::io::Error) {
+    let (err, _, _) = cause(err);
     #[cfg(unix)]
     let disk = err.raw_os_error() == Some(libc::EIO);
     // error_crc and error_io_device.

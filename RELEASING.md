@@ -27,7 +27,7 @@ git tag -s vX.Y.Z -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-the workflow checks the tag and changelog, runs the tests and builds seven targets. tags containing `-` create prereleases. for each target, check the archive, its `.sha256` file and its cyclonedx dependency list (`sudo-mudo-apt-opt-gop-stop-remove_<target>.cdx.json`, no version). each archive contains the binary, `LICENSE`, `README.md`, `man/man1/` and `completions/`.
+the workflow checks the tag and changelog, runs the tests and builds seven targets. tags containing `-` create prereleases. for each target, check the archive, its `.sha256` file and its cyclonedx dependency list (`sudo-mudo-apt-opt-gop-stop-remove_<target>.cdx.json`, no version). each archive contains the binary, `LICENSE`, `README.md`, the linked guides and assets under `docs/`, `man/man1/` and `completions/`.
 
 github signs a build attestation covering those 21 files. the workflow uploads them and the attestation bundle `provenance.sigstore.json` to a new draft. it compares all 22 uploaded file digests with the local files and checks the tag again before publishing that draft.
 

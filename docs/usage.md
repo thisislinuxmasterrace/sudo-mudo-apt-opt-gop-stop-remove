@@ -1,6 +1,6 @@
 # usage
 
-start with `-n` to see what the erase would touch. if you want to keep the original online, [remove only the download](#cloud-copies) through the sync client. removing even a placeholder can delete that file on other devices. see [flags](reference.md#flags), [refusals](safety.md) and [what an overwrite can reach](guarantees-and-limits.md).
+start with `-n` to see what the erase would touch. if you want to keep the original online, [remove only the download](#cloud-copies) through the sync client. removing even a placeholder for an online-only file can delete that file on other devices. see [flags](reference.md#flags), [refusals](safety.md) and [what an overwrite can reach](guarantees-and-limits.md).
 
 ## invocation
 
@@ -11,7 +11,7 @@ sudo mudo apt opt gop stop remove --help
 sudo mudo apt opt gop stop remove --version
 ```
 
-[`free-space`](free-space.md) and [`check`](check.md) are modes: as the first word after `remove`, they switch what the tool does (`vault` is reserved for a planned mode). a mode name counts only in that place, so a file named `check` is written `./check` or after `--`.
+put [`free-space`](free-space.md) or [`check`](check.md) immediately after `remove`, before any flags. `vault` is reserved. if the first path after flags is one of these words, mudo stops with exit code 2. use `./check` or `-- check` to select the file.
 
 the tool refuses to run unless sudo started it. this is a guard against running it by mistake, not an authentication or security boundary.
 
@@ -34,7 +34,8 @@ the tool checks that the native system `sudo.exe` is among the processes that st
 - an administrator console without sudo.
 - a third-party sudo.
 - a chain of parent processes it cannot verify. sudo started from a non-elevated console hands over through the usual uac prompt, and that handoff can lose the required parent; this is why step 3 says elevated.
-- the other modes of native sudo: in a new window the output goes to that window, and with input disabled the question cannot be answered.
+
+use inline mode so the question and its answer share your terminal. mudo checks sudo's configuration when diagnosing a failed launch. a verified parent alone does not tell you which mode ran.
 
 a refusal names the cause and the fix. review [microsoft's security considerations](https://learn.microsoft.com/en-us/windows/advanced-settings/sudo/#security-considerations) for inline sudo.
 
@@ -51,12 +52,10 @@ directories are removed after their contents. symlinks are removed without follo
 ```sh
 sudo mudo apt opt gop stop remove venom.exe                 # ask, then erase
 sudo mudo apt opt gop stop remove -n venom.exe              # look first, change nothing
-sudo mudo apt opt gop stop remove --read-back -y venom.exe  # read the bytes back and compare
+sudo mudo apt opt gop stop remove --read-back venom.exe     # ask, overwrite, compare, then delete
 ```
 
 `--read-back` reads each file back after the overwrite and compares it with what was written. what a match proves, and what it does not, is in [guarantees and limits](guarantees-and-limits.md#what---read-back-proves).
-
-the platforms differ in small ways:
 
 - unix: after the rename, the tool checks that the hidden name is still the same file. a file that cannot be removed is refused before it is overwritten.
 - windows: the rename and the delete go through the open file handle. on filesystems without posix delete, such as fat, the file goes when the handle closes. if the rename fails, the file is overwritten under its own name, and a file that cannot be deleted is found only after the overwrite.
@@ -75,7 +74,7 @@ here is a whole run on a file that git tracks and an editor backed up. the user 
       → change exposed passwords or revoke tokens. clones may have a copy
     editor backup: /home/ann/proj/.env~
       → to erase it too:
-        sudo mudo apt opt gop stop remove proj/.env 'proj/.env~'
+        sudo mudo apt opt gop stop remove -- proj/.env 'proj/.env~'
   ? cannot tell if overwrite reaches old blocks: / does not report its disk type
   not checked: other clones and forks, earlier versions in free space, backup tools, swap
 
@@ -86,7 +85,7 @@ still there: git history, /home/ann/proj/.env~ (editor backup)
 
 from the top:
 
-1. **the targets**: each target with its size. a directory shows its counts too, such as `4 files, 2 directories, 1 link, 9 bytes`. up to three targets are listed, then `and N more`.
+1. **the targets**: each target with its size. a directory shows its counts too, such as `4 files, 2 directories, 1 link, 9 bytes`. up to three targets are listed, then `and N more`. `-n -v` lists every target. no flag lists every entry under `-r`, even with `--exclude`. if you need to verify every name, skip recursive mode. list only the files you want to erase in `paths.txt`, one per line, and run `sudo mudo apt opt gop stop remove -n -v --files-from paths.txt` without `-r`.
 2. **fact rows**, marked `·` under a target (none in this sample): what the tool found out about the targets, up to two rows for the whole run. for a tree:
 
    ```
@@ -95,9 +94,9 @@ from the top:
        · 2 files have other names inside this tree (hard links)
    ```
 
-   other rows name compressed files, or the fscrypt folder, luks container or (on windows) bitlocker virtual disk that holds the target.
+   other rows name compressed files, or the fscrypt folder, luks container or (on windows) bitlocker virtual disk that holds the target. erasing one file leaves the container and its keys in place.
 3. **copies of known kinds**: other places the same data may still exist, of the kinds the tool knows how to look for: git, editor backups, sync folders, cloud placeholders, shared blocks, snapshots and [linux trash entries and thumbnails](check.md#linux-trash-and-thumbnails). a `→` marks a suggested action. mudo never adds copies to the erase. an editor backup inside a selected tree goes with the tree unless excluded. to include the backup in the example, cancel the first prompt and run the suggested command from `/home/ann`. if you already erased the file, name just the backup. when nothing is found, the line says `no copies of known kinds found (git, editor backups, sync)`, naming the checks that gave a full answer, and adds `git: could not check (...)` when git gave none. finding none does not prove there are no other copies. every kind is described in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
-4. **the verdict line**: whether overwriting the file writes over the old physical blocks on this storage. a filesystem that writes in place puts the new bytes into the same disk blocks as the old ones. copy-on-write filesystems and ssds put them elsewhere, and the old blocks survive until they happen to be reused ([by kind of storage](guarantees-and-limits.md#by-kind-of-storage)). the glyph tells you how to read the line:
+4. **the verdict line**: whether overwriting the file writes over the old physical blocks on this storage. a filesystem that writes in place puts the new bytes into the same disk blocks as the old ones. copy-on-write filesystems write elsewhere. an ssd can also redirect writes, so old data may survive ([by kind of storage](guarantees-and-limits.md#by-kind-of-storage)). the glyph tells you how to read the line:
 
    | glyph | example | meaning |
    | --- | --- | --- |
@@ -113,7 +112,7 @@ from the top:
    - when `--exclude` kept directories, entries are counted instead: `erased 3 of 4 entries; 1 directory kept because of --exclude`.
    - when some entries failed: `not finished:` and the counts, such as `not finished: erased 0 of 2 entries; kept 1 entry and the directory that holds it`.
 
-the card is kept short so that it and the question fit on an 80 by 24 terminal. what does not fit becomes `and N more (? lists them)` at the question, or `(-v lists them)` in a dry run or with `-y`; with `-v` the details follow, so it says `(listed below)`. paths and commands are never cut. the limit of each part is in [card layout](reference.md#card-layout).
+what does not fit becomes `and N more (? lists them)` at the question, or `(-v lists them)` in a dry run or with `-y`; with `-v` the details follow, so it says `(listed below)`. paths and commands are never cut. the limit of each part is in [card layout](reference.md#card-layout).
 
 ### details
 
@@ -131,7 +130,7 @@ the card is kept short so that it and the question fit on an 80 by 24 terminal. 
         git filter-repo --path .env --invert-paths
     editor backup: /home/ann/proj/.env~
       → to erase it too:
-        sudo mudo apt opt gop stop remove proj/.env 'proj/.env~'
+        sudo mudo apt opt gop stop remove -- proj/.env 'proj/.env~'
     ext4 at / · disk type not reported · no compression · encryption: none detected · lvm
     ? cannot tell if overwrite reaches old blocks: / does not report its disk type
     → what the disk reports: lsblk -d -o NAME,ROTA,TRAN,MODEL
@@ -161,7 +160,9 @@ what git cannot see: git is asked about the index (staged files), the history th
 
 ## before anything is erased
 
-mudo checks every named path first. a [refusal at this stage](safety.md) stops the run before erasure with exit code 1. an error during the walk, such as a windows cloud file that mudo cannot erase, can leave earlier files erased. the run then returns 4.
+mudo checks every named path first. a [refusal at this stage](safety.md), including a failure to count a tree, stops the run before erasure with exit code 1. a known boundary such as the [depth limit](reference.md#depth-limit) stays outside the walk.
+
+before creating the log or erasing anything, mudo checks the selected entries again, even with `-y`. if their names, identities, types or file sizes changed, it stops with exit code 4. run `-n` again to review the paths. a change or an error detected later can leave earlier files erased.
 
 then every erase, with or without `-y`, `-n` or `--json`, gathers what the card needs. all of it is read-only:
 
@@ -225,8 +226,8 @@ error: cannot ask the question: stdin or stderr is not a terminal
 
 a run of more than 1000 entries or 10 gib in all, with or without `-r`, does not accept `y`. you type something instead, once, so that a reflexive `y` cannot erase something big:
 
-- one target whose name is printable ascii without spaces at either end: its name, as in this question for a directory named `2023`: `erase 1 directory (1,291 entries, 2.3 gib)? type 2023 to confirm [?]:`.
-- several targets, or a name with other characters: the entry count of the whole run, as in `type 1,295 to confirm [?]:`. the commas may be left out. the count confirms the whole run.
+- one target whose name is printable ascii without spaces at either end, except for `?`, `y`, `yes`, `n` and `no` in any letter case: its name, as in this question for a directory named `2023`: `erase 1 directory (1,291 entries, 2.3 gib)? type 2023 to confirm [?]:`.
+- several targets, a reserved answer or any other name that cannot be typed as shown: the entry count of the whole run, as in `type 1,295 to confirm [?]:`. the commas may be left out. the count confirms the whole run.
 - `?` prints the details and asks again. trailing spaces do not matter, and on windows neither does case; the exact rules are in [typed confirmation](reference.md#typed-confirmation).
 - end of input, or a wrong answer (`the name did not match; nothing was erased`, `the number did not match; nothing was erased`), ends the run with exit code 3.
 
@@ -242,7 +243,7 @@ a directory needs `-r`. the tool walks it depth-first and erases the contents be
 
 some entries are kept, that is, left in place:
 
-- `--exclude <glob>` skips matching entries. the directories that hold them are kept, and the run still ends with exit code 0. a warning names each directory that holds excluded entries: `kept DIR: N entries excluded by --exclude`. rules: [exclude globs](reference.md#exclude-globs).
+- `--exclude <glob>` skips matching entries. matching is case sensitive. on windows, both `/` and `\` separate path components. the directories that hold them are kept, and the run still ends with exit code 0. a warning names each directory that holds excluded entries: `kept DIR: N entries excluded by --exclude`. rules: [exclude globs](reference.md#exclude-globs).
 - a mount point or another filesystem inside the tree is skipped and reported, the directory that holds it is kept, and the run ends with exit code 4. see [mount points](safety.md#mount-points).
 - a directory whose parent cannot be modified is not removed: its contents are erased first, then the error is reported for the directory.
 
@@ -254,7 +255,7 @@ note: 4 paths read from stdin
 note: dir/sub and 2 more paths are inside other targets and are erased with them
 ```
 
-a path that `--exclude` keeps out of the directory's walk stays its own target and is erased, since a path you name is never excluded. a second name of the same file (a hard link) is also erased as its own target.
+an explicit path stays a target even when `--exclude` skips it inside a directory. on unix, naming a [hard link](safety.md#hard-links) separately makes mudo refuse the run by default, even if you also name its directory. to let mudo check that every name lies inside the tree, pass just the directory with `-r`.
 
 ## recipes
 
@@ -280,7 +281,7 @@ to keep a record of what was erased, add `--log`.
 sudo mudo apt opt gop stop remove -r --log erase.jsonl build/
 ```
 
-the log records what happened to each object and the verdict of each target ([log format](reference.md#log-format)). the file must not exist yet and must not lie inside what you erase. it holds file names, not contents, and on unix it is created with mode 0600. put the log in a directory you own to read it without sudo. after a crash on linux or macos, look for a `started` record without a matching `entry` and check its `hidden` path. a log is a record of what the tool did, not proof that the data is unrecoverable.
+the log records what happened to each object and the verdict of each target ([log format](reference.md#log-format)). the file must not exist yet and must not lie inside what you erase. it holds file names, not contents, and on unix it is created with mode 0600. put the log in a directory you own to read it without sudo. after a crash on linux or macos, look for a `started` record without a later `entry` with the same `path` and check its `hidden` path. a log is a record of what the tool did, not proof that the data is unrecoverable.
 
 for the unused space of a volume, see [free-space](free-space.md).
 
@@ -299,7 +300,7 @@ look for the same relative path inside a mounted btrfs snapshot or under [`.zfs/
 
 to keep the original online, first confirm the upload has finished. in finder, control-click the file in icloud drive and choose [remove download](https://support.apple.com/en-ie/guide/mac-help/mchl1a02d711/27/mac/27). for onedrive in windows, right-click the file in explorer and choose [free up space](https://support.microsoft.com/en-us/onedrive/save-disk-space-with-onedrive-files-on-demand-for-windows). in dropbox, right-click the file and choose [make online-only](https://help.dropbox.com/sync/make-files-online-only). these controls do not guarantee that the old blocks are gone.
 
-deleting a file in a sync folder can delete it on other devices. the provider can still keep earlier versions and deleted files. mudo does not check your account. these links to the providers' instructions were checked on 2026-12-29.
+deleting a file in a sync folder can delete it on other devices. the provider can still keep earlier versions and deleted files. mudo does not check your account.
 
 | provider | earlier versions | deleted files |
 | --- | --- | --- |
@@ -346,24 +347,24 @@ at the question, sigterm and sighup count as ctrl+c; on windows so do ctrl+break
 
 during an erase, the first ctrl+c, sigterm or sighup (a closing terminal) stops the write loops at the next write:
 
-- the file being overwritten gets its name back, but its contents may already be partly overwritten. on unix the name comes back only through an exclusive rename, one that fails rather than replace another entry ([paths and symlinks](safety.md#paths-and-symlinks)); on windows, when the earlier rename worked.
-- the progress bar is cleared, and the tool prints `stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)`.
-- then one `interrupted:` line with the entries erased so far and the file that may be partly overwritten, such as `interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly overwritten and is kept; the rest is untouched`, and `help: run the same command again to erase the rest`.
+- mudo tries to restore the file's name. if another file took that name, check the reported path of the original. even with its name restored, the file may be partly overwritten. only trust its contents after comparing them with a known good copy or checksum.
+- the progress bar disappears. `interrupted:` gives the counts and names the file if a write was in progress.
+- review the remaining paths with `-n`. a path from the previous command can now name a new file. choose a new `--log` path for another run.
 - paths not reached are not touched, and the run ends with exit code 4. when the signal comes on a later path, the `interrupted:` line names that path and says the paths after it are untouched.
-- a signal before anything in the first path is changed ends with `nothing was erased` and exit code 3. on unix this includes the hard-link listing of a tree.
+- before any change or failure, an interrupt gives exit code 3 even when earlier targets were entirely excluded. on unix this includes the hard link inventory.
 - closing the console window on windows waits up to four seconds for this stop.
 
-a second signal prints `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits at once with code 130. it does not restore the name, so a file can stay under its hidden name. on linux and macos, while a file is being written, the line names it instead: `quit at once: the file being written may stay partly overwritten as /data/.34b8d0abee89a9e2`. to finish, erase that path (`sudo mudo apt opt gop stop remove /data/.34b8d0abee89a9e2`), then run the first command again for the paths that were not reached; without a name in the line, `ls -a` shows the hidden file in its directory. a kill or a power loss has the same result, and a directory can be left partly erased under its original name.
+a second signal exits at once with code 130. a kill or power loss can also leave a partially overwritten file under a hidden name. on linux and macos, check the name printed at exit or the `hidden` path in an unfinished `started` record in the [log](reference.md#log-format). use `ls -a` to inspect the directory. windows has no `started` records. check the last error for a path and use `Get-ChildItem -Force` in the original directory. if the log and messages do not identify a file, leave it alone. a random name cannot establish that it came from this run.
 
 ## locked files on windows
 
-a file held open by another program is not erased by default. `--kill-holders` closes the programs that hold it:
+`--kill-holders` can close programs when windows reports a sharing or lock violation. an access denied error alone does not trigger a shutdown.
 
 - the tool lists the holders and asks before closing them, unless `-y` is given.
 - it asks the windows restart manager to shut them down, and forces it when they do not close (`RmForceShutdown`), so services among them are stopped too.
 - just before closing, it lists the holders again. if a program that was not shown in the question now holds the file, nothing is closed, the file is kept and the run ends with exit code 4. a listed program is recognized by its process identity, so a reused process id counts as not shown; a listed program that has exited meanwhile does not matter. this check and the closing are separate steps, so a program that opens the file in between can be closed too.
 - if the question is declined or gets no answer, the file is kept and the run stops as on an interrupt: nothing after it is touched, and the exit code is 3 when nothing was changed yet, otherwise 4.
-- after the holders close, the overwrite uses the size of the file as it is opened on the retry.
+- after the holders close, mudo checks the file again. if its identity, size or modification time changed, mudo stops before overwriting it.
 
 if the file still cannot be deleted after its contents are erased, the tool asks whether to delete it at the next reboot. with `-y` nothing is scheduled, the file stays and the run goes on. a declined question also leaves it in place and stops the run as on an interrupt. both end with exit code 4, since the contents are already erased.
 

@@ -207,7 +207,7 @@ fn a_signal_clears_the_bar_for_good() {
     assert_eq!(out.status.code(), Some(4), "{text:?}");
     assert!(file.exists());
     let stopping = text
-        .find("stopping: the current file gets its name back")
+        .find("stopping: the current file may be partly overwritten")
         .unwrap_or_else(|| panic!("{text:?}"));
     assert!(cleared_before(&text, stopping), "{text:?}");
     assert!(!text[stopping..].contains('\r'), "{text:?}");

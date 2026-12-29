@@ -128,12 +128,12 @@ impl Card<'_> {
     }
 }
 
-/// a name that is typed as it is shown: printable ascii without spaces at either end, which the
-/// answer loses, and not `?`, which asks for the depth view. other names are confirmed by the
-/// entry count: utf-8 is unreliable in the cooked input of some terminals, a windows console among
-/// them.
+/// a short answer to the ordinary question must never confirm a large erase. fall back to
+/// the count for those names and names a terminal cannot reliably return as shown.
 pub(super) fn typeable(name: &str) -> bool {
-    name != "?"
+    !["?", "n", "no", "y", "yes"]
+        .iter()
+        .any(|answer| name.eq_ignore_ascii_case(answer))
         && !name.is_empty()
         && name
             .bytes()

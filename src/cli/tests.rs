@@ -362,3 +362,57 @@ fn empty_dot_and_absolute_patterns_are_refused() {
     assert!(parse_exclude("/").is_err());
     assert!(parse_exclude("/tmp/x").is_err());
 }
+
+#[test]
+fn windows_exclusions_accept_both_separators_and_keep_case() {
+    for (raw, expected) in [
+        (r"sub\keep.txt", "sub/keep.txt"),
+        (r".\sub/Dir\*.TXT", "sub/Dir/*.TXT"),
+        (r"./.\build\", "build"),
+        (r"sub\dir/?.txt", "sub/dir/?.txt"),
+    ] {
+        assert_eq!(super::exclude_pattern(raw, true).unwrap(), expected);
+    }
+    for raw in [
+        r"\root",
+        r"/root",
+        r"\\server\share\*",
+        r"//server/share",
+        r"\\?\C:\file",
+        r"\\.\C:",
+        r"c:\file",
+        r"D:/file",
+        r"C:file",
+        r"C:",
+        r".\C:\file",
+        r".\\root",
+        r".\",
+    ] {
+        assert!(super::exclude_pattern(raw, true).is_err(), "{raw}");
+    }
+}
+
+#[test]
+fn unix_exclusions_keep_backslashes_and_drive_like_names_literal() {
+    for raw in [r"sub\keep.txt", r"\root", r"C:file", r"c:\file"] {
+        assert_eq!(super::exclude_pattern(raw, false).unwrap(), raw);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn erase_and_check_parse_windows_exclusions_alike() {
+    for raw in [r"sub\keep.txt", "sub/keep.txt"] {
+        let cli = parse(&["-r", "--exclude", raw, "tree"]).unwrap();
+        assert_eq!(cli.exclude, ["sub/keep.txt"]);
+        let cli = parse(&["check", "--exclude", raw, "tree"]).unwrap();
+        let Some(Mode::Check(check)) = cli.mode else {
+            panic!("expected check");
+        };
+        assert_eq!(check.exclude, ["sub/keep.txt"]);
+    }
+    for raw in [r"\file", r"\\server\share", r"C:\file", "C:file"] {
+        assert!(parse(&["-r", "--exclude", raw, "tree"]).is_err());
+        assert!(parse(&["check", "--exclude", raw, "tree"]).is_err());
+    }
+}

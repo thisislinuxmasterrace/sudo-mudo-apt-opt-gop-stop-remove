@@ -14,6 +14,8 @@ use crate::ui::shown;
 pub(super) struct Folded {
     pub(super) paths: Vec<PathBuf>,
     pub(super) selected: Vec<Selected>,
+    /// keep the original descriptors live even when the parent will process the entry.
+    pub(super) guards: Vec<Selected>,
     /// the same entry as an earlier target, under another spelling: (folded, kept).
     pub(super) repeats: Vec<(PathBuf, PathBuf)>,
     /// inside a directory target whose walk reaches it: (folded, kept).
@@ -83,6 +85,7 @@ pub(super) fn fold(paths: Vec<PathBuf>, selected: Vec<Selected>, excludes: &[Str
     let mut folded = Folded {
         paths: Vec::new(),
         selected: Vec::new(),
+        guards: Vec::new(),
         repeats: Vec::new(),
         inside: Vec::new(),
     };
@@ -93,7 +96,10 @@ pub(super) fn fold(paths: Vec<PathBuf>, selected: Vec<Selected>, excludes: &[Str
                 folded.selected.push(entry);
             }
             Some(Fold::Repeat(kept)) => folded.repeats.push((path.clone(), paths[kept].clone())),
-            Some(Fold::Inside(kept)) => folded.inside.push((path.clone(), paths[kept].clone())),
+            Some(Fold::Inside(kept)) => {
+                folded.inside.push((path.clone(), paths[kept].clone()));
+                folded.guards.push(entry);
+            }
         }
     }
     folded

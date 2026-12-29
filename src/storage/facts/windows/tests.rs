@@ -54,6 +54,27 @@ fn native_probe_rejects_wildcard_paths() {
 }
 
 #[test]
+fn absolute_parent_steps_use_the_same_checked_volume_as_the_direct_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, b"test").unwrap();
+    let alias = dir.path().join("work").join("..").join("file");
+    assert_eq!(find_path(&alias).unwrap(), path);
+    let guid = detail_guid(&path).unwrap();
+    assert_eq!(detail_guid(&alias), Some(guid));
+    let facts = volume_at(&path).unwrap();
+    assert_eq!(volume_at(&alias), Some(facts));
+    assert_eq!(medium_at(&alias), medium_at(&path));
+    assert_eq!(file_backed_at(&alias), file_backed_at(&path));
+    assert!(detail_jobs(&[alias]).is_empty());
+}
+
+#[test]
+fn verbatim_parent_steps_are_never_resolved_as_ordinary_paths() {
+    assert!(find_path(Path::new(r"\\?\C:\work\..\file")).is_none());
+}
+
+#[test]
 fn native_probe_stops_at_an_offline_ancestor() {
     let dir = tempfile::tempdir().unwrap();
     let ancestor = dir.path().join("offline");
@@ -69,6 +90,7 @@ fn native_probe_stops_at_an_offline_ancestor() {
     );
     let evidence = placeholder_at(&ancestor);
     let entry = entry_at(&file);
+    let guid = detail_guid(&file);
     // safety: reset the same disposable directory before it is removed.
     assert_ne!(
         unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_NORMAL) },
@@ -82,6 +104,7 @@ fn native_probe_stops_at_an_offline_ancestor() {
         }
     ));
     assert!(entry.is_none());
+    assert!(guid.is_none());
 }
 
 #[test]

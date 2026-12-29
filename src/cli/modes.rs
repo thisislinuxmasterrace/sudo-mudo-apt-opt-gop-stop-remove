@@ -35,7 +35,7 @@ pub struct FreeSpace {
     #[arg(short, long, help_heading = "output")]
     pub verbose: bool,
 
-    /// no progress or summary, and no card with -y; errors and what was not checked still print
+    /// hide progress and the summary. with -y, hide the card too unless this is a dry run
     #[arg(short, long, help_heading = "output")]
     pub quiet: bool,
 
@@ -202,6 +202,27 @@ const ERASING: [Flag; 7] = [
     ("--i-know-what-i-am-doing", None),
     ("--kill-holders", None),
 ];
+
+/// check the first positional after clap has validated the options. a mode word can also
+/// be a log name, list file or pattern, and `--` explicitly selects paths.
+pub(super) fn misplaced_mode(options: &[OsString]) -> Option<&'static str> {
+    let mut args = options.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_encoded_bytes() {
+            b"--" => return None,
+            b"--log" | b"--files-from" | b"--exclude" | b"--color" => {
+                args.next()?;
+            }
+            flag if flag.starts_with(b"-") && flag != b"-" => {}
+            name => {
+                return super::MODE_WORDS
+                    .into_iter()
+                    .find(|word| name == word.as_bytes());
+            }
+        }
+    }
+    None
+}
 
 /// whether the first word is a mode word followed by whitespace and more, in one argument. sudoers
 /// joins the arguments with spaces before it matches them, and its `*` matches spaces too, so

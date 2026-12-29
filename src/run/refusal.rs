@@ -9,7 +9,6 @@ use crate::cli::NAME;
 use crate::document::{Code, Refusal};
 use crate::explain::shell_word;
 use crate::ui::error::{Error, Help, Message};
-use crate::ui::shown;
 use crate::{EXIT_INCOMPLETE, EXIT_STOPPED};
 
 /// the one hint for a refusal that `--i-know-what-i-am-doing` lifts.
@@ -28,9 +27,11 @@ pub(super) fn of_target(path: &Path, refusal: &Refusal) -> Error {
                 .with_help(Help::fix(Message::text(BYPASS)))
         }
         Code::IsDirectory => {
-            error(Message::path(&absolute(path)).and_text(" is a directory")).with_help(
-                Help::command(format!("{NAME} -r {}", shell_word(&shown(path)))),
-            )
+            let help = match shell_word(path) {
+                Some(path) => Help::command(format!("{NAME} -r -- {path}")),
+                None => Help::fix(Message::text("use -r to erase a directory")),
+            };
+            error(Message::path(&absolute(path)).and_text(" is a directory")).with_help(help)
         }
         Code::FilesystemRoot => {
             let what = if path.parent().is_none() && path.has_root() {
@@ -133,10 +134,15 @@ mod tests {
         let text = lines(&error);
         assert!(text.contains(" is a directory\n"), "{text}");
         assert!(
-            text.ends_with(&format!("  help: {NAME} -r 'old project'\n")),
+            text.ends_with(&format!("  help: {NAME} -r -- 'old project'\n")),
             "{text}"
         );
         assert_eq!(error.code, EXIT_STOPPED);
+        let unsafe_name = of_target(Path::new("old\nproject"), &refusal);
+        assert_eq!(
+            unsafe_name.help.unwrap().plain(),
+            "use -r to erase a directory"
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub(crate) mod facts;
 mod fill;
 mod release;
 mod temp;
+mod volume;
 #[cfg(windows)]
 mod windows;
 
@@ -49,7 +50,9 @@ impl Directory {
         }
         #[cfg(windows)]
         {
-            windows::volume_space(&self.file).map(|(_, free)| free)
+            windows::volume_space(&self.file)
+                .ok()
+                .and_then(|space| space.free)
         }
     }
 
@@ -107,7 +110,6 @@ impl Directory {
             if let Some((code, on)) = crate::storage::opened_wipe_refusal(&self.file, false) {
                 return Err(Refusal::new(code, format!("is on {on}")).into_io());
             }
-            Ok(())
         }
         #[cfg(windows)]
         {
@@ -117,9 +119,9 @@ impl Directory {
             }
             let location = windows::checked_location(&self.file)?;
             crate::safety::validate_wipe_location(&self.path, &location, self.allow_protected)
-                .map(|_| ())
-                .map_err(Refusal::into_io)
+                .map_err(Refusal::into_io)?;
         }
+        volume::check_writable(&self.file)
     }
 }
 
@@ -162,7 +164,9 @@ pub fn wipe_selected(dir: &Directory, opts: &Options) -> io::Result<Outcome> {
     #[cfg(unix)]
     let bound = crate::storage::total_bytes_of_open(&dir.file);
     #[cfg(windows)]
-    let bound = windows::volume_space(&dir.file).map(|(total, _)| total);
+    let bound = windows::volume_space(&dir.file)
+        .ok()
+        .map(|space| space.total);
     wipe_pass(dir, opts, None, bound)
 }
 

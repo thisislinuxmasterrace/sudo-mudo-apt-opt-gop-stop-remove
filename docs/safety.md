@@ -35,7 +35,7 @@ an empty path argument (`""`) is an argument error with code 2. storage warnings
 
 ## paths and symlinks
 
-a symlink is never followed: erasing one removes the link, and what it points to is not touched. a link to a protected directory can therefore be removed, while the directory it points to stays.
+if you name a symlink itself, mudo removes only that link. if the link is a parent directory in the path, the system follows it. for example, if `link` points to `project`, naming `link/notes.txt` selects `project/notes.txt`.
 
 paths are normalized first, and `.` components are dropped, so a trailing slash does not follow a link. this differs from `rm` and most shells:
 
@@ -50,7 +50,9 @@ $ sudo mudo apt opt gop stop remove -n -r link/
 dry run: nothing was erased
 ```
 
-on unix, the tool holds on to what you confirmed: changing a symlink in a parent path after the question cannot redirect the erase, and if the selected file or directory itself is replaced, it is not erased and the run ends with code 4. a small gap remains between the last check and each write or delete. on windows the walk goes by path, so it cannot prevent such a swap by another process. the [details for reviewers](#details-for-reviewers) say exactly where the gaps are.
+mudo records the names and identities it counted, including file sizes. it checks every target again after confirmation and compares each directory and entry as it works. a change detected before the first erase stops the whole run. a later change can leave a partial result. in either case the exit code is 4. these checks also run with `-y` and `-f`.
+
+on unix, changing a symlink in a parent path after the question cannot redirect the erase. on windows the walk uses paths and file ids. on both systems the last check and the write or deletion are separate operations. stop programs that edit these files before confirming. see the [details for reviewers](#details-for-reviewers).
 
 ### details for reviewers
 
@@ -62,13 +64,13 @@ how the unix checks work:
 - linux opens a file for overwrite only after checking that the name is still the same regular file, so a fifo or device swapped in is not opened. where `/proc` is hidden or denied, or the process is out of file descriptors, the name is opened first and checked right after, so a swapped-in fifo or device can be opened briefly before it is refused.
 - one exception: on overlay without `redirect_dir=on` (the usual container setup), an emptied directory from a lower layer cannot be renamed, so its name is checked against the same identity and removed only while it is still empty. the gap between that check and the removal is the same as before the unlink. the directory is gone from the merged view; the lower layer keeps its copy.
 - before the question, unix keeps each selected parent directory open and records each target's identity. opened ancestors and protected directory identities are checked again during erasure. these checks remain separate from the later writes and deletion.
-- this uses one directory descriptor per target, plus one entry descriptor on linux so that the inode number cannot be reused. a list longer than the process's open-file limit is refused before erasure; a recursive directory target does not keep each child open separately.
+- this uses one directory descriptor per named target, including entries folded into a directory, plus one entry descriptor on linux so that the inode number cannot be reused. a list longer than the process's open-file limit is refused before erasure; a recursive directory target does not keep each child open separately.
 - the preview reads the paths as they are when it runs. it is not an atomic snapshot of what was kept open.
 
 how the windows checks work:
 
 - reparse points that are not recognized as symbolic links or junctions are refused, without changing their attributes or traversing them.
-- the walk goes by path: it cannot prevent substitutions by another process between a check and the operation, such as a parent directory swapped between confirmation and erase.
+- the walk checks the file id and type against the preview before handling each entry. a file cannot authorize a directory walk. a parent path can still change between a check and an operation.
 - a file is renamed and deleted through its open handle (posix delete, or the classic delete-on-close on filesystems without it, such as fat), so only the directory part of its path is exposed to such a swap.
 - only when the handle cannot delete is the file given its name back and deleted by path, and then only if the entry at the name, not a link's target, is still the erased file. the by-path rename is checked against the opened file before and after; the delete and deletion at reboot stay separate from the last check. deletion at reboot schedules the entry itself, never the target of a link.
 

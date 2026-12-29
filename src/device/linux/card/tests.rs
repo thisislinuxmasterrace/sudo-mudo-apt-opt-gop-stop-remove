@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::super::facts::Partition;
+use super::super::partitions::Partition;
 use super::*;
 use crate::ui::stream::{ColorChoice, Env, Output};
 
@@ -54,8 +54,14 @@ fn two_partitions() -> Facts {
     let mut facts = Facts::fixture();
     facts.size = 2 << 40;
     facts.partitions = vec![
-        Partition::fixture("sdb1", 1 << 40),
-        Partition::fixture("sdb2", 1 << 40),
+        Partition {
+            name: "sdb1".to_owned(),
+            bytes: 0..1 << 40,
+        },
+        Partition {
+            name: "sdb2".to_owned(),
+            bytes: 1 << 40..2 << 40,
+        },
     ];
     facts
 }
@@ -316,6 +322,31 @@ fn the_details_list_every_fact_and_the_drives_own_commands() {
         "{details}"
     );
     assert!(details.contains("media: not known to be a hard disk (queue/rotational is 0)"));
+}
+
+#[test]
+fn multi_device_mounts_limit_what_the_card_and_details_can_claim() {
+    let disk = fixture("sdb", false, None);
+    for kind in ["btrfs", "bcachefs", "zfs"] {
+        let mut facts = two_partitions();
+        facts.multi_device_fs = Some((kind.to_owned(), "/pool".into()));
+        for visible in [0, 1] {
+            if visible == 1 {
+                facts.mounts.push(("sdb1".to_owned(), "/mnt/data".into()));
+            }
+            let devices = [Device::new(&disk.target, &facts)];
+            let card = text(&lines(&devices, Notes::default()));
+            let details = text(&depth(&devices));
+            assert!(card.contains(&format!("{visible} shown as mounted")));
+            assert!(card.contains("mount table may omit members"));
+            assert!(!card.contains("none mounted"));
+            assert!(!details.contains("not mounted"));
+            assert!(details.contains("/dev/sdb2: 1.0 tib, mount status unknown"));
+            if visible == 1 {
+                assert!(details.contains("/dev/sdb1: 1.0 tib, mounted at /mnt/data"));
+            }
+        }
+    }
 }
 
 #[test]

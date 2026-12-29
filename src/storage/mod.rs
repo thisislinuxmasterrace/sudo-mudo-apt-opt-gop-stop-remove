@@ -70,12 +70,14 @@ const COPY_ON_WRITE: &[&str] = &[
 /// filesystems that live in ram. there are no disk blocks, but old pages may sit in swap.
 const MEMORY: &[&str] = &["tmpfs", "ramfs"];
 
-/// local filesystems: overwriting stays on this machine.
+/// locality alone says nothing about whether a filesystem can overwrite a block.
 const LOCAL: &[&str] = &[
-    "ext2", "ext3", "ext4", "xfs", "jfs", "reiserfs", "squashfs", "iso9660", "cd9660", "cdfs",
-    "udf", "vfat", "msdos", "fat", "fat32", "exfat", "ntfs", "ntfs3", "hfs", "hfsplus", "erofs",
-    "cramfs", "minix", "ocfs2", "ecryptfs", "ufs",
+    "ext2", "ext3", "ext4", "xfs", "jfs", "reiserfs", "udf", "vfat", "msdos", "fat", "fat32",
+    "exfat", "ntfs", "ntfs3", "hfs", "hfsplus", "minix", "ocfs2", "ecryptfs", "ufs",
 ];
+
+/// these formats are read-only even when the underlying disk accepts writes.
+pub(crate) const READ_ONLY: &[&str] = &["squashfs", "iso9660", "cd9660", "cdfs", "erofs", "cramfs"];
 
 /// network filesystems. overwriting happens on the server, which may keep copies.
 const NETWORK: &[&str] = &[
@@ -110,7 +112,7 @@ pub(crate) enum Kind {
 pub(crate) fn classify(fs_name: &str) -> Kind {
     if COPY_ON_WRITE.contains(&fs_name) {
         Kind::CopyOnWrite
-    } else if LOCAL.contains(&fs_name) {
+    } else if LOCAL.contains(&fs_name) || READ_ONLY.contains(&fs_name) {
         Kind::Local
     } else if MEMORY.contains(&fs_name) {
         Kind::Memory

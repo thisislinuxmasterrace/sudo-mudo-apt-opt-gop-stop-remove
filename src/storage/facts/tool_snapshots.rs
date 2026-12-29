@@ -2,49 +2,74 @@
 //! subvolume and each zfs dataset has a device number of its own, so targets that share one share
 //! its count.
 
-use std::os::unix::fs::MetadataExt;
-use std::path::Path;
-#[cfg(target_os = "linux")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::cache::Cache;
 use crate::advisory::Failure;
+use crate::snapshots::target::{self, Identity, Target};
 use crate::snapshots::tools::{self, Probe, Tool};
 
-static CACHE: Cache<u64, (), Probe> = Cache::new();
+static CACHE: Cache<(Tool, u64), (), Probe> = Cache::new();
 
 /// the count for `path`, from the run's probe of its device or a new one.
 pub(super) fn at(path: &Path, tool: Tool) -> Probe {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
+    let target = Target::open(path).ok_or(Failure::Unavailable)?;
+    if target.tool() != Some(tool)
+        || target::selected(path).is_some_and(|original| original != (target.id, tool))
+    {
         return Err(Failure::Unavailable);
-    };
-    CACHE
-        .get_or_probe(meta.dev(), true, || (), || tools::probe(tool, path))
+    }
+    let result = CACHE
+        .get_or_probe(
+            (tool, target.id.dev),
+            true,
+            || (),
+            || checked(path, &target, |target| tools::probe(tool, path, target)),
+        )
         .1
-        .unwrap_or(Err(Failure::Unavailable))
+        .unwrap_or(Err(Failure::Unavailable));
+    // a cache hit can involve a wait for another target's job.
+    if target.still_at(path) {
+        result
+    } else {
+        Err(Failure::Unavailable)
+    }
+}
+
+fn checked(path: &Path, target: &Target, probe: impl FnOnce(&Target) -> Probe) -> Probe {
+    let count = probe(target)?;
+    if target.still_at(path) {
+        Ok(count)
+    } else {
+        Err(Failure::Unavailable)
+    }
+}
+
+/// keep only the identity in the queue, not one open descriptor per pending job.
+fn queued(path: &Path, selected: Identity, tool: Tool) -> Probe {
+    let target = Target::open(path).ok_or(Failure::Unavailable)?;
+    if target.id != selected || target.tool() != Some(tool) {
+        return Err(Failure::Unavailable);
+    }
+    checked(path, &target, |target| tools::probe(tool, path, target))
 }
 
 /// one job per btrfs subvolume or zfs dataset under `paths`. a link is erased as a link and a
 /// special file is refused, so neither is probed.
-#[cfg(target_os = "linux")]
 pub(super) fn jobs(paths: &[PathBuf]) -> Vec<super::Job> {
     let mut jobs: Vec<super::Job> = Vec::new();
     for path in paths {
-        let Ok(meta) = std::fs::symlink_metadata(path) else {
+        let Some(target) = Target::open(path) else {
             continue;
         };
-        if !meta.is_file() && !meta.is_dir() {
-            continue;
-        }
-        let Some(tool) = crate::storage::filesystem_name(path)
-            .as_deref()
-            .and_then(Tool::of)
-        else {
+        let Some(tool) = target.tool() else {
             continue;
         };
-        if let Some(claim) = CACHE.claim_details(meta.dev()) {
+        target.remember(path, tool);
+        let selected = target.id;
+        if let Some(claim) = CACHE.claim_details((tool, selected.dev)) {
             let path = path.clone();
-            jobs.push(Box::new(move || claim.fill(tools::probe(tool, &path))));
+            jobs.push(Box::new(move || claim.fill(queued(&path, selected, tool))));
         }
     }
     jobs
@@ -53,6 +78,34 @@ pub(super) fn jobs(paths: &[PathBuf]) -> Vec<super::Job> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use crate::snapshots::tools::Count;
+
+    #[test]
+    fn a_replacement_during_a_probe_cannot_supply_a_cached_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live");
+        std::fs::write(&path, "original").unwrap();
+        let target = Target::open(&path).unwrap();
+        assert_eq!(
+            checked(&path, &target, |_| Ok(Count::Btrfs(0))),
+            Ok(Count::Btrfs(0))
+        );
+        let moved = dir.path().join("old");
+        let answer = checked(&path, &target, |_| {
+            std::fs::rename(&path, &moved).unwrap();
+            std::fs::write(&path, "replacement").unwrap();
+            Ok(Count::Btrfs(4))
+        });
+        assert_eq!(answer, Err(Failure::Unavailable));
+        assert_eq!(
+            queued(&path, target.id, Tool::Btrfs),
+            Err(Failure::Unavailable)
+        );
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&moved, &link).unwrap();
+        assert!(!target.still_at(&link));
+        assert!(target.still_at(&moved));
+    }
 
     #[test]
     fn filesystems_without_a_snapshot_tool_start_no_job() {

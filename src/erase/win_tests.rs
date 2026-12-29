@@ -17,7 +17,7 @@ fn options() -> Options {
     }
 }
 
-fn set_readonly(path: &Path, readonly: bool) {
+pub(super) fn set_readonly(path: &Path, readonly: bool) {
     let mut perms = fs::metadata(path).unwrap().permissions();
     perms.set_readonly(readonly);
     fs::set_permissions(path, perms).unwrap();
@@ -51,7 +51,7 @@ fn an_offline_file_is_overwritten_and_counted() {
     assert_eq!(crate::erase::take_placeholders(), 1);
 }
 
-fn holder() -> windows::Holder {
+pub(super) fn holder() -> windows::Holder {
     windows::Holder {
         pid: 0,
         name: "test holder".to_owned(),
@@ -60,7 +60,20 @@ fn holder() -> windows::Holder {
 }
 
 #[test]
-fn retry_uses_size_after_holder_changes_file_before_closing() {
+fn windows_exclusions_match_the_same_relative_path_with_either_separator() {
+    use clap::Parser;
+
+    for glob in [r"sub\keep.txt", "sub/keep.txt", r".\sub/keep.txt"] {
+        let cli =
+            crate::cli::Cli::try_parse_from(["mudo", "-r", "--exclude", glob, "tree"]).unwrap();
+        assert!(is_excluded(&cli.exclude, Path::new(r"sub\keep.txt")));
+        assert!(!is_excluded(&cli.exclude, Path::new(r"sub\KEEP.TXT")));
+        assert!(!is_excluded(&cli.exclude, Path::new(r"other\keep.txt")));
+    }
+}
+
+#[test]
+fn retry_without_a_preview_uses_the_size_after_the_holder_closes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data");
     let mut opts = options();
@@ -141,7 +154,7 @@ fn only_an_erase_that_reached_the_file_counts_as_a_change() {
     assert!(!crate::erase::take_changed());
     assert_eq!(fs::read(&path).unwrap(), b"data");
 
-    erase_file(&path, &opts).unwrap();
+    erase_file(&path, &opts, None).unwrap();
     assert!(crate::erase::take_changed());
     assert!(!path.exists());
 }
@@ -154,7 +167,7 @@ fn named_stream_contents_are_overwritten_before_unlink() {
     let stream = dir.path().join("data:secret");
     fs::write(&stream, vec![42; 2_500_017]).unwrap();
     let mut observer = File::open(&stream).unwrap();
-    erase_file(&path, &options()).unwrap();
+    erase_file(&path, &options(), None).unwrap();
     assert!(!path.exists());
     let mut bytes = Vec::new();
     observer.read_to_end(&mut bytes).unwrap();
@@ -178,7 +191,7 @@ fn locked_stream_keeps_main_contents_and_directory_streams_are_refused() {
         .share_mode(0)
         .open(&stream)
         .unwrap();
-    assert!(erase_file(&path, &options()).is_err());
+    assert!(erase_file(&path, &options(), None).is_err());
     drop(locked);
     assert_eq!(fs::read(&path).unwrap(), b"main");
     assert_eq!(fs::read(&stream).unwrap(), b"secret");
@@ -199,7 +212,7 @@ fn erased_file_leaves_no_hidden_name_behind() {
     fs::write(&path, vec![7; 4096]).unwrap();
     let observer = File::open(&path).unwrap();
 
-    erase_file(&path, &options()).unwrap();
+    erase_file(&path, &options(), None).unwrap();
 
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     drop(observer);
@@ -212,7 +225,7 @@ fn read_only_file_is_erased() {
     fs::write(&path, b"data").unwrap();
     set_readonly(&path, true);
 
-    erase_file(&path, &options()).unwrap();
+    erase_file(&path, &options(), None).unwrap();
 
     assert!(!path.exists());
 }
@@ -229,7 +242,7 @@ fn read_only_flag_is_restored_when_a_locked_file_is_kept() {
         .open(&path)
         .unwrap();
 
-    assert!(erase_file(&path, &options()).is_err());
+    assert!(erase_file(&path, &options(), None).is_err());
 
     drop(holder);
     assert!(is_readonly(&path));
@@ -292,7 +305,7 @@ fn hard_links_are_counted_and_never_refuse_an_erase() {
     assert_eq!(sums.iter().map(|sum| sum.bytes).sum::<u64>(), 100);
 
     assert!(validate_hard_link(&a, false).is_ok());
-    erase_file(&a, &options()).unwrap();
+    erase_file(&a, &options(), None).unwrap();
     assert!(!a.exists());
     let rest = fs::read(&b).unwrap();
     assert_eq!(rest.len(), 100);

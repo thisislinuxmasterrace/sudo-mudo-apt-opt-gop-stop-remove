@@ -1,6 +1,5 @@
-//! windows erase: walks by path (no descriptor-relative lookups, so a swap during the walk is not
-//! guarded against), compares every directory with the protected identities, handles files held by
-//! another process, and deletes through the open handle with posix semantics.
+//! windows erase: compares each entry to the preview and each directory to the protected
+//! identities. lookups by path still leave a race between a check and a path-based operation.
 //! exercised on windows ci and a windows vm, not on real windows hardware.
 
 use std::fs;
@@ -9,6 +8,7 @@ use std::io;
 use std::path::Path;
 
 use crate::log::{Done, Kind, Log};
+use crate::platform::windows::{FileId, file_id_of};
 use crate::safety::windows::{Protected, protected};
 
 use super::Options;
@@ -29,6 +29,7 @@ use file::{ReadOnly, check_selected_name, erase_file, unlink_with_random_name};
 /// symbolic links are removed without being followed, so their targets are never touched.
 /// directories are erased depth-first. a failing entry is reported and skipped; its directory
 /// is kept, so the error for the whole tree is returned.
+#[cfg(test)]
 pub fn erase_path(
     path: &Path,
     opts: &Options,
@@ -39,6 +40,7 @@ pub fn erase_path(
 }
 
 /// `erase_path` with the directories the walk must not enter given by the caller.
+#[cfg(test)]
 fn erase_path_with(
     path: &Path,
     opts: &Options,
@@ -46,9 +48,31 @@ fn erase_path_with(
     log: Option<&Log>,
     protected: &Protected,
 ) -> io::Result<bool> {
+    erase_tree(path, opts, excludes, log, protected, None)
+}
+
+pub(crate) fn erase_planned(
+    path: &Path,
+    opts: &Options,
+    excludes: &[String],
+    log: Option<&Log>,
+    selection: &super::Selection,
+) -> io::Result<bool> {
+    erase_tree(path, opts, excludes, log, protected(), Some(selection))
+}
+
+fn erase_tree(
+    path: &Path,
+    opts: &Options,
+    excludes: &[String],
+    log: Option<&Log>,
+    protected: &Protected,
+    selection: Option<&super::Selection>,
+) -> io::Result<bool> {
     erase_within(
         path,
         Walk {
+            selection,
             rel: Path::new(""),
             excludes,
             log,
@@ -64,11 +88,17 @@ fn erase_within(
     opts: &Options,
     protected: &Protected,
 ) -> io::Result<bool> {
-    super::check_depth(walk.rel)?;
     log_stopped(walk.log)?;
+    super::check_depth(walk.rel).map_err(|err| unseen(walk.log, path, err))?;
     // the target's assessment is in its log record; an entry needs only its own metadata, read
     // through a handle as the preview counted it.
-    let meta = crate::entry::counted_metadata(path).map_err(|err| unseen(walk.log, path, err))?;
+    let meta = crate::entry::counted_metadata(path).map_err(|err| {
+        unseen(
+            walk.log,
+            path,
+            super::selection::lookup_error(walk.selection, walk.rel, err),
+        )
+    })?;
     let (kind, size) = meta_kind(&meta);
     let result =
         super::check_interrupted().and_then(|()| erase_kind(path, &meta, walk, opts, protected));
@@ -99,6 +129,10 @@ fn erase_kind(
     protected: &Protected,
 ) -> io::Result<bool> {
     let file_type = meta.file_type();
+    let expected = walk
+        .selection
+        .map(|s| s.check_windows(walk.rel, path, meta))
+        .transpose()?;
 
     if file_type.is_symlink() {
         super::note_changed();
@@ -115,10 +149,14 @@ fn erase_kind(
         return Err(io::Error::new(io::ErrorKind::Unsupported, detail));
     }
     if file_type.is_dir() {
-        return erase_dir(path, walk, opts, protected);
+        return erase_dir(path, walk, opts, protected, expected);
     }
     if file_type.is_file() {
-        return erase_file(path, opts).map(|()| false);
+        let approved = match expected {
+            Some(id) => Some((id, meta.len(), meta.modified()?)),
+            None => None,
+        };
+        return erase_file(path, opts, approved).map(|()| false);
     }
     Err(super::special_file())
 }
@@ -151,16 +189,21 @@ fn erase_dir(
     walk: Walk<'_>,
     opts: &Options,
     protected: &Protected,
+    expected: Option<FileId>,
 ) -> io::Result<bool> {
     // the identity of every directory the walk enters, so a protected one is kept however it is reached.
     super::streams::check_base_path(path)?;
     let selected = protected.check_dir(path, opts.allow_protected)?;
+    let id = file_id_of(&selected)?;
+    if expected.is_some_and(|expected| id != expected) {
+        return Err(super::changed(walk.rel));
+    }
     if !super::streams::names(&selected)?.is_empty() {
         return Err(io::Error::other(
             "directory has named data streams; refusing to erase it without full stream coverage",
         ));
     }
-    let mut keep = ReadOnly::clear(path)?;
+    let mut keep = ReadOnly::clear_for(path, Some(id))?;
     let result = erase_dir_contents(path, &selected, walk, opts, protected);
     if matches!(result, Ok(false)) {
         keep.done();
@@ -178,12 +221,20 @@ fn erase_dir_contents(
     // list first, so the directory is not changed while it is iterated.
     let entries: Vec<fs::DirEntry> = fs::read_dir(path)?.collect::<io::Result<_>>()?;
     check_selected_name(path, selected)?;
+    if let Some(selection) = walk.selection {
+        selection.check_names(
+            walk.rel,
+            walk.excludes,
+            entries.iter().map(fs::DirEntry::file_name),
+        )?;
+    }
     // entries on another device (a mount) are skipped.
     let parent_dev = device(&selected.metadata()?);
     let mut failed = 0usize;
     let mut excluded = 0usize;
     let mut kept_inside = false;
     for entry in &entries {
+        log_stopped(walk.log)?;
         let entry_path = entry.path();
         let entry_rel = walk.rel.join(entry.file_name());
         // an excluded directory is not entered either.
@@ -194,10 +245,12 @@ fn erase_dir_contents(
         }
         let child = Walk {
             rel: &entry_rel,
-            excludes: walk.excludes,
-            log: walk.log,
+            ..walk
         };
         let result = match is_mount_boundary(&entry_path, parent_dev) {
+            Ok(true) if walk.selection.is_some_and(|s| s.selected(&entry_rel)) => {
+                Err(unseen(walk.log, &entry_path, super::changed(&entry_rel)))
+            }
             Ok(true) => {
                 log_skipped_path(walk.log, &entry_path, MOUNT_BOUNDARY);
                 Err(io::Error::other(
@@ -205,11 +258,18 @@ fn erase_dir_contents(
                 ))
             }
             Ok(false) => erase_within(&entry_path, child, opts, protected),
-            Err(err) => Err(unseen(walk.log, &entry_path, err)),
+            Err(err) => Err(unseen(
+                walk.log,
+                &entry_path,
+                super::selection::lookup_error(walk.selection, &entry_rel, err),
+            )),
         };
         match result {
             Ok(inside_kept) => kept_inside |= inside_kept,
             Err(err) => {
+                if super::selection_changed(&err) {
+                    return Err(super::report::changed_child(&entry_path, err));
+                }
                 if err.kind() == io::ErrorKind::Interrupted {
                     if !entry_path.is_dir() {
                         super::entry_failed(&entry_path, &err);
@@ -242,6 +302,7 @@ fn erase_dir_contents(
             "directory acquired named data streams; the directory is kept",
         ));
     }
+    log_stopped(walk.log)?;
     crate::erase::check_interrupted()?;
     unlink_with_random_name(path, selected)?;
     Ok(false)

@@ -12,11 +12,36 @@ import time
 import zipfile
 
 
+# keep the readme's links usable offline. only ship named files, even in a local build.
+PUBLIC_FILES = (
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "README.md",
+    "RELEASING.md",
+    "SECURITY.md",
+    "docs/README.md",
+    "docs/architecture.md",
+    "docs/check.md",
+    "docs/demo/demo.gif",
+    "docs/development.md",
+    "docs/devices.md",
+    "docs/distribution.md",
+    "docs/free-space.md",
+    "docs/giving-away.md",
+    "docs/guarantees-and-limits.md",
+    "docs/keeping-secrets.md",
+    "docs/reference.md",
+    "docs/safety.md",
+    "docs/usage.md",
+)
+
+
 def entries(target, prefix, binary):
     files = {
         binary: Path("target") / target / "release" / binary,
-        "LICENSE": Path("LICENSE"),
-        "README.md": Path("README.md"),
+        **{name: Path(name) for name in PUBLIC_FILES},
     }
     for path in (
         "man/man1/mudo.1",
@@ -26,7 +51,7 @@ def entries(target, prefix, binary):
         "completions/_mudo.ps1",
     ):
         files[path] = Path("generated") / path
-    directories = {"", "completions/", "man/", "man/man1/"}
+    directories = {"", "docs/", "docs/demo/", "completions/", "man/", "man/man1/"}
     for path in sorted(files.keys() | directories):
         data = b"" if path in directories else files[path].read_bytes()
         mode = 0o755 if path in directories or path == binary else 0o644

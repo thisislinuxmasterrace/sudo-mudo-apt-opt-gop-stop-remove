@@ -114,6 +114,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         Err(err) => return device::refuse_paths(&err, cli, paths),
     }
 
+    // device checks need the exact original spellings, including duplicates. for files,
+    // drop trailing separators before lstat so a link is never followed as a directory.
+    let normalized = crate::paths::unique(paths);
+    let paths = normalized.as_slice();
     if !validate(paths, cli) {
         return stopped();
     }
@@ -144,10 +148,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         selected
     };
     #[cfg(unix)]
-    let (kept, selected, repeats) = {
+    let (kept, selected, repeats, guards) = {
         let folded = nested::fold(paths.to_vec(), selected, &cli.exclude);
         folded.print_notes();
-        (folded.paths, folded.selected, folded.repeats)
+        (folded.paths, folded.selected, folded.repeats, folded.guards)
     };
     #[cfg(unix)]
     let paths: &[PathBuf] = &kept;
@@ -164,7 +168,12 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     // the spinner turns while they and the copies pass run, and goes before the card.
     let checking = crate::progress::checking(opts.quiet);
     let probes = crate::probes::start(paths);
-    let parts = preview::summarize(paths, cli.recursive, &cli.exclude, cli.allow_protected);
+    let summarize = if cli.dry_run {
+        preview::summarize
+    } else {
+        preview::for_erase
+    };
+    let parts = summarize(paths, cli.recursive, &cli.exclude, cli.allow_protected);
     probes.join();
     #[cfg(target_os = "linux")]
     let report_cache = crate::storage::mountinfo::cache_reports();
@@ -203,6 +212,10 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
         return ExitCode::from(EXIT_DONE);
     }
 
+    let selections = match targets::selections(paths, &parts, cli.recursive) {
+        Ok(selections) => selections,
+        Err(code) => return code,
+    };
     if !cli.yes && card.nothing_to_erase() {
         print_lines(Stream::Stderr, &card.nothing_to_erase_lines());
         return ExitCode::from(EXIT_DONE);
@@ -238,6 +251,17 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
 
     #[cfg(target_os = "linux")]
     drop(report_cache);
+    if let Err(code) = targets::verify(
+        paths,
+        &selections,
+        &cli.exclude,
+        #[cfg(unix)]
+        &selected,
+        #[cfg(unix)]
+        &guards,
+    ) {
+        return code;
+    }
     let start = log::Start {
         mode: document::Mode::Erase.as_str(),
         read_back: cli.read_back,
@@ -263,6 +287,7 @@ pub fn run_erase(paths: &[PathBuf], cli: &Cli, opts: &erase::Options) -> ExitCod
     let removals = card.watch_copies(&selected);
     let outcome = Targets {
         paths,
+        selections: &selections,
         cli,
         opts,
         planned: &planned,
@@ -293,7 +318,12 @@ fn conclude(card: &Card<'_>, outcome: &Outcome, elapsed: Duration, cli: &Cli) ->
             stopped()
         }
         End::Interrupted { file } => {
-            print(summary::interrupted(entries, done, file.as_deref()));
+            print(summary::interrupted(
+                entries,
+                done,
+                file.as_deref(),
+                outcome.tally.failed > 1,
+            ));
             ExitCode::from(EXIT_INCOMPLETE)
         }
         End::NotStarted { path } => {
@@ -309,7 +339,29 @@ fn conclude(card: &Card<'_>, outcome: &Outcome, elapsed: Duration, cli: &Cli) ->
             leftovers(card, cli.quiet && cli.yes, true);
             ExitCode::from(EXIT_INCOMPLETE)
         }
+        End::Finished { failed: false } if done + outcome.tally.holding_excluded != entries => {
+            let text = "the recorded results do not account for every selected entry";
+            document::error(Code::SelectionChanged, None, text);
+            crate::ui::print_error(&refusal::during(text));
+            print(summary::not_finished(
+                entries,
+                &outcome.tally,
+                erase::disk_error_seen(),
+            ));
+            leftovers(card, cli.quiet && cli.yes, true);
+            ExitCode::from(EXIT_INCOMPLETE)
+        }
         End::Finished { failed: false } => {
+            let code = log::finish(ExitCode::from(EXIT_DONE));
+            if code != ExitCode::from(EXIT_DONE) {
+                crate::ui::failure!(
+                    "not finished: erased {} of {}; the log is incomplete",
+                    crate::ui::grouped(done),
+                    crate::ui::count_grouped(entries, "entry", "entries")
+                );
+                leftovers(card, cli.quiet && cli.yes, true);
+                return code;
+            }
             if !cli.quiet {
                 let mut lines = summary::erased(&card.action(), elapsed, entries, &outcome.tally);
                 if cli.read_back && outcome.tally.erased > 0 {
@@ -390,109 +442,4 @@ pub fn open_log(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn failed_signal_query_returns_invalid_before_installing_a_handler() {
-        let result =
-            crate::fault::with_failure("sigaction_query", 1, libc::EIO, start_interrupt_guard);
-        assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
-    }
-
-    #[test]
-    fn failed_log_open_returns_invalid_before_checking_its_location() {
-        let dir = tempfile::tempdir().unwrap();
-        let log_path = dir.path().join("erase.log");
-        #[cfg(unix)]
-        let denied = libc::EACCES;
-        #[cfg(windows)]
-        let denied = windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32;
-        let result = crate::fault::with_failure("open", 1, denied, || {
-            open_log(&log_path, &start(&[]), |_| {
-                panic!("a failed open has no location")
-            })
-        });
-
-        assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
-        assert!(!log_path.exists());
-    }
-
-    #[test]
-    fn open_log_removes_only_the_log_whose_location_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("target");
-        std::fs::create_dir(&target).unwrap();
-        let log_path = target.join("erase.log");
-        let sentinel = target.join("keep");
-        std::fs::write(&sentinel, b"keep this file").unwrap();
-        #[cfg(unix)]
-        let selected = [erase::Selected::open(&target).unwrap()];
-
-        let check = |created: &log::Log| {
-            created.check_open_location(
-                std::slice::from_ref(&target),
-                #[cfg(unix)]
-                &selected,
-            )
-        };
-        let mut rechecked = false;
-        let targets = [target.clone()];
-        let result = open_log(&log_path, &start(&targets), |created| {
-            rechecked = true;
-            assert!(log_path.is_file());
-            let error = check(created).unwrap_err();
-            assert!(
-                error.text.contains("the log would be erased with"),
-                "{error}"
-            );
-            assert_eq!(error.code, Code::LogInsideTarget);
-            Err(error)
-        });
-
-        assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
-        assert!(rechecked);
-        assert!(!log_path.exists());
-        let accepted = dir.path().join("erase.log");
-        drop(open_log(&accepted, &start(&targets), check).unwrap());
-        assert!(accepted.is_file());
-        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep this file");
-        // the accepted log starts with its `start` record, and nothing else is written yet.
-        let text = std::fs::read_to_string(&accepted).unwrap();
-        assert_eq!(text.lines().count(), 1, "{text}");
-        assert!(text.starts_with("{\"schema_version\":2,\"type\":\"start\","));
-    }
-
-    #[test]
-    fn a_log_that_cannot_take_its_start_record_is_removed() {
-        let dir = tempfile::tempdir().unwrap();
-        let log_path = dir.path().join("erase.log");
-        // the first write of the new file fails, the way a full disk does.
-        let result = crate::fault::with_failure("log_write", 1, disk_full(), || {
-            open_log(&log_path, &start(&[]), |_| Ok(()))
-        });
-
-        assert_eq!(result.err(), Some(ExitCode::from(EXIT_STOPPED)));
-        assert!(!log_path.exists());
-    }
-
-    fn start(paths: &[PathBuf]) -> log::Start<'_> {
-        log::Start {
-            mode: "erase",
-            read_back: false,
-            paths,
-            volume: None,
-        }
-    }
-
-    #[cfg(unix)]
-    fn disk_full() -> i32 {
-        libc::ENOSPC
-    }
-
-    #[cfg(windows)]
-    fn disk_full() -> i32 {
-        windows_sys::Win32::Foundation::ERROR_DISK_FULL as i32
-    }
-}
+mod tests;

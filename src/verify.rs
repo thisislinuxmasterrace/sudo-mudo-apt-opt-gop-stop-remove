@@ -7,7 +7,6 @@ use std::ops::Range;
 
 use rand::Rng;
 
-use crate::document::{Code, Refusal};
 use crate::erase::check_interrupted;
 
 pub(crate) const SEED_LEN: usize = 32;
@@ -104,11 +103,7 @@ pub(crate) fn check_ranges(
             "read-back found different bytes",
         )),
         Err(err) if err.kind() == io::ErrorKind::Interrupted => Err(err),
-        Err(err) => Err(Refusal::new(
-            Code::ReadBackFailed,
-            format!("read-back could not read the file: {err}"),
-        )
-        .into_io_kind(err.kind())),
+        Err(err) => Err(crate::erase::read_back_failed(err)),
     }
 }
 

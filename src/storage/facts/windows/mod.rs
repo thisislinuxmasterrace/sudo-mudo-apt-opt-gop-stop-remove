@@ -72,11 +72,7 @@ pub(super) fn detail_jobs(paths: &[PathBuf]) -> Vec<super::Job> {
 }
 
 fn detail_guid(path: &Path) -> Option<String> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return None;
-    }
-    guid_of(&open_handle(path)?)
+    guid_of(&open_attributes(path)?)
 }
 
 /// an attribute-only handle that recalls nothing and stops at placeholders and reparse points.
@@ -152,13 +148,9 @@ pub(super) fn entry_at(path: &Path) -> Option<PlaceholderEntry> {
 }
 
 fn find_path(path: &Path) -> Option<PathBuf> {
-    let absolute;
-    let path = if path.is_absolute() {
-        path
-    } else {
-        absolute = std::path::absolute(path).ok()?;
-        &absolute
-    };
+    // let windows resolve parent steps in ordinary absolute paths too. a remaining step in a
+    // verbatim path is unsafe to simplify and is refused below.
+    let path = std::path::absolute(path).ok()?;
     let mut normalized = OsString::new();
     let mut named = false;
     for component in path.components() {

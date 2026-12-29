@@ -107,6 +107,12 @@ pub(super) fn not_finished(entries: u64, tally: &Tally, disk_error: bool) -> Vec
             )),
         }
     }
+    if tally.holding_excluded > 0 {
+        text.push_str(&format!(
+            "; {} kept because of --exclude",
+            count_grouped(tally.holding_excluded, "directory", "directories")
+        ));
+    }
     let mut lines = vec![Line::item(
         0,
         vec![label("not finished:", Paint::Bold), words(text)],
@@ -121,7 +127,12 @@ pub(super) fn not_finished(entries: u64, tally: &Tally, disk_error: bool) -> Vec
 
 /// `interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly overwritten and is
 /// kept; the rest is untouched`. `file` is the entry that was being written.
-pub(super) fn interrupted(entries: u64, done: u64, file: Option<&str>) -> Vec<Line> {
+pub(super) fn interrupted(
+    entries: u64,
+    done: u64,
+    file: Option<&str>,
+    earlier_failure: bool,
+) -> Vec<Line> {
     let mut spans: Vec<Span> = vec![label("interrupted:", Paint::Bold)];
     let mut reached = done;
     match file {
@@ -133,12 +144,12 @@ pub(super) fn interrupted(entries: u64, done: u64, file: Option<&str>) -> Vec<Li
         }
         None => spans.push(words(erased_of(done, entries))),
     }
-    if reached < entries {
+    if reached < entries && !earlier_failure {
         spans.push(words("; the rest is untouched"));
     }
     vec![
         Line::item(0, spans),
-        help("run the same command again to erase the rest"),
+        help("review remaining paths with -n and use a new log if needed"),
     ]
 }
 
@@ -154,7 +165,7 @@ pub(super) fn not_started(entries: u64, done: u64, path: &Path) -> Vec<Line> {
                 words(" and the paths after it are untouched"),
             ],
         ),
-        help("run the same command again to erase the rest"),
+        help("review remaining paths with -n and use a new log if needed"),
     ]
 }
 
@@ -310,25 +321,28 @@ mod tests {
 
     #[test]
     fn interrupted_names_the_file_that_may_be_partly_overwritten() {
+        let earlier = text(&interrupted(3, 0, Some("second"), true), None, false);
+        assert!(earlier.contains("second"));
+        assert!(!earlier.contains("untouched"));
         assert_eq!(
             text(
-                &interrupted(1291, 412, Some("blobs/1c9e.pack")),
+                &interrupted(1291, 412, Some("blobs/1c9e.pack"), false),
                 Some(80),
                 false
             ),
-            "interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly\n  overwritten and is kept; the rest is untouched\n  help: run the same command again to erase the rest\n"
+            "interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly\n  overwritten and is kept; the rest is untouched\n  help: review remaining paths with -n and use a new log if needed\n"
         );
         assert_eq!(
-            text(&interrupted(1, 0, Some("big.bin")), None, false),
-            "interrupted: erased 0 of 1 entry; big.bin may be partly overwritten and is kept\n  help: run the same command again to erase the rest\n"
+            text(&interrupted(1, 0, Some("big.bin"), false), None, false),
+            "interrupted: erased 0 of 1 entry; big.bin may be partly overwritten and is kept\n  help: review remaining paths with -n and use a new log if needed\n"
         );
         assert_eq!(
-            text(&interrupted(5, 2, None), None, true),
-            "\x1b[1minterrupted:\x1b[0m erased 2 of 5 entries; the rest is untouched\n  \x1b[36mhelp:\x1b[0m run the same command again to erase the rest\n"
+            text(&interrupted(5, 2, None, false), None, true),
+            "\x1b[1minterrupted:\x1b[0m erased 2 of 5 entries; the rest is untouched\n  \x1b[36mhelp:\x1b[0m review remaining paths with -n and use a new log if needed\n"
         );
         assert_eq!(
             text(&not_started(3, 1, Path::new("/tmp/b")), None, false),
-            "interrupted: erased 1 of 3 entries; /tmp/b and the paths after it are untouched\n  help: run the same command again to erase the rest\n"
+            "interrupted: erased 1 of 3 entries; /tmp/b and the paths after it are untouched\n  help: review remaining paths with -n and use a new log if needed\n"
         );
     }
 

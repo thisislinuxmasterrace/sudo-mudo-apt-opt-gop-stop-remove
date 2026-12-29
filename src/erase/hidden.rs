@@ -281,10 +281,7 @@ fn restore_name(
 ) -> io::Error {
     match put_back(parent, name, hidden, shown) {
         Ok(()) => err,
-        Err(left) => io::Error::new(
-            err.kind(),
-            format!("{err}; the entry is left as {}", crate::ui::shown(&left)),
-        ),
+        Err(left) => super::left_as(err, &left),
     }
 }
 
@@ -300,11 +297,9 @@ pub(super) fn keep_partly_overwritten(
 ) -> io::Error {
     let text = match put_back(parent, name, hidden, shown) {
         Ok(()) => format!("{err}, the file is kept"),
-        Err(left) => format!("{err}; the entry is left as {}", crate::ui::shown(&left)),
+        Err(left) => return super::left_as(err, &left),
     };
-    // wrapping the message alone loses a read-back failure's code in the log and json.
-    let code = crate::document::Code::of_io(&err, crate::document::Code::Io);
-    crate::document::Refusal::new(code, text).into_io_kind(err.kind())
+    super::context(err, text)
 }
 
 /// a random name that is free in `parent` (ENOENT from fstatat). free at check time only.

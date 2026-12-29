@@ -29,56 +29,122 @@ impl Medium {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn medium(path: &Path) -> Medium {
+    block_dirs(path).map_or(Medium::Unknown, medium_of_members)
+}
+
+#[cfg(target_os = "linux")]
+fn medium_of_members(members: Vec<PathBuf>) -> Medium {
     static MEDIA: PerDisk<Medium> = PerDisk::new();
-    block_dir(path).map_or(Medium::Unknown, |dir| {
-        MEDIA.get_or_walk(dir, |dir| medium_of(dir, 0))
-    })
+    let answers = members
+        .into_iter()
+        .map(|dir| MEDIA.get_or_walk(dir, |dir| medium_of(dir, 0)));
+    combined(answers).unwrap_or(Medium::Unknown)
+}
+
+/// an empty list leaves a leaf's own queue to inspect. a disagreement is already an answer.
+#[cfg(target_os = "linux")]
+fn combined(mut answers: impl Iterator<Item = Medium>) -> Option<Medium> {
+    let first = answers.next()?;
+    if answers.all(|answer| answer == first) {
+        Some(first)
+    } else {
+        Some(Medium::Unknown)
+    }
 }
 
 /// targets on the same disk share a sysfs walk. resolving the device and its slaves can take
 /// dozens of lookups.
 #[cfg(target_os = "linux")]
-pub(super) struct PerDisk<T>(std::sync::Mutex<Vec<(PathBuf, T)>>);
+pub(super) struct PerDisk<T, K = PathBuf>(std::sync::Mutex<Vec<(K, T)>>);
 
 #[cfg(target_os = "linux")]
-impl<T: Copy> PerDisk<T> {
+impl<T: Clone, K: Eq> PerDisk<T, K> {
     pub(super) const fn new() -> Self {
         Self(std::sync::Mutex::new(Vec::new()))
     }
 
-    /// the answer for `dir`, from `walk` the first time it is asked.
-    pub(super) fn get_or_walk(&self, dir: PathBuf, walk: impl FnOnce(&Path) -> T) -> T {
+    /// the answer for a disk or mount, from `walk` the first time it is asked.
+    pub(super) fn get_or_walk(&self, key: K, walk: impl FnOnce(&K) -> T) -> T {
         let mut answers = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, answer)) = answers.iter().find(|(known, _)| *known == dir) {
-            return *answer;
+        if let Some((_, answer)) = answers.iter().find(|(known, _)| *known == key) {
+            return answer.clone();
         }
-        let answer = walk(&dir);
-        answers.push((dir, answer));
+        let answer = walk(&key);
+        answers.push((key, answer.clone()));
         answer
     }
 }
 
-/// the sysfs directory of the block device that holds `path`, `None` when it cannot be told.
+/// a single block stack can describe encryption and layers only for a single member.
 #[cfg(target_os = "linux")]
 pub(crate) fn block_dir(path: &Path) -> Option<PathBuf> {
+    let mut dirs = block_dirs(path)?;
+    if dirs.len() != 1 {
+        return None;
+    }
+    dirs.pop()
+}
+
+#[cfg(target_os = "linux")]
+fn block_dirs(path: &Path) -> Option<Vec<PathBuf>> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
-    let Ok(meta) = std::fs::metadata(path) else {
-        return None;
-    };
+    let meta = std::fs::metadata(path).ok()?;
     let mut dev = meta.dev();
-    // btrfs and similar filesystems report an anonymous device (major 0): the disk is the mount source.
     if nix::sys::stat::major(dev) == 0 {
+        // the mount source names just one member, even on a mixed btrfs volume.
+        if super::filesystem_name(path)? == "btrfs" {
+            return btrfs_members(path, &meta);
+        }
         let source = mount_source(path).and_then(|source| std::fs::metadata(source).ok());
         match source {
             Some(source) if source.file_type().is_block_device() => dev = source.rdev(),
             _ => return None,
         }
     }
-    Some(sysfs_block_dir(dev))
+    Some(vec![sysfs_block_dir(dev)])
+}
+
+#[cfg(target_os = "linux")]
+fn btrfs_members(path: &Path, meta: &std::fs::Metadata) -> Option<Vec<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
+
+    use nix::fcntl::{OFlag, open};
+    use nix::sys::stat::Mode;
+
+    use super::mountinfo::{self, Entry};
+    use crate::device::linux::topology::{NodeKind, Topology};
+
+    static MEMBERS: PerDisk<Option<Vec<PathBuf>>, (u64, Entry)> = PerDisk::new();
+    // assessment passes a /proc/self/fd path to the selected object.
+    let file =
+        std::fs::File::from(open(path, OFlag::O_PATH | OFlag::O_CLOEXEC, Mode::empty()).ok()?);
+    let opened = file.metadata().ok()?;
+    if opened.dev() != meta.dev() || opened.ino() != meta.ino() {
+        return None;
+    }
+    let mountinfo::Report { id, mount, table } = mountinfo::for_report(&file)?;
+    if mount.fs_type != "btrfs" {
+        return None;
+    }
+    MEMBERS.get_or_walk((id, mount), |(_, mount)| {
+        let (graph, source) = Topology::from_mount(mount, &table).ok()?;
+        let NodeKind::Btrfs { members } = &graph.nodes.get(&source)?.kind else {
+            return None;
+        };
+        if !graph.gaps.is_empty() || members.is_empty() {
+            return None;
+        }
+        Some(
+            members
+                .iter()
+                .map(|member| sysfs_block_dir(libc::makedev(member.major, member.minor)))
+                .collect(),
+        )
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -115,7 +181,8 @@ pub(crate) fn untrusted_reason(disk_dir: &Path) -> Option<&'static str> {
     // vendor strings are padded, and some carry a trailing comma ("VMware, ").
     let vendor = read("device/vendor");
     let vendor = vendor.as_deref().map(|v| v.trim_end_matches([',', ' ']));
-    let virtual_model = read("device/model").is_some_and(|model| model.contains("Virtual Disk"));
+    let virtual_model = read("device/model")
+        .is_some_and(|model| model.contains("Virtual Disk") || model.starts_with("QEMU "));
     if resolved.contains("/virtio")
         || resolved.contains("/vmbus")
         || matches!(vendor, Some("QEMU" | "VMware" | "VBOX" | "Msft"))
@@ -136,18 +203,17 @@ fn medium_of(block_dir: &Path, depth: u32) -> Medium {
     let Ok(dir) = std::fs::canonicalize(block_dir) else {
         return Medium::Unknown;
     };
-    if let Ok(entries) = std::fs::read_dir(dir.join("slaves")) {
-        let answers: Vec<Medium> = entries
-            .filter_map(Result::ok)
-            .map(|entry| medium_of(&entry.path(), depth + 1))
-            .collect();
-        if let Some(first) = answers.first().copied() {
-            return if answers.iter().all(|answer| *answer == first) {
-                first
-            } else {
-                Medium::Unknown
-            };
+    match std::fs::read_dir(dir.join("slaves")) {
+        Ok(entries) => {
+            let answers = entries.map(|entry| {
+                entry.map_or(Medium::Unknown, |entry| medium_of(&entry.path(), depth + 1))
+            });
+            if let Some(answer) = combined(answers) {
+                return answer;
+            }
         }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Medium::Unknown,
     }
     if let Ok(value) = std::fs::read_to_string(dir.join("queue").join("rotational")) {
         return match value.trim() {
@@ -215,7 +281,9 @@ mod tests {
         let (first, second) = (dir.path().join("first"), dir.path().join("second"));
         fs::write(&first, b"data").unwrap();
         fs::create_dir(&second).unwrap();
-        let walked = block_dir(&first).map_or(Medium::Unknown, |dir| medium_of(&dir, 0));
+        let walked = block_dirs(&first)
+            .and_then(|dirs| combined(dirs.iter().map(|dir| medium_of(dir, 0))))
+            .unwrap_or(Medium::Unknown);
         assert_eq!(block_dir(&first), block_dir(&second));
         for _ in 0..3 {
             assert_eq!(medium(&first), walked);
@@ -231,7 +299,7 @@ mod tests {
         let answers: PerDisk<u8> = PerDisk::new();
         let walks = &std::cell::Cell::new(0);
         let walk = |answer| {
-            move |_: &Path| {
+            move |_: &PathBuf| {
                 walks.set(walks.get() + 1);
                 answer
             }
@@ -246,6 +314,37 @@ mod tests {
         assert_eq!(answers.get_or_walk(sdb, walk(4)), 3);
         assert_eq!(answers.get_or_walk(sda, walk(5)), 1);
         assert_eq!(walks.get(), 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn btrfs_members_must_all_report_the_same_medium() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssd = disk_with(&dir.path().join("first"), "0\n");
+        let ssd2 = disk_with(&dir.path().join("second"), "0\n");
+        let hdd = disk_with(&dir.path().join("third"), "1\n");
+        let hdd2 = disk_with(&dir.path().join("fourth"), "1\n");
+        let missing = dir.path().join("missing");
+        assert_eq!(medium_of_members(vec![]), Medium::Unknown);
+        for pair in [
+            vec![ssd.clone(), hdd.clone()],
+            vec![hdd.clone(), ssd.clone()],
+            vec![hdd.clone(), missing.clone()],
+            vec![missing, ssd.clone()],
+        ] {
+            assert_eq!(medium_of_members(pair), Medium::Unknown);
+        }
+        assert_eq!(medium_of_members(vec![ssd, ssd2]), Medium::Flash);
+        assert_eq!(medium_of_members(vec![hdd, hdd2]), Medium::Rotational);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_member_with_an_unreadable_stack_cannot_report_rotational() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = disk_with(dir.path(), "1\n");
+        fs::write(disk.join("slaves"), "invalid listing").unwrap();
+        assert_eq!(medium_of_members(vec![disk]), Medium::Unknown);
     }
 
     #[cfg(target_os = "linux")]
@@ -271,6 +370,7 @@ mod tests {
         fs::create_dir_all(disk.join("device")).unwrap();
         for (vendor, model) in [
             ("QEMU    ", "QEMU HARDDISK"),
+            ("ATA     ", "QEMU HARDDISK   "),
             ("VMware, ", "VMware Virtual S"),
             ("VBOX    ", "HARDDISK"),
             ("Msft    ", "x"),
@@ -281,8 +381,9 @@ mod tests {
             assert_eq!(
                 untrusted_reason(&disk),
                 Some("virtual or hypervisor-backed disk"),
-                "{vendor}"
+                "{vendor} {model}"
             );
+            assert_eq!(medium_of(&disk, 0), Medium::Unknown);
         }
         fs::write(disk.join("device/vendor"), "ATA     ").unwrap();
         fs::write(disk.join("device/model"), "ST1000DM010").unwrap();

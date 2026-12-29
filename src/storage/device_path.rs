@@ -23,10 +23,13 @@ pub(crate) enum BadLink {
 /// device: it names that device and is erased through the resolved path. a link to anything else, such as a
 /// file, takes the file rules and is removed as a link, which does not touch its target.
 #[cfg(unix)]
-pub(crate) fn names_device(path: &Path) -> Result<bool, BadLink> {
+pub(crate) fn names_device(given: &Path) -> Result<bool, BadLink> {
     use std::os::unix::fs::FileTypeExt;
-    use std::path::Component;
 
+    // a trailing slash or dot would follow a directory link during lstat. check the same
+    // entry the file erase would use, but keep the original spelling for the link policy.
+    let normalized = crate::paths::normalize(given);
+    let path = normalized.as_path();
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return Ok(false);
     };
@@ -40,10 +43,7 @@ pub(crate) fn names_device(path: &Path) -> Result<bool, BadLink> {
             Err(_) => return Ok(false),
         };
         if under_disk && target.file_type().is_block_device() {
-            if path
-                .components()
-                .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
-            {
+            if dotted(given) {
                 return Err(BadLink::Dotted);
             }
             return Ok(true);
@@ -54,6 +54,15 @@ pub(crate) fn names_device(path: &Path) -> Result<bool, BadLink> {
         return Ok(false);
     }
     Ok(meta.file_type().is_block_device() || meta.file_type().is_char_device())
+}
+
+/// `Path::components` drops interior dots even on a path that has not been normalized.
+#[cfg(unix)]
+fn dotted(path: &Path) -> bool {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .split(|&byte| byte == b'/')
+        .any(|part| matches!(part, b"." | b".."))
 }
 
 #[cfg(unix)]
@@ -69,4 +78,24 @@ fn parent_under_dev_disk(path: &Path) -> bool {
 #[cfg(not(unix))]
 pub(crate) fn names_device(path: &Path) -> Result<bool, BadLink> {
     Ok(path.to_string_lossy().starts_with(r"\\.\"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dot_segments_survive_the_link_policy_check() {
+        for path in [
+            "/dev/./disk/by-id/name",
+            "/dev/disk/by-id/./name",
+            "/dev/disk/by-id/../by-id/name",
+            "/dev/disk/by-id/name/.",
+        ] {
+            assert!(dotted(Path::new(path)), "{path}");
+        }
+        for path in ["/dev/disk/by-id/name.1", "/dev/disk//by-id/..label"] {
+            assert!(!dotted(Path::new(path)), "{path}");
+        }
+    }
 }

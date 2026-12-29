@@ -233,6 +233,7 @@ fn a_failed_restore_names_the_file_even_when_a_parent_alias_is_gone() {
             &[],
             None,
             &super::Removals::default(),
+            None,
         )
     })
     .unwrap_err();

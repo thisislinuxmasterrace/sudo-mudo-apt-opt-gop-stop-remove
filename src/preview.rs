@@ -22,6 +22,8 @@ type DataId = crate::platform::windows::FileId;
 struct Walk<'a> {
     recursive: bool,
     enforce_root_rules: bool,
+    /// check can read hard links yet should only predict a default erase of git history.
+    history_root_rules: bool,
     excludes: &'a [String],
     /// data already counted, so hard links add their size once, also across paths.
     seen: HashSet<DataId>,
@@ -41,13 +43,22 @@ pub fn summarize(
     excludes: &[String],
     allow_protected: bool,
 ) -> Vec<Summary> {
-    summarize_paths(paths, recursive, excludes, allow_protected, false)
+    summarize_paths(paths, recursive, excludes, allow_protected, false, false)
+}
+
+pub(crate) fn for_erase(
+    paths: &[PathBuf],
+    recursive: bool,
+    excludes: &[String],
+    allow_protected: bool,
+) -> Vec<Summary> {
+    summarize_paths(paths, recursive, excludes, allow_protected, false, true)
 }
 
 /// counts each path the way `check` looks at it: always recursive, with no hard-link refusal, and
 /// a target that is a mount point is walked too, since nothing is erased.
 pub fn summarize_for_check(paths: &[PathBuf], excludes: &[String]) -> Vec<Summary> {
-    summarize_paths(paths, true, excludes, true, true)
+    summarize_paths(paths, true, excludes, true, true, false)
 }
 
 fn summarize_paths(
@@ -56,11 +67,13 @@ fn summarize_paths(
     excludes: &[String],
     allow_protected: bool,
     walk_mount_points: bool,
+    retain: bool,
 ) -> Vec<Summary> {
     let mut mounts = erase::MountScan::default();
     let mut walk = Walk {
         recursive,
         enforce_root_rules: erase::running_as_root() && !allow_protected,
+        history_root_rules: erase::running_as_root() && (!allow_protected || walk_mount_points),
         excludes,
         seen: HashSet::new(),
         names: HashMap::new(),
@@ -75,6 +88,7 @@ fn summarize_paths(
                 walk.shared = crate::storage::shared::checked_at(path);
             }
             let mut summary = Summary {
+                selection: retain.then(erase::Selection::default),
                 shared_checked: walk.shared,
                 ..Summary::default()
             };
@@ -85,6 +99,12 @@ fn summarize_paths(
                     add(&mut walk, &mut summary, path, Path::new(""), table);
                 }
                 Err(_) => summary.unreadable += 1,
+            }
+            if walk.history_root_rules
+                && summary.hard_linked > 0
+                && path.file_name().is_some_and(|name| name == ".git")
+            {
+                summary.coverage_limited = true;
             }
             summary.hard_linked_inside = walk
                 .names
@@ -126,6 +146,9 @@ fn add(
     mounts: &MountTable,
 ) -> Option<u64> {
     if erase::check_depth(rel).is_err() {
+        if let Some(selection) = &mut summary.selection {
+            selection.boundary(rel, true);
+        }
         summary.depth_limited = true;
         summary.unreadable += 1;
         return None;
@@ -139,6 +162,9 @@ fn add(
     };
     // the spinner's count grows only here, so a check that hangs shows a count that stays.
     crate::progress::counted();
+    if let Some(selection) = &mut summary.selection {
+        selection.record(rel, path, &meta);
+    }
 
     // enforce_root_rules is unix-only (root): on windows the link count is not read for it.
     if walk.enforce_root_rules && meta.is_file() && erase::link_count(path, &meta) > 1 {
@@ -293,10 +319,14 @@ fn add_children(
         let name = entry.file_name();
         let child_rel = rel.join(&name);
         let excluded = erase::is_excluded(walk.excludes, &child_rel);
+        let before = summary.uncovered(walk.history_root_rules);
         let walked = !excluded
             && match erase::is_mount_boundary_under(&child, parent_dev, real_dir.as_deref(), mounts)
             {
                 Ok(true) => {
+                    if let Some(selection) = &mut summary.selection {
+                        selection.boundary(&child_rel, false);
+                    }
                     summary.skipped += 1;
                     false
                 }
@@ -314,7 +344,8 @@ fn add_children(
         if excluded {
             summary.excluded += 1;
         }
-        note_marker(summary, dir, &name, entry.file_type().ok(), walked);
+        let covered = walked && summary.uncovered(walk.history_root_rules) == before;
+        note_marker(summary, dir, &name, entry.file_type().ok(), covered);
     }
     summary.backups.extend(
         crate::copies::backups_in_listing(&files)
@@ -340,102 +371,6 @@ fn note_marker(
         });
     } else if name == crate::copies::STFOLDER && file_type.is_some_and(|kind| kind.is_dir()) {
         summary.sync_markers.push(dir.to_path_buf());
-    }
-}
-
-impl Summary {
-    pub fn incomplete(&self) -> bool {
-        self.coverage_limited
-            || self.skipped + self.excluded + self.refused + self.unreadable + self.other > 0
-    }
-
-    /// entries the erase would remove: files, directories and links. an upper estimate for the strict
-    /// confirmation: directories kept because of `--exclude` are counted too.
-    pub fn objects(&self) -> u64 {
-        self.files + self.dirs + self.links
-    }
-
-    /// one line per kind of thing the walk counted, in the 0.3 summary form. the card has its own
-    /// lines now; the tests read these to check what the walk counted.
-    #[cfg(test)]
-    pub fn lines(&self, passes: u32) -> Vec<String> {
-        use crate::ui::count;
-
-        let mut first: Vec<String> = [
-            (self.files, "file", "files"),
-            (self.dirs, "directory", "directories"),
-            (self.links, "link", "links"),
-        ]
-        .into_iter()
-        .filter(|(n, _, _)| *n > 0)
-        .map(|(n, one, many)| count(n, one, many))
-        .collect();
-        if first.is_empty() {
-            first.push("nothing to erase".to_owned());
-        }
-        if self.files > 0 {
-            first.push(human_bytes(self.bytes));
-        }
-        first.push(count(u64::from(passes), "pass", "passes"));
-        let mut lines = vec![first.join(", ")];
-        if self.hard_linked > 0 {
-            lines.push(format!(
-                "{}: the other names lose their content too",
-                count(self.hard_linked, "hard-linked file", "hard-linked files")
-            ));
-        }
-        if self.skipped > 0 {
-            lines.push(format!(
-                "{} skipped",
-                count(
-                    self.skipped,
-                    "mount point or other filesystem",
-                    "mount points or other filesystems"
-                )
-            ));
-        }
-        if self.excluded > 0 {
-            lines.push(format!(
-                "{} excluded by --exclude",
-                count(self.excluded, "entry", "entries")
-            ));
-        }
-        if self.kept_dirs > 0 {
-            lines.push(format!(
-                "{} kept because of --exclude",
-                count(self.kept_dirs, "directory", "directories")
-            ));
-        }
-        if self.refused > 0 {
-            lines.push(format!(
-                "{} refused: a mount point or another filesystem",
-                count(self.refused, "target", "targets")
-            ));
-        }
-        if self.unreadable > 0 {
-            lines.push(count(
-                self.unreadable,
-                "unreadable entry",
-                "unreadable entries",
-            ));
-        }
-        if self.depth_limited {
-            lines.push(format!(
-                "directory nesting exceeds {} levels; deeper entries are kept",
-                erase::MAX_DEPTH
-            ));
-        }
-        if self.other > 0 {
-            lines.push(format!(
-                "{} refused (fifos, sockets, devices, unsupported reparse points)",
-                count(self.other, "special entry", "special entries")
-            ));
-        }
-        // excluded entries are left out on purpose, so they alone do not make the human summary incomplete.
-        if self.coverage_limited || self.skipped + self.refused + self.unreadable + self.other > 0 {
-            lines.push("the entries above were not checked for overwrite risks".to_owned());
-        }
-        lines
     }
 }
 

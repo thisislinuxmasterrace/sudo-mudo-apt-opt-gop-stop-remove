@@ -24,6 +24,23 @@ fn make_light_tree(root: &Path, name: &str, entries: usize) -> PathBuf {
 }
 
 #[test]
+fn ordinary_answers_never_confirm_a_large_tree_with_the_same_name() {
+    crate::common::require_sudo!();
+    let dir = tempfile::tempdir().unwrap();
+    let mut tree = make_light_tree(dir.path(), "tree", 1000);
+    for name in ["n", "no", "y", "yes", "N", "No", "Y", "yEs"] {
+        let target = dir.path().join(name);
+        fs::rename(&tree, &target).unwrap();
+        tree = target;
+        let out = answer(&["-r", path_str(&tree)], &[&format!("{name}\n")]);
+        assert_exit(&out, 3);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("type 1,001 to confirm"), "{stderr}");
+        assert_eq!(fs::read_dir(&tree).unwrap().count(), 1000);
+    }
+}
+
+#[test]
 fn large_recursive_erase_needs_the_directory_name() {
     crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();

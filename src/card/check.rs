@@ -94,8 +94,10 @@ impl Check<'_, '_> {
         for target in &self.card.targets {
             for item in &target.report.could_not_check {
                 let kinds: &[&str] = match item {
+                    CouldNotCheck::TargetMetadata => self.fail_on,
                     CouldNotCheck::PathCopies => &["git", "editor_backup", "sync"],
                     CouldNotCheck::Git
+                    | CouldNotCheck::GitRepositoryLimit
                     | CouldNotCheck::GitUnavailable
                     | CouldNotCheck::GitHistoryShallow => &["git"],
                     CouldNotCheck::LocalSnapshots

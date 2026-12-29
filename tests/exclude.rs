@@ -73,6 +73,28 @@ fn failed_tree_still_reports_its_excluded_entries() {
     assert!(!erased.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn an_exclusion_does_not_hide_a_refused_entry() {
+    crate::common::require_sudo!();
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    let kept = write_file(&tree, "keep");
+    let pipe = tree.join("pipe");
+    nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRUSR).unwrap();
+    for out in [
+        common::terminal::answer(&["-r", "--exclude", "keep", path_str(&tree)], &["y\n"]),
+        run(&["-ry", "--exclude", "keep", path_str(&tree)], ""),
+    ] {
+        assert_exit(&out, 4);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("nothing to erase"), "{stderr}");
+        assert!(stderr.contains("not a regular file"), "{stderr}");
+        assert!(pipe.exists() && kept.exists());
+    }
+}
+
 #[test]
 fn exclude_trailing_slash_means_the_name_at_any_depth() {
     crate::common::require_sudo!();

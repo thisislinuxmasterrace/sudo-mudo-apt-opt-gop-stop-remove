@@ -97,16 +97,84 @@ pub(crate) fn unique(given: &[PathBuf]) -> Vec<PathBuf> {
     paths
 }
 
-/// drops `.` components, so `./a` and `a` are the same path. a path made only of `.` stays `.`,
-/// while the empty path stays empty: it must be refused, not turned into the current directory.
-pub fn normalize(path: &Path) -> PathBuf {
-    // a windows device path such as `\\.\PhysicalDrive0` stays as given: its components add an
-    // implicit root, and `\\.\PhysicalDrive0\` names something else.
-    if let Some(Component::Prefix(prefix)) = path.components().next()
-        && matches!(prefix.kind(), std::path::Prefix::DeviceNS(_))
+/// only the drive prefix may contain a colon. check the original spelling, including unc shares.
+#[cfg(windows)]
+pub(crate) fn check_base_path(path: &Path) -> io::Result<()> {
+    use std::path::Prefix;
+
+    for part in path.components() {
+        if let Component::Prefix(prefix) = part {
+            match prefix.kind() {
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => continue,
+                Prefix::DeviceNS(name) => {
+                    if matches!(name.as_encoded_bytes(), [drive, b':'] if drive.is_ascii_alphabetic())
+                    {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if part.as_os_str().as_encoded_bytes().contains(&b':') {
+            return Err(io::Error::other(
+                "name the base file, not an individual data stream",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn normalized_components(path: &Path) -> PathBuf {
+    use std::ffi::OsString;
+    use std::path::Prefix;
+
+    // a stream name such as x:notes must never become a drive-relative path.
+    if check_base_path(path).is_err() {
+        return path.to_path_buf();
+    }
+    // a partial unc name must not lose a slash and become rooted on the current drive.
+    let raw = path.as_os_str().as_encoded_bytes();
+    if matches!(raw, [b'\\' | b'/', b'\\' | b'/', ..])
+        && !matches!(path.components().next(), Some(Component::Prefix(_)))
     {
         return path.to_path_buf();
     }
+    // appending to a PathBuf would parse each component as a new path and could reset its prefix.
+    let mut name = OsString::new();
+    let mut separator = false;
+    for part in path.components() {
+        match part {
+            Component::Prefix(prefix) => {
+                // the implicit root of a device or a bare unc share adds no separator.
+                if matches!(prefix.kind(), Prefix::DeviceNS(_))
+                    || prefix.as_os_str() == path.as_os_str()
+                {
+                    return path.to_path_buf();
+                }
+                // trim trailing separators on a verbatim link without resolving any dot steps.
+                if !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::UNC(..)) {
+                    return path.components().as_path().to_path_buf();
+                }
+            }
+            Component::CurDir => continue,
+            _ => {}
+        }
+        if separator {
+            name.push(r"\");
+        }
+        name.push(part.as_os_str());
+        separator = matches!(part, Component::Normal(_) | Component::ParentDir);
+    }
+    name.into()
+}
+
+/// drops `.` components, so `./a` and `a` are the same path. a path made only of `.` stays `.`,
+/// while the empty path stays empty: it must be refused, not turned into the current directory.
+pub fn normalize(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    let normalized = normalized_components(path);
+    #[cfg(not(windows))]
     let normalized: PathBuf = path
         .components()
         .filter(|component| !matches!(component, Component::CurDir))
@@ -219,6 +287,74 @@ mod tests {
             normalize(Path::new(r"\\.\PhysicalDrive0")),
             PathBuf::from(r"\\.\PhysicalDrive0")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stream_input_is_refused_without_reinterpreting_a_drive_letter() {
+        for raw in [
+            r"C:\work\c:notes",
+            r"\\server\share\x:stream",
+            r"\\?\UNC\server\share\x:stream",
+            r"\\?\C:\work\x:stream",
+            r"\\.\C:\work\x:stream",
+            r"C:\work\report:notes",
+            r"C:\work\file::$DATA",
+            r"work/x:stream",
+            r".\x:stream",
+            r"\x:stream",
+            r"C:x:stream",
+            r"dir:notes\file",
+            r"\\server\share:stream",
+        ] {
+            let path = Path::new(raw);
+            assert!(check_base_path(path).is_err(), "{raw}");
+            assert_eq!(normalize(path).as_os_str(), raw);
+            for null in [false, true] {
+                let sep = if null { "\0" } else { "\r\n" };
+                let list = format!("c:notes{sep}{raw}{sep}");
+                let paths = parse_paths(list.as_bytes(), null, "list").unwrap();
+                assert!(check_base_path(&paths[1]).is_err(), "{raw}");
+                assert_eq!(unique(&paths)[1].as_os_str(), raw);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalizing_ordinary_windows_paths_preserves_the_root_and_prefix() {
+        for (raw, expected) in [
+            (r"C:\work\x", r"C:\work\x"),
+            (r"c:notes", r"c:notes"),
+            (r"c:work\.\x\", r"c:work\x"),
+            (r"\\server\share\work\.\x\", r"\\server\share\work\x"),
+            (r"\\server\share", r"\\server\share"),
+            (r"\\server", r"\\server"),
+            (r"\work\x\.", r"\work\x"),
+            (r".\work\..\x", r"work\..\x"),
+            (r"\\?\C:\work\..\x", r"\\?\C:\work\..\x"),
+            (r"\\?\C:\work\link\", r"\\?\C:\work\link"),
+            (r"\\.\C:", r"\\.\C:"),
+            (r"C:\", r"C:\"),
+        ] {
+            let path = Path::new(raw);
+            assert!(check_base_path(path).is_ok(), "{raw}");
+            assert_eq!(normalize(path).as_os_str(), expected);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_log_cannot_be_a_new_stream_of_a_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        fs::write(&path, b"sentinel").unwrap();
+        let log = dir.path().join("file:journal");
+        let refusal = crate::log::check_path(&log, std::slice::from_ref(&path)).unwrap_err();
+        assert_eq!(refusal.code, crate::document::Code::LogCreateFailed);
+        assert!(crate::log::Log::create(&log).is_err());
+        assert!(!log.exists());
+        assert_eq!(fs::read(path).unwrap(), b"sentinel");
     }
 
     #[test]

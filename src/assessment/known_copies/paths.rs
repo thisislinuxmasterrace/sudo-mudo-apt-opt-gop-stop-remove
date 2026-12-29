@@ -47,7 +47,7 @@ pub(super) struct Resolved {
     /// the absolute target as given.
     pub(super) lexical: PathBuf,
     pub(super) real: PathBuf,
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(super) verified: bool,
 }
 
@@ -60,7 +60,7 @@ impl Resolved {
         };
         Self {
             lexical: target.to_path_buf(),
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             verified: real.is_some(),
             real: real.unwrap_or_else(|| target.to_path_buf()),
         }

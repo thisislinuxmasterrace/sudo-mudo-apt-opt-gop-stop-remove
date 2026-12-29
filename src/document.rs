@@ -297,12 +297,21 @@ pub(crate) fn interrupted() {
     document().interrupted = true;
 }
 
-/// prints the document when it was asked for and gives `code` back. a reader that closed stdout
-/// early changes nothing about the run, so a failed write is not an error of its own.
+/// the exit code describes the operation. a reader can close its pipe early, but a failed
+/// save needs a diagnostic even in quiet mode.
 pub(crate) fn finish(code: ExitCode) -> ExitCode {
     if wanted() {
         let line = document().render(number(code));
-        let _ = writeln!(std::io::stdout().lock(), "{line}");
+        let mut out = std::io::stdout().lock();
+        if let Err(err) = writeln!(out, "{line}").and_then(|()| out.flush())
+            && err.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "error: could not write the complete json result: {}",
+                crate::ui::error_reason(&err)
+            );
+        }
     }
     code
 }

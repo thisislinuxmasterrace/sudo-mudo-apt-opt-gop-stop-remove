@@ -21,10 +21,13 @@ use windows_sys::Win32::Foundation::{
     STATUS_SUCCESS, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, SYNCHRONIZE,
+    DELETE, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    GetVolumeInformationByHandleW, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+use windows_sys::Win32::System::SystemServices::FILE_READ_ONLY_VOLUME;
 
+use super::volume::Space;
 use crate::document::{Code, Refusal};
 use crate::platform::windows;
 
@@ -108,19 +111,42 @@ pub(super) fn is_remote(dir: &File) -> io::Result<bool> {
     Ok(info.Characteristics & FILE_REMOTE_DEVICE != 0)
 }
 
-pub(super) fn volume_space(dir: &File) -> Option<(u64, u64)> {
-    let mut info = FILE_FS_FULL_SIZE_INFORMATION::default();
-    query_volume(dir, FileFsFullSizeInformation, &mut info).ok()?;
-    let unit = u64::from(info.SectorsPerAllocationUnit) * u64::from(info.BytesPerSector);
-    if unit == 0 {
-        return None;
+pub(super) fn read_only(dir: &File) -> io::Result<bool> {
+    let mut flags = 0;
+    // safety: dir owns the live handle, flags is writable and unused outputs are null.
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            dir.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut flags,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
     }
-    let size = |units| u64::try_from(units).ok()?.checked_mul(unit);
-    Some((
-        // the caller's total may reflect a quota, but the free figure is volume-wide.
-        size(info.TotalAllocationUnits)?,
-        size(info.ActualAvailableAllocationUnits)?,
-    ))
+    Ok(flags & FILE_READ_ONLY_VOLUME != 0)
+}
+
+pub(super) fn volume_space(dir: &File) -> io::Result<Space> {
+    let mut info = FILE_FS_FULL_SIZE_INFORMATION::default();
+    query_volume(dir, FileFsFullSizeInformation, &mut info)?;
+    let unit = u64::from(info.SectorsPerAllocationUnit) * u64::from(info.BytesPerSector);
+    Space::from_units(
+        info.TotalAllocationUnits,
+        info.CallerAvailableAllocationUnits,
+        info.ActualAvailableAllocationUnits,
+        unit,
+    )
+    .ok_or_else(|| io::Error::other("the volume reported inconsistent space counts"))
+}
+
+pub(super) fn check_quota(dir: &File) -> io::Result<()> {
+    volume_space(dir)?.check_quota()
 }
 
 fn query_volume<T>(dir: &File, class: FS_INFORMATION_CLASS, info: &mut T) -> io::Result<()> {
@@ -159,8 +185,8 @@ mod tests {
     fn volume_queries_use_an_open_directory() {
         let root = tempfile::tempdir().unwrap();
         let dir = open_directory(root.path()).unwrap();
-        let (total, _) = volume_space(&dir).unwrap();
-        assert!(total > 0);
+        assert!(volume_space(&dir).unwrap().total > 0);
+        assert!(!read_only(&dir).unwrap());
         assert!(!is_remote(&dir).unwrap());
     }
 

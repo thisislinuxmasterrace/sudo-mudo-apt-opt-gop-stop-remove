@@ -129,11 +129,10 @@ impl FreeSpace {
             ));
         }
         for copy in &self.snapshots.copies {
-            if let KnownCopy::Snapshots { tool, .. } = copy {
-                lines.push(action(
-                    "list the snapshots:".to_owned(),
-                    Some(super::copies::snapshot_listing(tool, volume)),
-                ));
+            if let KnownCopy::Snapshots { tool, .. } = copy
+                && let Some(command) = super::copies::snapshot_listing(tool, volume)
+            {
+                lines.push(action("list the snapshots:".to_owned(), Some(command)));
             }
         }
         if let Some(facts) = facts_line(volume, TargetKind::Dir) {
@@ -256,10 +255,6 @@ impl FreeSpace {
     fn reach(&self) -> Vec<Line> {
         let volume = &self.facts.volume;
         let key = "destroying the key of encryption that was on before the data was written";
-        let mount = volume
-            .mount
-            .as_deref()
-            .map_or_else(|| "<mount>".to_owned(), shown);
         let reaches = |what: String| action(format!("what reaches old blocks: {what}"), None);
         let Some(cause) = self.verdict.causes().first().copied() else {
             return Vec::new();
@@ -269,7 +264,7 @@ impl FreeSpace {
                 let mut lines = vec![reaches(format!(
                     "only the drive's own erase of the whole disk, or {key}"
                 ))];
-                lines.extend(trim_after("the fill", volume, self.trim, &mount));
+                lines.extend(trim_after("the fill", volume, self.trim));
                 lines
             }
             Cause::CopyOnWrite => vec![copy_on_write(volume.filesystem.as_deref())],
@@ -281,7 +276,7 @@ impl FreeSpace {
                 "the journal keeps copies of file data until the filesystem writes over them; nothing here reaches them"
                     .to_owned(),
             )],
-            Cause::MediumUnknown => disk_report(volume, &mount, &self.dir),
+            Cause::MediumUnknown => disk_report(volume, &self.dir),
             Cause::Lvm => vec![action(
                 "list the lvm snapshots:".to_owned(),
                 Some("sudo lvs".to_owned()),

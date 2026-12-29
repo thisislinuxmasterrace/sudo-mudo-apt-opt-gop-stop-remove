@@ -10,7 +10,7 @@ when you really want to nuke the shit out of some files
 
 <img src="docs/demo/demo.gif" width="940" alt="check finds the git history and an editor backup of proj/.env; the erase card lists them, ? adds the details, y erases the file and names what is still there">
 
-a dry run (`-n`) prints the preview screen you would see before the confirmation question, and erases nothing:
+these examples require mudo 0.5. check `sudo mudo apt opt gop stop remove --version` first. on earlier versions `-n` could mean a pass count. in 0.5 a dry run (`-n`) prints the preview and erases nothing:
 
 ```
 $ sudo mudo apt opt gop stop remove -n proj/.env
@@ -21,7 +21,7 @@ $ sudo mudo apt opt gop stop remove -n proj/.env
       → change exposed passwords or revoke tokens. clones may have a copy
     editor backup: /home/ann/proj/.env~
       → to erase it too:
-        sudo mudo apt opt gop stop remove proj/.env 'proj/.env~'
+        sudo mudo apt opt gop stop remove -- proj/.env 'proj/.env~'
   ? cannot tell if overwrite reaches old blocks: / does not report its disk type
   not checked: other clones and forks, earlier versions in free space, backup tools, swap
 
@@ -32,7 +32,7 @@ what each line means: [reading the screen](docs/usage.md#reading-the-screen).
 
 ## install
 
-download a [release archive](https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/releases/latest), or install with a package manager:
+download a [release archive](https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove/releases/latest) and [verify it before use](docs/distribution.md#verify-a-release-archive), or install with a package manager. check the version before using the examples.
 
 ```sh
 cargo install sudo-mudo-apt-opt-gop-stop-remove
@@ -51,9 +51,11 @@ scoop install sudo-mudo-apt-opt-gop-stop-remove
 
 on arch linux: `yay -S sudo-mudo-apt-opt-gop-stop-remove-bin` (or any aur helper).
 
-cargo needs rust 1.88 or newer. the package is `sudo-mudo-apt-opt-gop-stop-remove`; the binary is `mudo`. sudo usually searches its own `secure_path`, not your `PATH`, so it may not find a binary in `~/.cargo/bin` or a user npm prefix. then run `sudo "$(command -v mudo)" apt opt gop stop remove ...`. [platforms and setup](docs/distribution.md).
+cargo needs rust 1.88 or newer. the package is `sudo-mudo-apt-opt-gop-stop-remove`; the binary is `mudo`. sudo usually searches its own `secure_path`, not your `PATH`, so it may not find a binary in `~/.cargo/bin` or a user npm prefix. then run `sudo "$(command -v mudo)" apt opt gop stop remove ...`. the npm launcher also needs `node` on sudo's path. [platforms and setup](docs/distribution.md).
 
 ## build from source
+
+in a checkout of the 0.5 source, use the built binary by its path.
 
 ```sh
 cargo build --release
@@ -97,7 +99,7 @@ after the erase, the tool repeats what it did and names the copies it left, for 
 - on unix, a mount point given as a target.
 - on unix, a hard-linked file whose other names are not all inside the tree being erased: overwriting one name would also wipe the data under the others.
 
-symlinks are removed without following them, so the file a link points to is never touched. a run of more than 1000 entries or 10 gib asks you to type the target's name or the entry count instead of `y`, so a reflexive `y` cannot erase something big. `-y` skips that too, except for a disk or partition, whose path must always be typed. [safety](docs/safety.md) lists every refusal and the option that lifts some of them.
+naming a symlink removes only the link. if `link` points to a directory, naming `link/notes.txt` selects the real file inside it. a run of more than 1000 entries or 10 gib asks you to type the target's name or the entry count instead of `y`, so a reflexive `y` cannot erase something big. `-y` skips that too, except for a disk or partition, whose path must always be typed. [safety](docs/safety.md) lists every refusal and the option that lifts some of them.
 
 ## more
 

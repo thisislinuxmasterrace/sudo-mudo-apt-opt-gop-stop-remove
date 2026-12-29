@@ -2,7 +2,7 @@
 //! written from an aligned buffer, with `fdatasync` after each pass.
 
 use std::alloc::{self, Layout};
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
@@ -48,10 +48,31 @@ pub(super) fn open_for_write(target: &Target, allow_busy: bool) -> Result<File, 
 fn check_node(file: &File, target: &Target) -> Result<(), String> {
     let shown = crate::ui::shown(&target.shown);
     let meta = file.metadata().map_err(|err| format!("{shown}: {err}"))?;
-    if !meta.file_type().is_block_device() || meta.rdev() != target.rdev {
+    if !meta.file_type().is_block_device()
+        || meta.rdev() != target.rdev
+        || !matches!(crate::storage::names_device(&target.shown), Ok(true))
+        || !still_named(target, &meta)?
+    {
         return Err(format!("{shown}: the device changed while it was opened"));
     }
     Ok(())
+}
+
+/// a retained descriptor keeps writes on the selected node, but the path used for confirmation
+/// and logging must still lead to it. checking both catches a replaced node at the same path.
+fn still_named(target: &Target, opened: &fs::Metadata) -> Result<bool, String> {
+    let unreadable = |err| {
+        format!(
+            "{}: could not recheck the device path: {err}",
+            crate::ui::shown(&target.shown)
+        )
+    };
+    let resolved = fs::canonicalize(&target.shown).map_err(unreadable)?;
+    if resolved != target.path {
+        return Ok(false);
+    }
+    let named = fs::metadata(&target.shown).map_err(unreadable)?;
+    Ok(named.dev() == opened.dev() && named.ino() == opened.ino() && named.rdev() == target.rdev)
 }
 
 /// the error for a device that could not be opened. EBUSY is the kernel's refusal of an exclusive
@@ -86,13 +107,10 @@ pub(super) fn unchanged(
 ) -> Result<bool, String> {
     let shown = crate::ui::shown(&target.shown);
     let now = inspect(target).map_err(|err| format!("{shown}: {err}"))?;
-    let opened = file
-        .metadata()
-        .map_err(|err| format!("{shown}: {err}"))?
-        .rdev();
+    let opened = file.metadata().map_err(|err| format!("{shown}: {err}"))?;
     let size =
         device_size(file).map_err(|err| format!("{shown}: could not read the size: {err}"))?;
-    if now != *expected || opened != target.rdev || size != expected.size {
+    if now != *expected || opened.rdev() != target.rdev || size != expected.size {
         return Ok(false);
     }
     if let Some(expected) = expected.disk_sequence {
@@ -100,9 +118,11 @@ pub(super) fn unchanged(
         // safety: file owns the block device descriptor and sequence is writable for the call.
         unsafe { read_disk_sequence(file.as_raw_fd(), &mut sequence) }
             .map_err(|err| format!("{shown}: could not read the disk sequence: {err}"))?;
-        return Ok(sequence == expected);
+        if sequence != expected {
+            return Ok(false);
+        }
     }
-    Ok(true)
+    still_named(target, &opened)
 }
 
 /// the size of a block device, from the open file: seeking from the end gives the device size.
@@ -130,6 +150,24 @@ pub(super) fn buffer_for(logical: u64) -> io::Result<AlignedBuf> {
     AlignedBuf::new(CHUNK, ALIGN.max(logical))
 }
 
+/// even a failure of the first write can leave some bytes changed. only preparation and
+/// checks before that call can establish that the device is untouched.
+#[derive(Debug)]
+pub(super) enum WriteError {
+    Before(io::Error),
+    Attempted(io::Error),
+}
+
+impl WriteError {
+    fn between_writes(offset: u64, err: io::Error) -> Self {
+        if offset == 0 {
+            Self::Before(err)
+        } else {
+            Self::Attempted(err)
+        }
+    }
+}
+
 /// writes one pass of random data over the whole device, then `fdatasync`. the buffer is allocated by
 /// the caller, so a failed allocation is known before the first write. the caller checks the state
 /// right before; the written bytes go to the run's progress bar.
@@ -138,27 +176,34 @@ pub(super) fn overwrite(
     size: u64,
     buf: &mut [u8],
     opts: &Options,
-) -> io::Result<()> {
+) -> Result<(), WriteError> {
     if opts.verbose {
         crate::ui::message!(info, "{}", erase::PASS_LINE);
     }
-    file.seek(SeekFrom::Start(0))?;
+    file.seek(SeekFrom::Start(0)).map_err(WriteError::Before)?;
     let mut offset = 0u64;
     while offset < size {
-        erase::check_interrupted()?;
+        let check =
+            || erase::check_interrupted().map_err(|err| WriteError::between_writes(offset, err));
+        check()?;
         let len = (size - offset).min(buf.len() as u64) as usize;
         erase::fill(&mut buf[..len]);
+        check()?;
         fault_io!("write", file.write_all(&buf[..len])).map_err(|err| {
-            io::Error::new(
+            WriteError::Attempted(io::Error::new(
                 err.kind(),
                 format!("write failed at offset {offset}: {err}"),
-            )
+            ))
         })?;
         crate::progress::add(len as u64);
         offset += len as u64;
     }
-    sync_pass(file)
-        .map_err(|err| io::Error::new(err.kind(), format!("could not flush the pass: {err}")))
+    sync_pass(file).map_err(|err| {
+        WriteError::Attempted(io::Error::new(
+            err.kind(),
+            format!("could not flush the pass: {err}"),
+        ))
+    })
 }
 
 /// a write buffer whose address is a multiple of `align`, which `O_DIRECT` requires.
@@ -202,6 +247,19 @@ mod confirmation_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_check_before_the_first_write_can_prove_nothing_changed() {
+        let signal = || io::Error::from(io::ErrorKind::Interrupted);
+        assert!(matches!(
+            WriteError::between_writes(0, signal()),
+            WriteError::Before(_)
+        ));
+        assert!(matches!(
+            WriteError::between_writes(512, signal()),
+            WriteError::Attempted(_)
+        ));
+    }
 
     #[test]
     fn data_sync_retries_eintr_and_propagates_io_errors() {
@@ -251,6 +309,35 @@ mod tests {
         let exit = super::super::erase(&cli.paths, &cli, &options());
         assert_eq!(exit, ExitCode::from(crate::EXIT_STOPPED));
         assert_eq!(fs::read(&path).unwrap(), b"original");
+    }
+
+    #[test]
+    fn the_confirmed_alias_must_still_name_the_opened_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = dir.path().join("node");
+        let alias = dir.path().join("alias");
+        let replacement = dir.path().join("other");
+        let file = File::create(&node).unwrap();
+        let opened = file.metadata().unwrap();
+        File::create(&replacement).unwrap();
+        std::os::unix::fs::symlink(&node, &alias).unwrap();
+        let target = Target {
+            shown: alias.clone(),
+            path: fs::canonicalize(&node).unwrap(),
+            typed: alias.to_str().unwrap().to_owned(),
+            name: "node".to_owned(),
+            sys: dir.path().join("sys"),
+            partition: false,
+            rdev: opened.rdev(),
+        };
+        assert!(still_named(&target, &opened).unwrap());
+        fs::rename(&alias, dir.path().join("original")).unwrap();
+        assert!(still_named(&target, &opened).is_err());
+        std::os::unix::fs::symlink(&replacement, &alias).unwrap();
+        assert!(!still_named(&target, &opened).unwrap());
+        fs::rename(dir.path().join("original"), &alias).unwrap();
+        fs::rename(&replacement, &node).unwrap();
+        assert!(!still_named(&target, &opened).unwrap());
     }
 
     #[test]

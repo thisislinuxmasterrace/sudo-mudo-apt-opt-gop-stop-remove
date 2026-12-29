@@ -77,6 +77,7 @@ impl Removals {
 /// on unix `mounts` is the mount table read for this argument.
 #[derive(Clone, Copy)]
 pub(super) struct Walk<'a> {
+    pub(super) selection: Option<&'a super::Selection>,
     pub(super) rel: &'a Path,
     pub(super) excludes: &'a [String],
     pub(super) log: Option<&'a Log>,

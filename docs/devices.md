@@ -39,7 +39,7 @@ erase 1 whole disk (2.0 tib)? type /dev/sdb to confirm [?]:
 
 line by line:
 
-- **the device:** its path and size, `whole disk` or `partition of /dev/sdb`. under it: the node a `/dev/disk/` link resolved to (`resolved to /dev/sdb`), the model and serial number when sysfs knows them, and for a whole disk its partitions (`no partitions`, `2 partitions, none mounted`). check these before you type anything.
+- **the device:** its path and size, `whole disk` or `partition of /dev/sdb`. under it: the node a `/dev/disk/` link resolved to (`resolved to /dev/sdb`), the model and serial number when sysfs knows them, and for a whole disk its partitions (`no partitions`, `2 partitions, none mounted`). if a mounted filesystem can span several disks and mudo cannot identify every member, the mount information is incomplete. check the devices before typing a path.
 - **the [verdict](guarantees-and-limits.md#the-verdict-line):** whether the overwrite reaches the old blocks, in the words of the file card. no verdict says the old data is gone.
   - `· overwrite writes in place: reported rotational`: the disk reports itself rotational and nothing speaks against it. this is still the disk's report, not proof.
   - `! overwrite may miss old blocks: ssd (<disk>)`: the disk reports no rotation.
@@ -65,7 +65,7 @@ name a block device such as `/dev/sdb` (a whole disk) or `/dev/sdb1` (a partitio
 - the exception is a link under `/dev/disk/` (such as `/dev/disk/by-id/...`) that resolves to a block device. the card then shows the node it resolved to. such a link named with `.` or `..` is refused, and so is one that cannot be resolved.
 - character devices are refused (`is not a block device`).
 - `-r` is refused, because a device is erased as a whole.
-- naming the same device twice, or a disk together with one of its partitions, is refused. two partitions of one disk are allowed.
+- mudo refuses a repeated device and a disk named together with one of its partitions. two partitions on the same disk must have known, disjoint ranges.
 - devices named together with files refuse the whole run, also with `-n`:
 
 ```
@@ -132,7 +132,7 @@ nothing was erased
 
 a refused partition gets no such advice, because each of those ways erases the whole drive. its refusal ends with its `help:` line and `nothing was erased`, and a partition refused for its medium says so in its note: `the drive's own erase can, but it erases the whole drive, including other partitions`.
 
-the tool refuses when it cannot tell. if sysfs (`queue/rotational`, `holders`, `size`, `dev`), `/proc/swaps` or the mount table cannot be read, or a `holders` entry is missing, the device is refused.
+mudo refuses the device if it cannot read the necessary sysfs values, `/proc/swaps` or the mount table. it checks each partition's start and size against the disk. it refuses missing, zero, overflowing or overlapping ranges, including a possible extended partition containing another partition. the override cannot lift these checks.
 
 a real run then opens the device exclusively, so the kernel refuses the open if the device is mounted or claimed by anything else. a busy device is refused with code 1 (`is busy (mounted or claimed by the kernel or another program)`). `--dry-run` does not open the device, so a dry run can pass where a real run is refused.
 
@@ -170,12 +170,12 @@ erase 1 whole disk (2.0 tib)? type /dev/sdb to confirm [?]:
 - `?` prints the details and asks again.
 - `-y` cannot skip this question.
 - stdin or stderr that is not a terminal stops the run with code 2, with or without `-y`, and `help: run it from a terminal: a device is erased only after its path is typed, and -y does not skip that`.
-- a wrong path stops the run with `the device path did not match; nothing was erased` and code 3.
+- type the path exactly as shown, including case. a wrong answer or extra spaces stop the run with code 3. mudo refuses a path it cannot display unambiguously, including a name that looks like a yes or no answer.
 - both happen before anything is written. `-n` needs no terminal.
 
 while the devices are written, one [progress bar](reference.md#progress) covers all of them. each device written ends with one line such as `erased /dev/sdb (whole disk, 2.0 tib) in 41 min 12 s`, with no time under a second and no line with `-q`.
 
-an interrupt leaves the device partly erased (`interrupted: /dev/sdb: device partly overwritten, the data cannot be restored`, exit code 4). nothing can restore it.
+an interrupt before the first write attempt leaves every device untouched and returns 3. after a write attempt or a completed device the exit code is 4. the message distinguishes a skipped device from one that may be partly overwritten. completed writes cannot be undone.
 
 ## --json and --log
 
@@ -197,7 +197,7 @@ an interrupt leaves the device partly erased (`interrupted: /dev/sdb: device par
 these details are for reviewers. they do not change what you type.
 
 - before the card is shown for the question, the device node is checked through a handle that does not open the device, then opened through that handle with `O_DIRECT` (and `O_EXCL` unless `--i-know-what-i-am-doing`). a replaced node is refused.
-- right before the pass, the tool reads the facts again and compares them with what the card showed, including the disk sequence number and partition offsets, and checks that the open descriptor still points at the same device (`rdev`) and the size is unchanged. a change or a failed check stops the erase: before the first device with exit code 1 and `nothing was erased`, after it with exit code 4.
+- right before the pass, mudo checks that the original path still resolves to the same node. it reads the facts again and compares them with what the card showed, including the disk sequence number and partition offsets, and checks that the open descriptor still points at the same device (`rdev`) and the size is unchanged. a change or a failed check stops the erase: before the first device with exit code 1 and `nothing was erased`, after it with exit code 4.
 - writes go from an aligned buffer, in 1 mib chunks: one pass of random data, as for files, then `fdatasync`.
 
 ## flags

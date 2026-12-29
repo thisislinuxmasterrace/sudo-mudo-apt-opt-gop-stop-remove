@@ -33,7 +33,7 @@ pub(crate) struct Pass {
     git: git::Pass,
     #[cfg(target_os = "linux")]
     desktop: Option<crate::copies::desktop::Search>,
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     repeats: std::collections::HashMap<PathBuf, Vec<PathBuf>>,
 }
 
@@ -131,7 +131,7 @@ pub(crate) struct GitCopy {
     pub(crate) erased_with_target: bool,
     /// in the index. `None` when git was not asked or could not tell, here and below.
     pub(crate) tracked: Option<bool>,
-    /// only in the index: added, never committed.
+    /// a staged addition at a path absent from history, excluding intent-to-add entries.
     pub(crate) staged: Option<bool>,
     pub(crate) in_history: Option<bool>,
     pub(crate) remote: Remote,
@@ -272,6 +272,8 @@ impl Detectors {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KnownCopies {
     pub(crate) copies: Vec<KnownCopy>,
+    /// folded aliases can have different git paths even inside a single work tree.
+    pub(crate) ambiguous_git_path: bool,
     pub(crate) could_not_check: Vec<CouldNotCheck>,
     /// emacs locks next to a named file: the file is open in an editor. they hold no data, so they
     /// are not copies and never change the question; the card shows them only with `-v`, and the
@@ -337,6 +339,19 @@ impl KnownCopies {
         }
     }
 
+    fn add_walk_facts(&mut self, summary: &Summary) {
+        self.add_placeholders(summary);
+        if summary.shared > 0 {
+            self.copies.push(KnownCopy::SharedBlocks {
+                count: summary.shared,
+            });
+        }
+        if summary.shared_unknown > 0 {
+            self.could_not(CouldNotCheck::SharedBlocks);
+        }
+        self.ran.shared_blocks = summary.shared_checked && summary.shared_unknown == 0;
+    }
+
     #[cfg(any(windows, test))]
     fn placeholder_check(&mut self, visible: bool) {
         self.ran.placeholders = visible;
@@ -358,10 +373,9 @@ pub(crate) fn find(path: &Path, kind: TargetKind, summary: &Summary) -> KnownCop
 }
 
 impl Pass {
-    /// folding two names for one entry avoids a second erase. either name can
-    /// be the one a desktop application recorded.
+    /// folding avoids a second erase. either name can appear in git or a desktop cache.
     pub(crate) fn with_repeats(_repeats: Vec<(PathBuf, PathBuf)>) -> Self {
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         {
             let mut pass = Self::default();
             for (alias, kept) in _repeats {
@@ -369,7 +383,7 @@ impl Pass {
             }
             pass
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(unix))]
         Self::default()
     }
 
@@ -382,6 +396,23 @@ impl Pass {
         summary: &Summary,
     ) -> KnownCopies {
         let kind = facts.kind;
+        // the walk counts the root itself. keep its evidence if the path disappeared
+        // or now names a different kind of entry.
+        let mut known = KnownCopies::default();
+        let walked = if summary.dirs > 0 {
+            TargetKind::Dir
+        } else if summary.files > 0 {
+            TargetKind::File
+        } else if summary.links > 0 {
+            TargetKind::Link
+        } else {
+            kind
+        };
+        if kind != walked {
+            known.could_not(CouldNotCheck::TargetMetadata);
+            known.add_walk_facts(summary);
+            return known;
+        }
         if facts.volume.os == Os::Windows
             && kind != TargetKind::Link
             && (kind == TargetKind::Other || !can_probe(path, summary))
@@ -393,9 +424,8 @@ impl Pass {
             return KnownCopies::unprobed(summary, details);
         }
         if !matches!(kind, TargetKind::File | TargetKind::Dir) {
-            return KnownCopies::default();
+            return known;
         }
-        let mut known = KnownCopies::default();
         let target = absolute(path);
         let dir = if kind == TargetKind::Dir {
             Some(target.as_path())
@@ -416,6 +446,10 @@ impl Pass {
             summary,
             &mut known,
         );
+        #[cfg(unix)]
+        if let Some(aliases) = self.repeats.get(path) {
+            self.git.add_aliases(&resolved, kind, aliases, &mut known);
+        }
         add_sync(ancestry.sync, summary, &resolved, &mut known);
         if let Some(root) = ancestry.trash {
             known.copies.push(KnownCopy::Trash { root });
@@ -437,16 +471,7 @@ impl Pass {
             known.open_in_editor = files.locks;
             known.ran.editor_backups = true;
         }
-        known.add_placeholders(summary);
-        if summary.shared > 0 {
-            known.copies.push(KnownCopy::SharedBlocks {
-                count: summary.shared,
-            });
-        }
-        if summary.shared_unknown > 0 {
-            known.could_not(CouldNotCheck::SharedBlocks);
-        }
-        known.ran.shared_blocks = summary.shared_checked && summary.shared_unknown == 0;
+        known.add_walk_facts(summary);
         snapshots::add(path, facts, &mut known);
         known
     }

@@ -102,7 +102,9 @@ impl<'a> Device<'a> {
                             .any(|(name, _)| *name == partition.name)
                     })
                     .count();
-                let state = if mounted == 0 {
+                let state = if self.facts.multi_device_fs.is_some() {
+                    format!("{mounted} shown as mounted, the mount table may omit members")
+                } else if mounted == 0 {
                     "none mounted".to_owned()
                 } else {
                     format!("{mounted} mounted")
@@ -134,7 +136,9 @@ impl<'a> Device<'a> {
                     .filter(|(name, _)| *name == partition.name)
                     .map(|(_, point)| shown(point))
                     .collect();
-                let state = if points.is_empty() {
+                let state = if points.is_empty() && self.facts.multi_device_fs.is_some() {
+                    "mount status unknown".to_owned()
+                } else if points.is_empty() {
                     "not mounted".to_owned()
                 } else {
                     format!("mounted at {}", points.join(", "))
@@ -142,7 +146,7 @@ impl<'a> Device<'a> {
                 facts.push(format!(
                     "/dev/{}: {}, {state}",
                     partition.name,
-                    human_bytes(partition.size)
+                    human_bytes(partition.size())
                 ));
             }
         }

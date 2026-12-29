@@ -2,8 +2,10 @@
 
 use std::fs::File;
 use std::io;
+#[cfg(unix)]
+use std::path::Path;
 
-use super::Directory;
+use super::{Directory, volume::is_out_of_space};
 
 fn random_name() -> String {
     format!(".fill-{:016x}", rand::random::<u64>())
@@ -11,12 +13,23 @@ fn random_name() -> String {
 
 /// on linux the file never gets a name when the filesystem supports `O_TMPFILE`; otherwise it is
 /// created and unlinked at once. on windows it is deleted when the last handle closes.
-pub(super) fn create(dir: &Directory) -> io::Result<File> {
+/// only an allocation can report a full volume as `None`. metadata and cleanup failures
+/// must stop the run, even if they happen to have the same error number.
+pub(super) fn create(dir: &Directory) -> io::Result<Option<File>> {
     #[cfg(target_os = "linux")]
-    if let Some(file) = create_unnamed(dir)? {
-        return Ok(file);
+    match create_unnamed(dir) {
+        Ok(None) => {}
+        result => return result.or_else(full_or_error),
     }
     create_named(dir, &random_name())
+}
+
+pub(super) fn full_or_error<T>(err: io::Error) -> io::Result<Option<T>> {
+    if is_out_of_space(&err) {
+        Ok(None)
+    } else {
+        Err(err)
+    }
 }
 
 /// `None` when the filesystem or the kernel cannot make a nameless file here.
@@ -44,7 +57,7 @@ fn create_unnamed(dir: &Directory) -> io::Result<Option<File>> {
 }
 
 #[cfg(unix)]
-fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
+fn create_named(dir: &Directory, name: &str) -> io::Result<Option<File>> {
     use nix::fcntl::{AtFlags, OFlag, openat};
     use nix::sys::stat::{Mode, SFlag, fstat, fstatat, mkdirat};
     use nix::unistd::geteuid;
@@ -52,16 +65,18 @@ fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
 
     // fat permissions are set at mount time. it can also fail to allocate a directory
     // when there is still room for an empty file entry.
+    let path = dir.path.join(name);
     if matches!(
         crate::storage::opened_filesystem_name(&dir.file).as_deref(),
         Some("vfat" | "msdos" | "exfat")
     ) {
-        return open_unlinked(&dir.file, name);
+        return open_unlinked(&dir.file, name, &path);
     }
     let device = fstat(&dir.file)?.st_dev;
     let owner = geteuid().as_raw();
-    let path = dir.path.join(name);
-    mkdirat(&dir.file, name, Mode::S_IRWXU)?;
+    if let Err(err) = mkdirat(&dir.file, name, Mode::S_IRWXU) {
+        return full_or_error(err.into());
+    }
     let leftover = |err: nix::errno::Errno| {
         io::Error::other(format!(
             "{err}; could not check private fill directory {}",
@@ -99,7 +114,7 @@ fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
         if has_extended_acl(private)? {
             return Err(io::Error::other("fill directory has an extended acl"));
         }
-        open_unlinked(private, "data")
+        open_unlinked(private, "data", &path.join("data"))
     })();
 
     let removed = fstatat(&dir.file, name, AtFlags::AT_SYMLINK_NOFOLLOW).and_then(|current| {
@@ -149,36 +164,69 @@ fn has_extended_acl(file: &File) -> io::Result<bool> {
 }
 
 #[cfg(unix)]
-fn open_unlinked(dir: &File, name: &str) -> io::Result<File> {
+fn open_unlinked(dir: &File, name: &str, path: &Path) -> io::Result<Option<File>> {
     use nix::fcntl::{AtFlags, OFlag, openat};
     use nix::sys::stat::{Mode, fstat, fstatat};
     use nix::unistd::{UnlinkatFlags, unlinkat};
 
-    let file = File::from(openat(
+    let file = match openat(
         dir,
         name,
         OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_CLOEXEC,
         Mode::S_IRUSR | Mode::S_IWUSR,
-    )?);
-    let opened = fstat(&file)?;
-    let current = fstatat(dir, name, AtFlags::AT_SYMLINK_NOFOLLOW)?;
-    if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino) {
-        return Err(io::Error::other("temporary fill entry changed"));
+    ) {
+        Ok(fd) => File::from(fd),
+        Err(err) => return full_or_error(err.into()),
+    };
+    unlink_verified(
+        path,
+        || {
+            let opened = fstat(&file)?;
+            let current = fstatat(dir, name, AtFlags::AT_SYMLINK_NOFOLLOW)?;
+            Ok((opened.st_dev, opened.st_ino) == (current.st_dev, current.st_ino))
+        },
+        || unlinkat(dir, name, UnlinkatFlags::NoRemoveDir).map_err(Into::into),
+    )?;
+    if fstat(&file)?.st_nlink != 0 {
+        return Err(io::Error::other(format!(
+            "temporary fill file {} is still linked",
+            crate::ui::shown(path)
+        )));
     }
-    unlinkat(dir, name, UnlinkatFlags::NoRemoveDir).map_err(|err| {
+    Ok(Some(file))
+}
+
+#[cfg(unix)]
+fn unlink_verified(
+    path: &Path,
+    mut matches: impl FnMut() -> io::Result<bool>,
+    unlink: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    // a second lookup after a failed stat is for cleanup only. never unlink a replacement.
+    let (verified, failure) = match matches() {
+        Ok(same) => (Ok(same), None),
+        Err(err) => (matches(), Some(err)),
+    };
+    let cleanup = match verified {
+        Ok(true) => unlink(),
+        Ok(false) => Err(io::Error::other("the entry changed")),
+        Err(err) => Err(err),
+    };
+    cleanup.map_err(|err| {
         io::Error::other(format!(
-            "could not unlink temporary fill file {name}: {err}"
+            "could not remove temporary fill file {}: {}",
+            crate::ui::shown(path),
+            crate::ui::error_reason(&err),
         ))
     })?;
-    if fstat(&file)?.st_nlink != 0 {
-        return Err(io::Error::other("temporary fill file is still linked"));
-    }
-    Ok(file)
+    failure.map_or(Ok(()), Err)
 }
 
 #[cfg(windows)]
-fn create_named(dir: &Directory, name: &str) -> io::Result<File> {
+fn create_named(dir: &Directory, name: &str) -> io::Result<Option<File>> {
     super::windows::create_temporary(&dir.file, name)
+        .map(Some)
+        .or_else(full_or_error)
 }
 
 #[cfg(all(test, unix))]
@@ -189,11 +237,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_failed_metadata_check_stops_the_fill_even_after_verified_cleanup() {
+        let mut checks = 0;
+        let mut removed = false;
+        let err = unlink_verified(
+            Path::new("dir/.fill-test"),
+            || {
+                checks += 1;
+                if checks == 1 {
+                    Err(io::Error::from_raw_os_error(libc::ENOSPC))
+                } else {
+                    Ok(true)
+                }
+            },
+            || {
+                removed = true;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::ENOSPC));
+        assert_eq!(checks, 2);
+        assert!(removed);
+    }
+
+    #[test]
+    fn unverified_or_replaced_fill_files_are_named_and_never_unlinked() {
+        let path = Path::new("dir/.fill-test/data");
+        for changed in [false, true] {
+            let err = unlink_verified(
+                path,
+                || {
+                    if changed {
+                        Ok(false)
+                    } else {
+                        Err(io::ErrorKind::PermissionDenied.into())
+                    }
+                },
+                || panic!("cannot identify the created file"),
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("dir/.fill-test/data"));
+        }
+        let err = unlink_verified(path, || Ok(true), || Err(io::ErrorKind::StorageFull.into()))
+            .unwrap_err();
+        assert!(err.to_string().contains("dir/.fill-test/data"));
+        assert!(!is_out_of_space(&err));
+    }
+
+    #[test]
     fn created_file_has_no_name_in_the_directory() {
         let dir = tempfile::tempdir().unwrap();
         let selected = Directory::open(dir.path(), false).unwrap();
 
-        let mut file = create(&selected).unwrap();
+        let mut file = create(&selected).unwrap().unwrap();
         file.write_all(b"x").unwrap();
 
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -204,7 +301,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let selected = Directory::open(dir.path(), false).unwrap();
 
-        let mut file = create_named(&selected, ".fill-test").unwrap();
+        let mut file = create_named(&selected, ".fill-test").unwrap().unwrap();
         file.write_all(b"x").unwrap();
 
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);

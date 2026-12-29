@@ -4,8 +4,10 @@
 
 mod card;
 mod facts;
+mod interrupt;
 mod log_check;
 mod mounts;
+mod partitions;
 mod refusal;
 mod sysfs;
 mod target;
@@ -33,9 +35,10 @@ use crate::{EXIT_DONE, EXIT_INCOMPLETE};
 
 use card::{Device, Notes};
 use facts::{Facts, inspect, layout_error};
+use interrupt::Interruption;
 use log_check::{check_log, check_open_log};
 use target::{Target, overlap_error};
-use write::{buffer_for, open_for_write, overwrite, unchanged};
+use write::{WriteError, buffer_for, open_for_write, overwrite, unchanged};
 
 const SECTOR: u64 = 512;
 /// size of each write. a power of two, so it is a multiple of every logical block size it accepts.
@@ -276,18 +279,13 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         if log_file.as_ref().is_some_and(|log| log.failed()) {
             return log_failed();
         }
-        if erase::interrupted() {
-            if index == 0 {
-                return NotConfirmed::Interrupted.stop();
-            }
-            interrupted(
-                &target.shown,
-                format!("interrupted: {shown}: this device and any later targets were skipped"),
-            );
-            return ExitCode::from(EXIT_INCOMPLETE);
-        }
         // after the log exists and the handler is installed, right before this device is written.
-        match unchanged(target, facts, file) {
+        let Some(checked) =
+            interrupt::while_running(erase::interrupted, || unchanged(target, facts, file))
+        else {
+            return Interruption::BeforeWrite.stop(index, &target.shown);
+        };
+        match checked {
             Ok(true) => {}
             Ok(false) if index == 0 => {
                 return stop(
@@ -325,18 +323,33 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
             name_at_reboot: false,
             detail,
         };
-        let mut buf = match fault_io!("device_buffer", buffer_for(facts.logical_block)) {
-            Ok(buf) => buf,
-            Err(err) => {
-                let code = Code::of_io(&err, Code::Io);
-                if let Some(log) = &log_file {
-                    log.entry(&entry(Done::Failed, Some(false), Some(code.as_str())));
-                }
-                return stop(code, format!("{shown}: {err}"));
+        let skipped = || {
+            if let Some(log) = &log_file {
+                log.interrupted_entry(&entry(
+                    Done::Skipped,
+                    Some(false),
+                    Some(Code::Interrupted.as_str()),
+                ));
             }
+            document::set_result(
+                index,
+                document::TargetResult::Erase(document::RunResult {
+                    kept: 1,
+                    ..document::RunResult::default()
+                }),
+            );
+            Interruption::BeforeWrite.stop(index, &target.shown)
+        };
+        let Some(buffer) = interrupt::while_running(erase::interrupted, || {
+            fault_io!("device_buffer", buffer_for(facts.logical_block))
+        }) else {
+            return skipped();
         };
         let begun = std::time::Instant::now();
-        match overwrite(file, facts.size, buf.as_mut_slice(), opts) {
+        let result = buffer
+            .map_err(WriteError::Before)
+            .and_then(|mut buf| overwrite(file, facts.size, buf.as_mut_slice(), opts));
+        match result {
             Ok(()) => {
                 if let Some(log) = &log_file {
                     log.entry(&entry(Done::Erased, Some(true), None));
@@ -348,25 +361,43 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
                         ..document::RunResult::default()
                     }),
                 );
+                let completed = index + 1;
+                let code = check_log_result(log_file.as_deref(), completed, targets.len());
+                if code != ExitCode::from(EXIT_DONE) {
+                    let count = if completed == targets.len() {
+                        crate::ui::count(completed as u64, "device", "devices")
+                    } else {
+                        format!("{completed} of {} devices", targets.len())
+                    };
+                    crate::ui::failure!(
+                        "not finished: erased {count}, last device {shown}, log incomplete"
+                    );
+                    return code;
+                }
                 if !cli.quiet {
                     print(Stream::Stderr, &[devices[index].erased(begun.elapsed())]);
                 }
             }
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {
+            Err(WriteError::Before(err)) => {
+                if erase::interrupted() || err.kind() == io::ErrorKind::Interrupted {
+                    return skipped();
+                }
+                let code = Code::of_io(&err, Code::Io);
+                if let Some(log) = &log_file {
+                    log.entry(&entry(Done::Failed, Some(false), Some(code.as_str())));
+                }
+                failed_device(index);
+                return stop(code, format!("{shown}: {}", crate::ui::error_reason(&err)));
+            }
+            Err(WriteError::Attempted(err)) if err.kind() == io::ErrorKind::Interrupted => {
                 if let Some(log) = &log_file {
                     let interrupted = Some(Code::Interrupted.as_str());
                     log.interrupted_entry(&entry(Done::Failed, None, interrupted));
                 }
                 failed_device(index);
-                interrupted(
-                    &target.shown,
-                    format!(
-                        "interrupted: {shown}: device partly overwritten, the data cannot be restored"
-                    ),
-                );
-                return ExitCode::from(EXIT_INCOMPLETE);
+                return Interruption::DuringWrite.stop(index, &target.shown);
             }
-            Err(err) => {
+            Err(WriteError::Attempted(err)) => {
                 let code = Code::of_io(&err, Code::Io);
                 if let Some(log) = &log_file {
                     log.entry(&entry(Done::Failed, None, Some(code.as_str())));
@@ -379,7 +410,15 @@ pub(super) fn erase(paths: &[PathBuf], cli: &Cli, opts: &Options) -> ExitCode {
         }
     }
 
-    if log_file.as_ref().is_some_and(|log| log.failed()) {
+    ExitCode::from(EXIT_DONE)
+}
+
+/// an intermediate entry must succeed before the next device. the last success line also
+/// depends on the log's end record, which main would otherwise write after that line.
+fn check_log_result(log_file: Option<&log::Log>, completed: usize, total: usize) -> ExitCode {
+    if completed == total {
+        log::finish(ExitCode::from(EXIT_DONE))
+    } else if log_file.is_some_and(log::Log::failed) {
         ExitCode::from(EXIT_INCOMPLETE)
     } else {
         ExitCode::from(EXIT_DONE)
@@ -397,9 +436,56 @@ fn failed_device(index: usize) {
     );
 }
 
-/// an interrupt that stopped the run after a device was written.
-fn interrupted(path: &std::path::Path, text: String) {
-    crate::ui::failure!("{text}");
-    document::error(Code::Interrupted, Some(path), text);
-    document::interrupted();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    #[test]
+    fn only_the_last_device_finishes_the_log_and_requires_its_end_record() {
+        for fail in [false, true] {
+            let memory = log::test_support::Memory::default();
+            let log = Rc::new(log::Log::new(Path::new("log"), Box::new(memory.clone())));
+            log::keep_open(Rc::clone(&log));
+            assert_eq!(
+                check_log_result(Some(&log), 1, 2),
+                ExitCode::from(EXIT_DONE)
+            );
+            assert!(memory.records("end").is_empty());
+            let last = || check_log_result(Some(&log), 2, 2);
+            let code = if fail {
+                crate::fault::with_failure("log_write", 1, libc::ENOSPC, last)
+            } else {
+                last()
+            };
+            let expected = if fail { EXIT_INCOMPLETE } else { EXIT_DONE };
+            assert_eq!(code, ExitCode::from(expected));
+            assert_eq!(log::finish(code), code);
+            assert_eq!(memory.records("end").len(), usize::from(!fail));
+        }
+    }
+
+    #[test]
+    fn a_failed_intermediate_entry_stops_before_success_or_another_device() {
+        let memory = log::test_support::Memory::default();
+        let log = log::Log::new(Path::new("log"), Box::new(memory.clone()));
+        crate::fault::with_failure("log_write", 1, libc::ENOSPC, || {
+            log.entry(&log::Entry {
+                path: Path::new("first"),
+                kind: Kind::Device,
+                size: 512,
+                done: Done::Erased,
+                overwritten: Some(true),
+                read_back: None,
+                name_at_reboot: false,
+                detail: None,
+            });
+        });
+        assert_eq!(
+            check_log_result(Some(&log), 1, 2),
+            ExitCode::from(EXIT_INCOMPLETE)
+        );
+        assert!(memory.text().is_empty());
+    }
 }

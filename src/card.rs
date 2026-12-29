@@ -308,6 +308,9 @@ impl<'a> Card<'a> {
                 let summary = target.summary;
                 target.kind() == TargetKind::Dir
                     && summary.excluded > 0
+                    && !summary.coverage_limited
+                    && !summary.depth_limited
+                    && summary.other + summary.skipped + summary.refused + summary.unreadable == 0
                     && summary.objects() == summary.kept_dirs
             })
     }

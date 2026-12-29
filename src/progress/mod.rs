@@ -52,9 +52,9 @@ impl Work {
 
     fn stopping(self) -> &'static str {
         match self {
-            Self::Erase => "the current file gets its name back but may be partly overwritten",
+            Self::Erase => "the current file may be partly overwritten",
             Self::FreeSpace => "the temporary files are removed",
-            Self::Device => "the device stays partly overwritten",
+            Self::Device => "no further device writes will be started",
         }
     }
 }
@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(Work::FreeSpace.label(), "erasing free space");
         assert_eq!(
             Work::Erase.stopping(),
-            "the current file gets its name back but may be partly overwritten"
+            "the current file may be partly overwritten"
         );
     }
 

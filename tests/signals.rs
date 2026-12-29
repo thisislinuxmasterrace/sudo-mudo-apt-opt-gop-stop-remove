@@ -116,8 +116,69 @@ mod interrupt {
 
     /// what the first signal prints: the stop, then one summary with the file that may be partly
     /// overwritten.
-    const STOPPING: &str = "stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)\n";
-    const INTERRUPTED: &str = "interrupted: erased 0 of 1 entry; big.bin may be partly overwritten and is kept\n  help: run the same command again to erase the rest\n";
+    const STOPPING: &str =
+        "stopping: the current file may be partly overwritten (ctrl+c again quits at once)\n";
+    const INTERRUPTED: &str = "interrupted: erased 0 of 1 entry; big.bin may be partly overwritten and is kept\n  help: review remaining paths with -n and use a new log if needed\n";
+
+    #[test]
+    fn interrupted_file_with_a_new_version_at_its_name_reports_the_kept_path() {
+        crate::common::require_sudo!(root);
+        for logged in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("work");
+            let log = dir.path().join("audit");
+            create_big_file(&file);
+            let mut command = signal_command();
+            if logged {
+                command.arg("--log").arg(&log);
+            }
+            let mut child = command
+                .arg("-yv")
+                .arg(&file)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut reader = BufReader::new(child.stderr.take().unwrap());
+            let mut pid = None;
+            let mut text = String::new();
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0, "{text}");
+                text.push_str(&line);
+                if let Some(value) = line.strip_prefix("signal-target:") {
+                    pid = Some(Pid::from_raw(value.trim().parse().unwrap()));
+                }
+                if line.starts_with(PASS_LINE) {
+                    break;
+                }
+            }
+            let mut new = File::create_new(&file).unwrap();
+            new.write_all(b"new version").unwrap();
+            kill(pid.unwrap(), Signal::SIGTERM).unwrap();
+            reader.read_to_string(&mut text).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(4), "{text}");
+            let hidden = fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path != &file && path != &log)
+                .unwrap();
+            let recovery = hidden.canonicalize().unwrap();
+            assert!(text.contains(path_str(&recovery)), "{text}");
+            assert!(!text.contains("run the same command"), "{text}");
+            assert_eq!(fs::read(&file).unwrap(), b"new version");
+            assert_eq!(fs::metadata(&hidden).unwrap().len(), BIG_FILE);
+            if logged {
+                assert!(
+                    fs::read_to_string(log)
+                        .unwrap()
+                        .contains(path_str(&recovery))
+                );
+            }
+        }
+    }
 
     #[test]
     fn sigint_keeps_partly_erased_file_under_its_name() {

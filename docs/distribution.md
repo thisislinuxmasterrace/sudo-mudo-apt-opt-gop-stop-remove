@@ -43,7 +43,7 @@ each [github release](https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt
 - macos x86_64 and arm64.
 - windows x86_64 (msvc), as a `.zip`. the c runtime is linked in, so nothing else needs to be installed, but native system sudo still requires windows 11 24h2 or later and the [invocation setup](usage.md#invocation).
 
-each archive holds the binary, the license, the readme, the man page in `man/man1/` and shell completions in `completions/` (bash, zsh, fish and powershell). you can read the man page in place with `man -l man/man1/mudo.1`.
+each archive holds the binary, the license, the readme, the guides and their assets under `docs/`, the man page in `man/man1/` and shell completions in `completions/` (bash, zsh, fish and powershell). you can read the man page in place with `man -l man/man1/mudo.1`.
 
 ### verify a release archive
 
@@ -82,7 +82,7 @@ by default, `gh` fetches the attestation from github. if you downloaded `provena
 
 `gh` must report a verified attestation. run `echo $?` on unix or `$LASTEXITCODE` in powershell immediately afterward and look for `0`. if a check fails or an expected attestation is missing, do not unpack or run the download.
 
-after verification, unpack the archive with `tar -xzf "$archive"` on unix or extract all in windows explorer. open the extracted directory that holds the executable. use the path below to try this copy even if you have another version installed. `-n` prints a preview ending in `dry run: nothing was erased`. the next line lists the empty test file. the last command removes it.
+after verification, unpack the archive with `tar -xzf "$archive"` on unix or extract all in windows explorer. open the extracted directory that holds the executable. run the following test only with a 0.5 archive. for earlier versions, follow the readme for that tag. in 0.5, `-n` prints a preview ending in `dry run: nothing was erased`. the next line lists the empty test file. the last command removes it.
 
 on linux or macos:
 
@@ -121,9 +121,13 @@ npm install -g sudo-mudo-apt-opt-gop-stop-remove
 sudo mudo apt opt gop stop remove --help
 ```
 
-npm needs node 18 or newer. it installs a small node launcher named `mudo` and, as an optional dependency, a platform package with the prebuilt binary for linux x64 or arm64, macos x64 or arm64, or windows x64. on a musl linux such as alpine the launcher picks the static musl build. it leaves the terminal to the binary, so the confirmation question works, and passes termination signals on to it. if the launcher says the platform package is not installed, npm skipped the optional dependency: reinstall without `--omit=optional`.
+npm needs node 18 or newer. the `mudo` launcher uses a platform package of the same version for linux x64 or arm64, macos x64 or arm64, or windows x64. linux needs glibc 2.39 or newer for the dynamic build. on older glibc, musl or an unknown version, the launcher looks for the static musl build. if it cannot find a compatible package, reinstall without `--omit=optional`.
 
-a global install into a user prefix has the same sudo problem as cargo: see [check the install](#check-the-install).
+sudo must find both `mudo` and `node` on its path. if it cannot find node, use a [release archive](#release-archives).
+
+on unix, node can turn different file names into the same string. the launcher refuses arguments containing the replacement character `U+FFFD`. use the native binary or pass the paths on stdin with `-0 --files-from -` and a nul byte after each path.
+
+on unix with node 26.1 or later and `process.execve`, the binary replaces the launcher. otherwise the launcher forwards terminal signals to a separate process. killing the launcher with `SIGKILL` can leave the binary running. use ctrl+c and wait for the result.
 
 ## homebrew
 
@@ -159,6 +163,8 @@ yay -S sudo-mudo-apt-opt-gop-stop-remove-bin
 any other aur helper works too. this installs the static musl binary, the man page and completions on x86_64 and aarch64. the aur gets stable versions only.
 
 ## from source
+
+open the root of the [source tree](https://github.com/thisislinuxmasterrace/sudo-mudo-apt-opt-gop-stop-remove) for the version you want, where `Cargo.toml` lives.
 
 ```sh
 cargo build --release   # target/release/mudo

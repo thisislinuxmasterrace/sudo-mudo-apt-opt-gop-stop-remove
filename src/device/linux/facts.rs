@@ -1,10 +1,10 @@
 //! what the kernel and the mount table say about a device, and the checks on it: `inspect` reads the facts,
 //! `problems` lists the refusals, and `layout_error` says whether the writes can use the device at all.
 
-use std::fs;
 use std::path::PathBuf;
 
 use super::mounts::{read_mounts, read_swaps, source_is};
+use super::partitions::{self, Partition};
 use super::sysfs::{read_names, read_optional_u64, read_required, read_sectors, read_u64};
 use super::target::{Target, node_of};
 use super::{CHUNK, SECTOR};
@@ -39,14 +39,12 @@ impl Rotational {
     }
 }
 
-/// what the kernel and the mount table say about a device and, for a whole disk, its partitions.
+/// what the kernel and the mount table say about a device and its disk's partition layout.
 /// two readings that differ mean the device changed.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Facts {
     /// distinguishes replacement disks even if the kernel reuses their major and minor numbers.
     pub(super) disk_sequence: Option<u64>,
-    /// the start of a selected partition in 512-byte sectors.
-    start_sector: Option<u64>,
     /// bytes. zero when there is no medium.
     pub(super) size: u64,
     pub(super) logical_block: u64,
@@ -65,14 +63,6 @@ pub(super) struct Facts {
     /// multi-device filesystem may use this device, and its other members are not all in the mount
     /// table (a bcachefs source lists its members joined by `:`).
     pub(super) multi_device_fs: Option<(String, PathBuf)>,
-}
-
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Partition {
-    pub(super) name: String,
-    start_sector: u64,
-    /// bytes.
-    pub(super) size: u64,
 }
 
 impl Facts {
@@ -141,11 +131,17 @@ pub(super) enum Problem {
 pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
     let disk = target.disk_dir();
     let disk_sequence = read_optional_u64(&disk.join("diskseq"))?;
-    let start_sector = target
-        .partition
-        .then(|| read_u64(&target.sys.join("start")))
-        .transpose()?;
-    let size = read_sectors(&target.sys)?;
+    let disk_size = read_sectors(&disk)?;
+    let partitions = partitions::layout(&disk, disk_size)?;
+    let size = if target.partition {
+        partitions
+            .iter()
+            .find(|part| part.name == target.name)
+            .ok_or_else(|| format!("{} is no longer a partition", crate::ui::shown(&target.sys)))?
+            .size()
+    } else {
+        disk_size
+    };
     let logical_block = read_u64(&disk.join("queue/logical_block_size"))?;
     let rotational = Rotational::parse(&read_required(&disk.join("queue/rotational"))?);
     let untrusted = crate::storage::untrusted_medium_reason(&disk);
@@ -153,40 +149,15 @@ pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
     // each member is checked for mounts, swap and holders: the device itself, then for a whole disk its
     // partitions, and for a partition its disk, whose holders and mounts use the partition's blocks too.
     let mut members = vec![(target.name.clone(), target.sys.clone())];
-    let mut partitions = Vec::new();
     if target.partition {
-        members.push((target.disk_name(), target.disk_dir()));
+        members.push((target.disk_name(), disk));
     } else {
-        let entries = fs::read_dir(&disk)
-            .map_err(|err| format!("could not read {}: {err}", crate::ui::shown(&disk)))?;
-        for entry in entries {
-            let entry = entry
-                .map_err(|err| format!("could not read {}: {err}", crate::ui::shown(&disk)))?;
-            let sys = entry.path();
-            if !entry
-                .file_type()
-                .map_err(|err| format!("could not read {}: {err}", crate::ui::shown(&sys)))?
-                .is_dir()
-            {
-                continue;
-            }
-            let is_partition = sys
-                .join("partition")
-                .try_exists()
-                .map_err(|err| format!("could not read {}: {err}", crate::ui::shown(&sys)))?;
-            if !is_partition {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            partitions.push(Partition {
-                name: name.clone(),
-                start_sector: read_u64(&sys.join("start"))?,
-                size: read_sectors(&sys)?,
-            });
-            members.push((name, sys));
-        }
+        members.extend(
+            partitions
+                .iter()
+                .map(|part| (part.name.clone(), disk.join(&part.name))),
+        );
     }
-    partitions.sort();
 
     let table = read_mounts()?;
     let multi_device_fs = table
@@ -231,7 +202,6 @@ pub(super) fn inspect(target: &Target) -> Result<Facts, String> {
 
     Ok(Facts {
         disk_sequence,
-        start_sector,
         size,
         logical_block,
         rotational,
@@ -276,7 +246,6 @@ impl Facts {
     pub(super) fn fixture() -> Self {
         Self {
             disk_sequence: None,
-            start_sector: None,
             size: 1 << 30,
             logical_block: 512,
             rotational: Rotational::Reported,
@@ -286,17 +255,6 @@ impl Facts {
             swap: Vec::new(),
             holders: Vec::new(),
             multi_device_fs: None,
-        }
-    }
-}
-
-#[cfg(test)]
-impl Partition {
-    pub(super) fn fixture(name: &str, size: u64) -> Self {
-        Self {
-            name: name.to_owned(),
-            start_sector: 0,
-            size,
         }
     }
 }
@@ -329,15 +287,14 @@ mod tests {
 
     #[test]
     fn partition_start_changes_the_facts_even_when_size_is_unchanged() {
-        let before = Facts {
-            start_sector: Some(2048),
+        let observed = |start| Facts {
+            partitions: vec![Partition {
+                name: "sdb1".to_owned(),
+                bytes: start..start + 4096,
+            }],
             ..facts()
         };
-        let after = Facts {
-            start_sector: Some(4096),
-            ..facts()
-        };
-        assert_ne!(before, after);
+        assert_ne!(observed(2048), observed(4096));
     }
 
     #[test]

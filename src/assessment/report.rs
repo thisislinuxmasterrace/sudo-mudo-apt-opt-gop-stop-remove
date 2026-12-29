@@ -103,6 +103,86 @@ mod tests {
         }
     }
 
+    fn report(facts: TargetFacts, summary: &Summary) -> TargetReport {
+        TargetReport::from_facts(
+            Path::new("/srv/keys"),
+            facts,
+            summary,
+            Found::default(),
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn shared_or_unread_extents_rule_out_an_in_place_verdict() {
+        for fs in ["xfs", "ocfs2"] {
+            let mut facts = rotational_ext4();
+            facts.volume.filesystem = Some(fs.to_owned());
+            let mut summary = Summary {
+                files: 2,
+                shared_checked: true,
+                ..Summary::default()
+            };
+            let level = |summary: &Summary| report(facts.clone(), summary).verdict.level();
+            assert_eq!(level(&summary), Level::InPlace);
+            summary.shared = 1;
+            assert_eq!(level(&summary), Level::WillNotReach);
+            summary.shared_unknown = 1;
+            let mixed = report(facts.clone(), &summary);
+            assert_eq!(mixed.verdict.level(), Level::WillNotReach);
+            assert_eq!(mixed.verdict.causes()[0].code(), "shared_blocks");
+            assert!(mixed.verdict_line().text.contains("shared blocks"));
+            summary.shared = 0;
+            let unknown = report(facts.clone(), &summary);
+            assert_eq!(unknown.verdict.level(), Level::Unknown);
+            assert_eq!(unknown.verdict.causes()[0].code(), "shared_blocks_unknown");
+            summary.shared_unknown = 0;
+            summary.shared_checked = false;
+            assert_eq!(level(&summary), Level::Unknown);
+            assert_eq!(verdict::decide_fill(&facts).level(), Level::InPlace);
+        }
+    }
+
+    #[test]
+    fn name_only_needs_a_complete_walk_of_the_selected_files() {
+        let facts = TargetFacts {
+            volume: TargetVolume {
+                filesystem: Some("apfs".to_owned()),
+                ..TargetVolume::unread(Os::Macos)
+            },
+            ..rotational_ext4()
+        };
+        let mut summary = Summary {
+            files: 1,
+            dataless: 1,
+            ..Summary::default()
+        };
+        let level = |summary: &Summary| report(facts.clone(), summary).verdict.level();
+        assert_eq!(level(&summary), Level::NameOnly);
+        summary.excluded = 1;
+        let selected = report(facts.clone(), &summary);
+        assert_eq!(selected.verdict.level(), Level::NameOnly);
+        assert!(selected.verdict_line().text.contains("selected files"));
+        summary.excluded = 0;
+        for n in [1, 2] {
+            summary.unreadable = n;
+            let partial = report(facts.clone(), &summary);
+            assert_eq!(partial.verdict.level(), Level::WillNotReach);
+            assert_eq!(partial.verdict.causes(), [Cause::CopyOnWrite]);
+            assert!(
+                partial
+                    .not_checked
+                    .contains(&NotChecked::UnreadableEntries(n))
+            );
+        }
+        summary.unreadable = 0;
+        summary.depth_limited = true;
+        assert_ne!(level(&summary), Level::NameOnly);
+        summary.depth_limited = false;
+        summary.files = 2;
+        assert_ne!(level(&summary), Level::NameOnly);
+    }
+
     #[test]
     fn a_report_joins_the_verdict_the_facts_and_the_not_checked_list() {
         let summary = Summary {

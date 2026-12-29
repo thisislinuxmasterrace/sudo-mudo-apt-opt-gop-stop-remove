@@ -76,7 +76,7 @@ pub(super) fn erase_file_at(
             owner_bits,
             |file| {
                 opened = true;
-                overwrite_hidden(file, &hidden, opts)
+                overwrite_hidden(file, &hidden, opts, st, shown)
             },
         )
     });
@@ -196,22 +196,30 @@ fn reports_no_local_data(file: &File) -> io::Result<bool> {
 
 /// overwrites the contents of the renamed entry through its checked descriptor. a file with no local
 /// data is left unwritten.
-fn overwrite_hidden(file: &mut File, _hidden: &CStr, opts: &Options) -> io::Result<Handled> {
+fn overwrite_hidden(
+    file: &mut File,
+    _hidden: &CStr,
+    opts: &Options,
+    selected: &FileStat,
+    shown: &Path,
+) -> io::Result<Handled> {
+    let current = fstat(&*file)?;
+    if current.st_size != selected.st_size {
+        return Err(super::changed(shown));
+    }
     if !opts.allow_protected {
-        check_hard_links(Path::new("opened file"), fstat(&*file)?.st_nlink > 1, opts)?;
+        check_hard_links(Path::new("opened file"), current.st_nlink > 1, opts)?;
     }
     if reports_no_local_data(file)? {
         return Ok(Handled::NameOnly);
     }
     // length from the open handle, not from a second lookup.
-    let len = file.metadata()?.len();
+    let len = u64::try_from(current.st_size).map_err(|_| super::changed(shown))?;
     let ranges = super::sparse::data_ranges(file, len)?;
     let expected = opts.read_back.then(Expected::random);
     overwrite(file, &ranges, opts, expected.as_ref()).map_err(|err| {
-        io::Error::new(
-            err.kind(),
-            format!("{err}; the contents may be partly overwritten"),
-        )
+        let message = format!("{err}; the contents may be partly overwritten");
+        super::context(err, message)
     })?;
     // the bar counts a file by its length, holes included, as the card does.
     let written: u64 = ranges.iter().map(|range| range.end - range.start).sum();

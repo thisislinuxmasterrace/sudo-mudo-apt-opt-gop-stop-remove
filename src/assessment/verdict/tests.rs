@@ -38,6 +38,9 @@ const ONE_FILE: FileFacts = FileFacts {
     files: 1,
     dataless: 0,
     compressed: 0,
+    incomplete: false,
+    shared: false,
+    shared_checked: true,
 };
 
 fn files(files: u64, dataless: u64, compressed: u64) -> FileFacts {
@@ -45,6 +48,7 @@ fn files(files: u64, dataless: u64, compressed: u64) -> FileFacts {
         files,
         dataless,
         compressed,
+        ..ONE_FILE
     }
 }
 
@@ -134,6 +138,8 @@ fn causes_are_declared_row_by_row_with_one_level_each() {
         Cause::CopyOnWrite,
         Cause::Overlay,
         Cause::Compression,
+        Cause::SharedBlocks,
+        Cause::ReadOnly,
         Cause::Network,
         Cause::RemoteDrive,
         Cause::FuseOrUnknown,
@@ -145,6 +151,7 @@ fn causes_are_declared_row_by_row_with_one_level_each() {
         Cause::Lvm,
         Cause::DeviceLayer,
         Cause::JournalUnknown,
+        Cause::SharedBlocksUnknown,
         Cause::Rotational,
     ];
     assert!(all.windows(2).all(|pair| pair[0] < pair[1]));

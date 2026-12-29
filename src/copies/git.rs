@@ -73,6 +73,20 @@ fn command(root: &Path) -> Option<Command> {
 /// the most a `.git` file or a `commondir` file is read: either holds one path.
 const POINTER_LIMIT: u64 = 4096;
 
+/// a complete walk of a git directory can still leave the objects elsewhere.
+/// ask git when a shared directory or a link redirects storage.
+pub(crate) fn local_history(root: &Path) -> bool {
+    let dir = root.join(".git");
+    let missing = |err: &std::io::Error| err.kind() == std::io::ErrorKind::NotFound;
+    if !matches!(std::fs::symlink_metadata(dir.join("commondir")), Err(err) if missing(&err)) {
+        return false;
+    }
+    match std::fs::symlink_metadata(dir.join("objects")) {
+        Ok(meta) => meta.is_dir() && !crate::entry::is_unsupported_reparse(&meta),
+        Err(err) => missing(&err),
+    }
+}
+
 /// where the history of the work tree at `root` lives when its `.git` is a file, as in a linked
 /// work tree or a submodule: the directory its `gitdir:` names, or for a linked work tree the
 /// common directory named there, with every link resolved. `None` when `.git` is no regular file,
@@ -84,9 +98,11 @@ pub(crate) fn history_dir(root: &Path) -> Option<PathBuf> {
     }
     let pointer = read_pointer(&dot_git)?;
     let gitdir = root.join(pointer.strip_prefix("gitdir: ")?);
-    let common = match read_pointer(&gitdir.join("commondir")) {
-        Some(common) => gitdir.join(common),
-        None => gitdir,
+    let pointer = gitdir.join("commondir");
+    let common = match std::fs::symlink_metadata(&pointer) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => gitdir,
+        Ok(meta) if meta.is_file() => gitdir.join(read_pointer(&pointer)?),
+        _ => return None,
     };
     std::fs::canonicalize(common).ok()
 }
@@ -108,8 +124,13 @@ fn read_pointer(path: &Path) -> Option<String> {
         return None;
     }
     let mut text = String::new();
-    file.take(POINTER_LIMIT).read_to_string(&mut text).ok()?;
-    let line = text.lines().next()?.trim_end();
+    file.take(POINTER_LIMIT + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() as u64 > POINTER_LIMIT {
+        return None;
+    }
+    let line = text.trim_end_matches(['\n', '\r']);
     (!line.is_empty()).then(|| line.to_owned())
 }
 
@@ -159,6 +180,20 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_pointer_keeps_spaces_that_distinguish_two_git_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let work = root.join("work");
+        let common = root.join("main/.git ");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(root.join("main/.git")).unwrap();
+        std::fs::create_dir_all(&common).unwrap();
+        std::fs::write(work.join(".git"), b"gitdir: ../main/.git \n").unwrap();
+        assert_eq!(history_dir(&work), Some(common));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_fifo_under_a_pointer_name_is_never_read() {
         let dir = tempfile::tempdir().unwrap();
         let gitdir = std::fs::canonicalize(dir.path()).unwrap().join("gitdir");
@@ -168,6 +203,6 @@ mod tests {
         nix::unistd::mkfifo(&gitdir.join("commondir"), nix::sys::stat::Mode::S_IRWXU).unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
 
-        assert_eq!(history_dir(&wt), Some(gitdir));
+        assert_eq!(history_dir(&wt), None);
     }
 }

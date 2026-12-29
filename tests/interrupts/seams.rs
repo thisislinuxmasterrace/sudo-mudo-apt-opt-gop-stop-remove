@@ -221,6 +221,116 @@ fn interrupt_during_a_later_tree_inventory() {
     );
 }
 
+#[test]
+#[ignore = "requires a fresh root process for the hard-link inventory"]
+fn inventory_after_a_fully_excluded_tree_has_changed_nothing() {
+    let fixture = tempfile::tempdir().unwrap();
+    let first = fixture.path().join("first");
+    let tree = fixture.path().join("tree");
+    let log = fixture.path().join("audit");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&tree).unwrap();
+    fs::write(first.join("excluded"), b"keep").unwrap();
+    fs::write(tree.join("payload"), b"untouched").unwrap();
+    seam::set(Stage::Open, Some("tree"), |_| {
+        raise(Signal::SIGINT).unwrap();
+    });
+    let cli = crate::cli::Cli::try_parse_from([
+        "mudo",
+        "-ry",
+        "--json",
+        "--exclude",
+        "excluded",
+        "--log",
+        log.to_str().unwrap(),
+        first.to_str().unwrap(),
+        tree.to_str().unwrap(),
+    ])
+    .unwrap();
+    crate::document::start(true);
+    let code = crate::run::run_erase(&cli.paths, &cli, &super::tests::options());
+    assert_eq!(code, ExitCode::from(crate::EXIT_NOT_CONFIRMED));
+    assert_eq!(crate::log::finish(code), code);
+    let doc: serde_json::Value = serde_json::from_str(&crate::document::rendered(code)).unwrap();
+    assert_eq!(doc["targets"][1]["result"]["failed"], 1, "{doc}");
+    assert_eq!(records(&log, "end")[0]["failed"], 1);
+    assert_eq!(fs::read(first.join("excluded")).unwrap(), b"keep");
+    assert_eq!(fs::read(tree.join("payload")).unwrap(), b"untouched");
+}
+
+#[test]
+#[ignore = "the signal handler and json document need a fresh process"]
+fn recovery_path_survives_an_interrupted_tree_in_json() {
+    let fixture = tempfile::tempdir().unwrap();
+    let tree = fixture.path().join("tree");
+    let log = fixture.path().join("audit");
+    fs::create_dir(&tree).unwrap();
+    let file = tree.join("work");
+    fs::write(&file, b"old version").unwrap();
+    let save = file.clone();
+    seam::set(Stage::BeforeVerify, None, move |_| {
+        fs::write(save, b"new version").unwrap();
+        raise(Signal::SIGINT).unwrap();
+    });
+    crate::document::start(true);
+    let code = erase_with_log(&tree, &log, true);
+    assert_eq!(code, ExitCode::from(crate::EXIT_INCOMPLETE));
+    let doc: serde_json::Value = serde_json::from_str(&crate::document::rendered(code)).unwrap();
+    let hidden = records(&log, "started")[0]["hidden"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(Path::new(&hidden).exists());
+    assert_eq!(fs::read(file).unwrap(), b"new version");
+    assert_eq!(doc["targets"][0]["result"]["failed"], 1);
+    assert!(
+        doc["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&hidden),
+        "{doc}"
+    );
+}
+
+#[test]
+#[ignore = "requires a fresh root process for the hard-link inventory"]
+fn changed_child_keeps_parents_and_stops_before_the_next_target() {
+    let fixture = tempfile::tempdir().unwrap();
+    let tree = fixture.path().join("tree");
+    let log = fixture.path().join("log");
+    let other = fixture.path().join("other");
+    let file = tree.join("sub/data");
+    fs::create_dir_all(tree.join("sub")).unwrap();
+    fs::write(&file, b"before").unwrap();
+    fs::write(&other, b"later").unwrap();
+    let save = file.clone();
+    seam::set(Stage::Open, Some("sub"), move |_| {
+        fs::write(save, b"changed length").unwrap();
+    });
+    crate::document::start(true);
+    let code = erase_paths_with_log(&[&tree, &other], &log, true);
+    assert_eq!(
+        crate::log::finish(code),
+        ExitCode::from(crate::EXIT_INCOMPLETE)
+    );
+    let doc: serde_json::Value = serde_json::from_str(&crate::document::rendered(code)).unwrap();
+    assert_eq!(doc["errors"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(doc["errors"][0]["code"], "selection_changed");
+    assert_eq!(doc["errors"][0]["path"], file.to_str().unwrap());
+    assert_eq!(doc["targets"][0]["result"]["failed"], 1);
+    assert_eq!(doc["targets"][0]["result"]["kept"], 2);
+    assert!(doc["targets"][1]["result"].is_null());
+    let entries = records(&log, "entry");
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0]["detail"], "selection_changed");
+    for parent in &entries[1..] {
+        assert_eq!(parent["detail"], "holds_failed");
+        assert_eq!(parent["result"], "kept");
+    }
+    assert_eq!(fs::read(file).unwrap(), b"changed length");
+    assert_eq!(fs::read(other).unwrap(), b"later");
+}
+
 /// runs the inventory seam tests, each in a fresh process, when this one runs as root.
 #[test]
 fn inventory_interrupts_in_fresh_processes() {
@@ -231,6 +341,9 @@ fn inventory_interrupts_in_fresh_processes() {
         "interrupt_during_tree_inventory",
         "interrupt_after_tree_inventory",
         "interrupt_during_a_later_tree_inventory",
+        "inventory_after_a_fully_excluded_tree_has_changed_nothing",
+        "recovery_path_survives_an_interrupted_tree_in_json",
+        "changed_child_keeps_parents_and_stops_before_the_next_target",
     ] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -256,6 +369,9 @@ fn erase_with_log(path: &Path, log: &Path, recursive: bool) -> ExitCode {
 
 fn erase_paths_with_log(paths: &[&Path], log: &Path, recursive: bool) -> ExitCode {
     let mut args = vec!["mudo", "-y", "--read-back", "--log", log.to_str().unwrap()];
+    if crate::document::wanted() {
+        args.push("--json");
+    }
     args.extend(paths.iter().map(|path| path.to_str().unwrap()));
     if recursive {
         args.push("-r");

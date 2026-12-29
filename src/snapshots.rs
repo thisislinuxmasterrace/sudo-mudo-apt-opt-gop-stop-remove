@@ -2,4 +2,6 @@
 //! copies exist.
 
 #[cfg(target_os = "linux")]
+pub(crate) mod target;
+#[cfg(target_os = "linux")]
 pub(crate) mod tools;

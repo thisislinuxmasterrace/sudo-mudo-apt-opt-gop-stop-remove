@@ -95,6 +95,8 @@ impl Log {
     /// creates the log. the file must not exist: an existing file is never overwritten.
     /// on unix it gets mode 0600, because the names in it can be sensitive; on windows the default.
     pub fn create(path: &Path) -> io::Result<Self> {
+        #[cfg(windows)]
+        crate::paths::check_base_path(path)?;
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -281,6 +283,8 @@ impl Log {
 /// checks the log path before the confirmation, so a refusal costs no question. the file itself is
 /// created later by `Log::create`, which fails if it exists by then, and `check_location` runs again.
 pub fn check_path(log: &Path, targets: &[PathBuf]) -> Result<(), Refusal> {
+    #[cfg(windows)]
+    crate::paths::check_base_path(log).map_err(|err| unreadable(&crate::ui::shown(log), err))?;
     if fs::symlink_metadata(log).is_ok() {
         return Err(Refusal::new(
             Code::LogExists,

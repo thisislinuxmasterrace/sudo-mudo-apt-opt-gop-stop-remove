@@ -19,7 +19,7 @@ in the last example, `-0` reads paths separated by a nul byte, as `find -print0`
 
 `check` needs sudo like every other run of the tool (see [invocation](usage.md#invocation)). running as root also means it can look into directories that your user cannot read.
 
-`check` is a [mode](reference.md#flags): it counts only as the first word after `remove`. to erase a file named `check`, write `./check` or put it after `--`. when such a file exists in the current directory, `check` reminds you: `note: ./check exists; to erase that file, write ./check`.
+`check` is a [mode](reference.md#flags): put it immediately after `remove`. `-y check file` is a usage error. to erase a file named `check`, write `./check` or put it after `--`. when such a file exists in the current directory, `check` reminds you: `note: ./check exists; to erase that file, write ./check`.
 
 ## what it prints
 
@@ -69,7 +69,7 @@ when there is no finding tied to the path, `no copies of known kinds found` can 
     editor backup: /home/ann/proj/.env~
   ```
 
-  this happens when the path is the whole work tree, or a tree that holds a repository's `.git` directory. the editor backup in the same sample does count.
+  this requires a walk that covers the whole local `.git` directory. if some history can remain, mudo checks the repository. the editor backup in the same sample does count.
 
 more about what is printed:
 
@@ -87,13 +87,13 @@ more about what is printed:
     → if ever pushed or copied, change exposed passwords or revoke tokens
   editor backup: /home/ann/proj/.env~
     → to erase it:
-      sudo mudo apt opt gop stop remove '.env~'
+      sudo mudo apt opt gop stop remove -- '.env~'
   ? cannot tell if overwrite reaches old blocks: / does not report its disk type
 not checked: other clones and forks, backup tools, swap
 found: copies of known kinds for 1 path
 ```
 
-the suggested command for an editor backup erases only the backup, and the file you checked stays. the preview of an erase suggests a command that erases both (`sudo mudo apt opt gop stop remove .env '.env~'`). the tool only prints these commands and never runs them.
+`check` suggests erasing only the backup. an erase preview suggests both files (`sudo mudo apt opt gop stop remove -- .env '.env~'`). mudo prints commands for a posix shell on unix or powershell on windows. if it cannot represent a name safely, it omits the command and keeps the finding.
 
 ### `-q`: one line per finding
 
@@ -111,7 +111,7 @@ for scripts, use [`--json`](#json).
 
 `--fail-on <kinds>` names the kinds of copies that make `check` exit 5, separated by commas. the default is `git,editor_backup,sync,cloud,shared_blocks,trash,thumbnail`. your list replaces it. the kinds, named as in `copies[].kind` of the [json](#json), are:
 
-- `git`: the file is tracked, staged or in the history of its repository, or a tree you named has files that are. merely being inside a work tree is not a finding.
+- `git`: the file is tracked, staged or in the history of its repository, or a tree you named has files that are. `git add -N` marks a path in the index without staging its contents. the index entry still counts. merely being inside a work tree is not a finding.
 - `editor_backup`: a non-empty backup, swap or auto-save file that an editor left next to a file you named (`name~`, `.name.swp`, `name.bak`, `#name#`, ...), or next to a file inside a tree you named. inside a tree, backups are found from the directory listings that the walk already reads, with no further lookup, so a backup whose file is not in the same directory is not reported.
 - `sync`: the path is in a sync folder. a sync folder is one that a client such as dropbox, onedrive, google drive, icloud drive, nextcloud or syncthing keeps in step with a server or with other devices. deletion can sync to other devices. the provider may keep deleted files and old versions.
 - `cloud` (macos and windows): the path holds [cloud placeholders](guarantees-and-limits.md#by-kind-of-storage), files marked as dataless on macos, or offline or subject to recall on windows. windows can refuse to erase a downloaded cloud file even when it has none of these flags.
@@ -155,9 +155,9 @@ a symbolic link in the cache path, a folder writable by other users, invalid met
 
 if nothing counts as a finding, these gaps cause exit 6.
 
-- git is missing, timed out, printed too much or could not read the repository. this counts only when `git` is in `--fail-on`.
+- git is missing, timed out, printed too much or could not read a repository. mudo asks at most four nested repositories per tree about history that will remain. reaching a fifth leaves a gap. these gaps count only when `git` is in `--fail-on`.
 - the repository is a shallow clone, so its older history is missing. this also counts only with `git`.
-- some entries could not be read. this counts whatever `--fail-on` names, since an unreadable entry may hide a copy of any kind.
+- some entries could not be read, or a target disappeared or changed type after the walk. this counts for every `--fail-on` list.
 - windows could not inspect the target path safely. `path_copies` counts when you select `git`, `editor_backup` or `sync`.
 - windows could not show cloud placeholder attributes. this counts only when `cloud` is in `--fail-on`.
 - the linux trash or thumbnail search was incomplete. each counts only if you select its kind.

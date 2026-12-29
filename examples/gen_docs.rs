@@ -225,9 +225,36 @@ fn write_completions(shell: Shell, dir: &Path) -> io::Result<()> {
         return write_fish(dir);
     }
     let mut cmd = cli::command();
-    let path = clap_complete::generate_to(shell, &mut cmd, BIN, dir)?;
+    let path = if shell == Shell::Zsh {
+        let mut options = Vec::new();
+        clap_complete::generate(shell, &mut cmd, BIN, &mut options);
+        let options = String::from_utf8(options).map_err(io::Error::other)?;
+        let script = zsh_modes(&options)
+            .ok_or_else(|| io::Error::other("cannot find the zsh mode arguments"))?;
+        let path = dir.join("_mudo");
+        fs::write(&path, script)?;
+        path
+    } else {
+        clap_complete::generate_to(shell, &mut cmd, BIN, dir)?
+    };
     println!("{}", path.display());
     Ok(())
+}
+
+// clap puts the mode after the first path. both belong in the first position after "remove".
+// keep the generated mode descriptions and flags, and complete further paths in file mode.
+fn zsh_modes(script: &str) -> Option<String> {
+    let (before, paths) = script.split_once("\n'::paths ")?;
+    let (_, commands) = paths.split_once("\n\":: :")?;
+    let (commands, rest) = commands.split_once('"')?;
+    let (dispatch, after) = rest.split_once("\n        esac")?;
+    if !commands.ends_with("_commands") || !dispatch.contains("case $line[2] in") {
+        return None;
+    }
+    let dispatch = dispatch.replace("$line[2]", "$line[1]");
+    Some(format!(
+        "{before}\n\":: :{{ {commands}; _files }}\"{dispatch}\n(*) _files ;;\n        esac{after}"
+    ))
 }
 
 fn write_fish(dir: &Path) -> io::Result<()> {
@@ -263,6 +290,19 @@ end\n\n",
         ));
     }
     let options = String::from_utf8(options).map_err(io::Error::other)?;
+    // clap's mode helper normally drops just the executable before parsing the remaining words.
+    // it must also skip the required prefix, or it takes "apt" for the mode.
+    let (helper, options) = options
+        .split_once("    set -e cmd[1]\n")
+        .ok_or_else(|| io::Error::other("cannot find the fish mode helper"))?;
+    script.push_str(helper);
+    script.push_str(
+        r#"    if test "$cmd[1]" = sudo
+        set -e cmd[1]
+    end
+    set -e cmd[1..6]
+"#,
+    );
     for line in options.lines() {
         if let Some(rest) = line.strip_prefix("complete -c mudo") {
             script.push_str(&format!("complete -c mudo -n '__fish_mudo_at 5'{rest}\n"));
@@ -276,6 +316,10 @@ end\n\n",
     println!("{}", path.display());
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "gen_docs/completion_tests.rs"]
+mod completion_tests;
 
 #[cfg(test)]
 mod tests {

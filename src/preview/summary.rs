@@ -2,8 +2,124 @@
 
 use std::path::PathBuf;
 
+#[cfg(test)]
+use super::{erase, human_bytes};
+
+impl Summary {
+    /// compare the totals before and after a .git walk. an exclusion elsewhere in the
+    /// work tree does not keep its history, but a single skipped object inside .git can.
+    pub(super) fn uncovered(&self, enforce_root_rules: bool) -> u64 {
+        self.skipped
+            + self.excluded
+            + self.refused
+            + self.unreadable
+            + self.other
+            + if enforce_root_rules {
+                self.hard_linked
+            } else {
+                0
+            }
+    }
+
+    pub fn incomplete(&self) -> bool {
+        self.coverage_limited
+            || self.skipped + self.excluded + self.refused + self.unreadable + self.other > 0
+    }
+
+    /// entries the erase would remove: files, directories and links. an upper estimate for the strict
+    /// confirmation: directories kept because of `--exclude` are counted too.
+    pub fn objects(&self) -> u64 {
+        self.files + self.dirs + self.links
+    }
+
+    /// one line per kind of thing the walk counted, in the 0.3 summary form. the card has its own
+    /// lines now; the tests read these to check what the walk counted.
+    #[cfg(test)]
+    pub fn lines(&self, passes: u32) -> Vec<String> {
+        use crate::ui::count;
+
+        let mut first: Vec<String> = [
+            (self.files, "file", "files"),
+            (self.dirs, "directory", "directories"),
+            (self.links, "link", "links"),
+        ]
+        .into_iter()
+        .filter(|(n, _, _)| *n > 0)
+        .map(|(n, one, many)| count(n, one, many))
+        .collect();
+        if first.is_empty() {
+            first.push("nothing to erase".to_owned());
+        }
+        if self.files > 0 {
+            first.push(human_bytes(self.bytes));
+        }
+        first.push(count(u64::from(passes), "pass", "passes"));
+        let mut lines = vec![first.join(", ")];
+        if self.hard_linked > 0 {
+            lines.push(format!(
+                "{}: the other names lose their content too",
+                count(self.hard_linked, "hard-linked file", "hard-linked files")
+            ));
+        }
+        if self.skipped > 0 {
+            lines.push(format!(
+                "{} skipped",
+                count(
+                    self.skipped,
+                    "mount point or other filesystem",
+                    "mount points or other filesystems"
+                )
+            ));
+        }
+        if self.excluded > 0 {
+            lines.push(format!(
+                "{} excluded by --exclude",
+                count(self.excluded, "entry", "entries")
+            ));
+        }
+        if self.kept_dirs > 0 {
+            lines.push(format!(
+                "{} kept because of --exclude",
+                count(self.kept_dirs, "directory", "directories")
+            ));
+        }
+        if self.refused > 0 {
+            lines.push(format!(
+                "{} refused: a mount point or another filesystem",
+                count(self.refused, "target", "targets")
+            ));
+        }
+        if self.unreadable > 0 {
+            lines.push(count(
+                self.unreadable,
+                "unreadable entry",
+                "unreadable entries",
+            ));
+        }
+        if self.depth_limited {
+            lines.push(format!(
+                "directory nesting exceeds {} levels; deeper entries are kept",
+                erase::MAX_DEPTH
+            ));
+        }
+        if self.other > 0 {
+            lines.push(format!(
+                "{} refused (fifos, sockets, devices, unsupported reparse points)",
+                count(self.other, "special entry", "special entries")
+            ));
+        }
+        // excluded entries are left out on purpose, so they alone do not make the human summary incomplete.
+        if self.coverage_limited || self.skipped + self.refused + self.unreadable + self.other > 0 {
+            lines.push("the entries above were not checked for overwrite risks".to_owned());
+        }
+        lines
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Summary {
+    /// present for an actual erase only. a dry run and a check need no per-entry storage.
+    pub(crate) selection: Option<crate::erase::Selection>,
     /// the root hard-link rule can refuse files otherwise counted by the preview.
     pub coverage_limited: bool,
     /// the erase may stop before a desktop copy in this tree. per target only.

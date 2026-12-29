@@ -34,6 +34,7 @@ pub(crate) enum Code {
     #[cfg_attr(not(unix), allow(dead_code))]
     MountPoint,
     HardLink,
+    SelectionChanged,
     SpecialFile,
     Device,
     DevicesMixed,
@@ -80,6 +81,7 @@ impl Code {
             Self::FilesystemRoot => "filesystem_root",
             Self::MountPoint => "mount_point",
             Self::HardLink => "hard_link",
+            Self::SelectionChanged => "selection_changed",
             Self::SpecialFile => "special_file",
             Self::Device => "device",
             Self::DevicesMixed => "devices_mixed",
@@ -107,6 +109,10 @@ impl Code {
     /// the code of an error that reached the run as an `io::Error`: the one a check attached, or
     /// one read from the error kind. a missing entry is `not_found`, anything else `fallback`.
     pub(crate) fn of_io(err: &io::Error, fallback: Self) -> Self {
+        let (err, code, _) = crate::erase::cause(err);
+        if let Some(code) = code {
+            return code;
+        }
         if let Some(refusal) = err
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<Refusal>())

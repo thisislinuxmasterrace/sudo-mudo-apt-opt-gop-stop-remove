@@ -55,6 +55,7 @@ pub fn erase_path(
         excludes,
         log,
         &super::Removals::default(),
+        None,
     )
 }
 
@@ -65,15 +66,24 @@ pub fn erase_selected(
     excludes: &[String],
     log: Option<&Log>,
     removals: &super::Removals,
+    selection: Option<&super::Selection>,
 ) -> io::Result<bool> {
     let Selected { dir, entry, st, .. } = selected;
     let current_real = selected
         .current_real()
         .map_err(|err| unseen(log, path, err))?;
     let real = &current_real;
-    let now = fstatat(dir, entry.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW)
-        .map_err(|err| unseen(log, path, io::Error::from(err)))?;
+    let now = fstatat(dir, entry.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|err| {
+        unseen(
+            log,
+            path,
+            super::selection::lookup_error(selection, Path::new(""), err.into()),
+        )
+    })?;
     if now.st_dev != st.st_dev || now.st_ino != st.st_ino || file_kind(&now) != file_kind(st) {
+        if selection.is_some() {
+            return Err(unseen(log, path, super::changed(Path::new(""))));
+        }
         return Err(unseen(
             log,
             path,
@@ -81,6 +91,12 @@ pub fn erase_selected(
         ));
     }
     let st = &now;
+    if let Some(selection) = selection {
+        let (kind, size) = stat_kind(st);
+        selection
+            .check_stat(Path::new(""), st, kind, size)
+            .map_err(|err| unseen(log, path, err))?;
+    }
     crate::safety::unix::check_entry(dir, st, opts.allow_protected)
         .map_err(|err| unseen(log, path, err))?;
     let parent_st = fstat(dir).map_err(|err| unseen(log, path, io::Error::from(err)))?;
@@ -104,6 +120,7 @@ pub fn erase_selected(
             super::tree_links::TreeLinks::default()
         };
     let walk = Walk {
+        selection,
         rel: Path::new(""),
         excludes,
         log,
@@ -241,6 +258,10 @@ fn erase_entry(
 ) -> io::Result<Handled> {
     let kind = file_kind(st);
     super::check_depth(walk.rel)?;
+    if let Some(selection) = walk.selection {
+        let (kind, size) = stat_kind(st);
+        selection.check_stat(walk.rel, st, kind, size)?;
+    }
     if walk.rel.as_os_str().is_empty() {
         // the command-line target: the full check, ancestors included.
         crate::safety::unix::check_entry(parent, st, opts.allow_protected)?;
@@ -290,6 +311,7 @@ fn erase_dir_at(
     )? {
         return Ok(true);
     }
+    log_stopped(walk.log)?;
     check_interrupted()?;
     remove_checked(parent, name, st, real).map(|()| false)
 }
@@ -306,10 +328,18 @@ fn erase_contents(
     opts: &Options,
 ) -> io::Result<bool> {
     let names = list_names(dir)?;
+    if let Some(selection) = walk.selection {
+        selection.check_names(
+            walk.rel,
+            walk.excludes,
+            names.iter().map(|name| OsStr::from_bytes(name.to_bytes())),
+        )?;
+    }
     let mut failed = 0usize;
     let mut excluded = 0usize;
     let mut kept_inside = false;
     for name in &names {
+        log_stopped(walk.log)?;
         let entry = OsStr::from_bytes(name.to_bytes());
         let entry_shown = shown.join(entry);
         let entry_real = real.join(entry);
@@ -327,6 +357,9 @@ fn erase_contents(
         };
         let result = match fstatat(dir, name.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW) {
             Ok(st) => match is_boundary(&st, dir_st, &entry_real, walk.mounts) {
+                Ok(true) if walk.selection.is_some_and(|s| s.selected(&entry_rel)) => {
+                    Err(unseen(walk.log, &entry_shown, super::changed(&entry_rel)))
+                }
                 Ok(true) => {
                     let (kind, size) = stat_kind(&st);
                     log_object(
@@ -344,11 +377,18 @@ fn erase_contents(
                 Ok(false) => erase_object(dir, name, &st, &entry_shown, &entry_real, child, opts),
                 Err(err) => Err(unseen(walk.log, &entry_shown, err)),
             },
-            Err(err) => Err(unseen(walk.log, &entry_shown, io::Error::from(err))),
+            Err(err) => Err(unseen(
+                walk.log,
+                &entry_shown,
+                super::selection::lookup_error(walk.selection, &entry_rel, err.into()),
+            )),
         };
         match result {
             Ok(inside_kept) => kept_inside |= inside_kept,
             Err(err) => {
+                if super::selection_changed(&err) {
+                    return Err(super::report::changed_child(&entry_shown, err));
+                }
                 // an interrupt ends the walk. only the innermost entry is reported; directories above
                 // it just pass the error up.
                 if err.kind() == io::ErrorKind::Interrupted {

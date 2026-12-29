@@ -9,10 +9,75 @@ use crate::document::{self, Code};
 use crate::erase::{self, Tally};
 use crate::log;
 use crate::ui::shown;
+use std::process::ExitCode;
+
+pub(super) fn selections<'a>(
+    paths: &[PathBuf],
+    parts: &'a [crate::preview::Summary],
+    recursive: bool,
+) -> Result<Vec<&'a erase::Selection>, ExitCode> {
+    paths
+        .iter()
+        .zip(parts)
+        .map(|(path, part)| {
+            part.selection
+                .as_ref()
+                .filter(|s| part.refused == 0 && s.complete(part.unreadable, recursive))
+                .ok_or_else(|| {
+                    let text = format!(
+                        "{}: could not count every selected entry; check the paths with -n before erasing",
+                        shown(path)
+                    );
+                    super::refuse(Code::Io, Some(path), &refusal::plain(text));
+                    super::stopped()
+                })
+        })
+        .collect()
+}
+
+/// after confirmation, compare all targets before opening a log or changing any entry.
+pub(super) fn verify(
+    paths: &[PathBuf],
+    selections: &[&erase::Selection],
+    excludes: &[String],
+    #[cfg(unix)] selected: &[erase::Selected],
+    #[cfg(unix)] guards: &[erase::Selected],
+) -> Result<(), ExitCode> {
+    let stopped = |path: &Path, err: std::io::Error| {
+        if err.kind() == std::io::ErrorKind::Interrupted {
+            return super::NotConfirmed::Interrupted.stop();
+        }
+        let text = format!("{}: {}", shown(path), crate::ui::error_reason(&err));
+        let code = Code::of_io(&err, Code::Io);
+        document::error(code, Some(path), &text);
+        crate::ui::print_error(&refusal::during(text));
+        crate::ui::message!(plain, "nothing was erased");
+        ExitCode::from(crate::EXIT_INCOMPLETE)
+    };
+    #[cfg(unix)]
+    for guard in guards {
+        guard
+            .retained_path()
+            .map_err(|err| stopped(guard.real(), err))?;
+    }
+    for (index, path) in paths.iter().enumerate() {
+        #[cfg(unix)]
+        let root = selected[index]
+            .retained_path()
+            .map_err(|err| stopped(path, err))?;
+        #[cfg(windows)]
+        let root = path;
+        selections[index]
+            .verify(root.as_path(), excludes)
+            .map_err(|err| stopped(path, err))?;
+    }
+    Ok(())
+}
 
 /// what the erase of the targets needs besides the arguments.
 pub(super) struct Targets<'a> {
     pub(super) paths: &'a [PathBuf],
+    pub(super) selections: &'a [&'a erase::Selection],
     pub(super) cli: &'a Cli,
     pub(super) opts: &'a erase::Options,
     /// the log's target records, one per path.
@@ -58,7 +123,7 @@ impl Targets<'_> {
                 break;
             }
             if erase::interrupted() {
-                outcome.end = interrupted_before(index, path);
+                outcome.end = interrupted_before(failed, path);
                 return outcome;
             }
             // the target's record goes before its entries.
@@ -69,7 +134,7 @@ impl Targets<'_> {
                 if log.failed() {
                     // before the first target nothing has changed yet, so the run stops like a
                     // log that could not be created (exit code 1).
-                    if index == 0 {
+                    if !failed && !erase::changed_any() {
                         outcome.end = End::LogBeforeStart;
                         return outcome;
                     }
@@ -90,52 +155,60 @@ impl Targets<'_> {
                 &self.cli.exclude,
                 self.log,
                 self.removals,
+                Some(self.selections[index]),
             );
             #[cfg(not(unix))]
-            let result = erase::erase_path(path, self.opts, &self.cli.exclude, self.log);
+            let result = erase::erase_planned(
+                path,
+                self.opts,
+                &self.cli.exclude,
+                self.log,
+                self.selections[index],
+            );
             let changed = erase::take_changed();
             let interrupt = result
                 .as_ref()
                 .is_err_and(|err| err.kind() == std::io::ErrorKind::Interrupted);
-            // a target that an interrupt stopped before any change keeps a null result.
-            let untouched = !changed && interrupt;
             // the error is recorded before the result, so a named file whose read-back differed is
             // counted as a mismatch like an entry of a tree.
             let failure = match &result {
                 Err(err) if !interrupt => {
                     erase::note_error(err);
                     let text = format!("{}: {}", shown(path), crate::ui::error_reason(err));
-                    // the entries of a tree name their own errors; a target without them gets this.
-                    if document::error_count() == errors_before {
+                    // a kept directory repeats the children's errors. a different failure,
+                    // such as a log error after a refused child, still needs its own report.
+                    let repeated = erase::is_held_failures(err);
+                    if !repeated || document::error_count() == errors_before {
                         document::error(Code::of_io(err, Code::Io), Some(path), &text);
                     }
-                    (erase::entry_errors() == entry_errors_before).then_some(text)
+                    (!repeated || erase::entry_errors() == entry_errors_before).then_some(text)
                 }
                 Err(_) | Ok(_) => None,
             };
             failed |= result.as_ref().is_err() && !interrupt;
-            if !untouched {
-                outcome.tally =
-                    outcome
-                        .tally
-                        .plus(record_result(index, self.cli.read_back, errors_before));
-            }
+            let tally = record_result(index, self.cli.read_back, errors_before);
+            outcome.tally = outcome.tally.plus(tally);
             if interrupt {
                 // an interrupt in the hard-link inventory or before the first entry left this path
                 // as it was.
                 if !changed {
-                    outcome.end = interrupted_before(index, path);
+                    outcome.end = interrupted_before(failed || tally.failed > 1, path);
                     return outcome;
                 }
-                record_interrupt(path, result.err());
+                let err = result.as_ref().err();
+                let recovery = err.and_then(|err| erase::recovery(err));
+                record_interrupt(path, err);
                 crate::progress::stopping();
                 outcome.end = End::Interrupted {
-                    file: crate::progress::current_file(),
+                    file: recovery.map(shown).or_else(crate::progress::current_file),
                 };
                 return outcome;
             }
             if let Some(text) = failure {
                 crate::ui::print_error(&refusal::during(text));
+            }
+            if result.as_ref().is_err_and(erase::selection_changed) {
+                break;
             }
         }
         // a line that could not be written leaves its object erased without a line: that is not a
@@ -147,18 +220,9 @@ impl Targets<'_> {
 }
 
 /// the json error of an interrupted target; the human summary comes after the bar is gone.
-fn record_interrupt(path: &Path, err: Option<std::io::Error>) {
-    let text = if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
-        format!(
-            "interrupted: {}: an entry may be partly overwritten, the rest was kept",
-            shown(path)
-        )
-    } else {
-        let reason = err
-            .map(|err| crate::ui::error_reason(&err))
-            .unwrap_or_default();
-        format!("interrupted: {}: {reason}", shown(path))
-    };
+fn record_interrupt(path: &Path, err: Option<&std::io::Error>) {
+    let reason = err.map(crate::ui::error_reason).unwrap_or_default();
+    let text = format!("interrupted: {}: {reason}", shown(path));
     document::error(Code::Interrupted, Some(path), text);
     document::interrupted();
 }
@@ -192,8 +256,8 @@ fn record_result(index: usize, read_back: bool, errors_before: usize) -> Tally {
 /// an interrupt that came before anything in `paths[index]` was changed: with nothing erased yet
 /// it ends like a question that was not confirmed (exit code 3), otherwise this and the later paths
 /// are not erased (exit code 4).
-fn interrupted_before(index: usize, path: &Path) -> End {
-    if index == 0 {
+fn interrupted_before(failed: bool, path: &Path) -> End {
+    if !failed && !erase::changed_any() {
         return End::NothingChanged;
     }
     let text = format!(

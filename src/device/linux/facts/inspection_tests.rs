@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::Path;
 
 use super::*;
@@ -41,8 +42,7 @@ fn inspection_reads_partition_layout_without_treating_attributes_as_partitions()
         observed.partitions,
         [Partition {
             name: "fixture-partition".to_owned(),
-            start_sector: 1,
-            size: 512,
+            bytes: 512..1024,
         }]
     );
 
@@ -55,7 +55,7 @@ fn inspection_reads_partition_layout_without_treating_attributes_as_partitions()
 fn recheck_detects_each_mismatch_in_facts_number_or_size() {
     let dir = tempfile::tempdir().unwrap();
     let mut target = disk_fixture(dir.path());
-    let mut file = tempfile::tempfile().unwrap();
+    let mut file = fs::File::create(&target.path).unwrap();
     file.set_len(1024).unwrap();
     let evidence = inspect(&target).unwrap();
 

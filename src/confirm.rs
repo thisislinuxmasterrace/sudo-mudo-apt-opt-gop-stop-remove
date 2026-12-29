@@ -53,7 +53,7 @@ pub(crate) fn typed(
     depth: &[Line],
 ) -> Result<(), NotConfirmed> {
     loop {
-        match prompt::read_line(prompt) {
+        match prompt::read_exact_line(prompt) {
             Reply::Line(answer) if answer == "?" && expected != OsStr::new("?") => {
                 let mut lines = depth.to_vec();
                 lines.push(Line::Blank);

@@ -1,6 +1,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import zipfile
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "release-archive.py"
+ROOT = SCRIPT.parents[2]
 NAME = "sudo-mudo-apt-opt-gop-stop-remove"
 EPOCH = 1700000001
 DOCS = (
@@ -23,16 +25,34 @@ DOCS = (
 )
 
 
+def linked_files():
+    """follow local markdown links and image sources, including links out of docs/."""
+    files = {}
+    pending = [ROOT / "README.md"]
+    while pending:
+        path = pending.pop()
+        name = path.relative_to(ROOT).as_posix()
+        if name in files:
+            continue
+        files[name] = path.read_bytes()
+        if path.suffix == ".md":
+            for link in re.findall(r'(?:\]\(|<img\s+src=")([^")]+)', files[name].decode()):
+                target = link.split("#", 1)[0]
+                if target and ":" not in target:
+                    pending.append((path.parent / target).resolve())
+    return files
+
+
 class ReleaseArchive(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.linked = linked_files()
 
     def build(self, target, ref, binary, second=False, missing=None):
         root = self.root / ("second" if second else "first")
         files = {
             f"target/{target}/release/{binary}": b"\x00\xffexecutable",
-            "LICENSE": b"license\n",
-            "README.md": b"readme\n",
+            **self.linked,
             **{f"generated/{path}": path.encode() for path in DOCS},
         }
         for name in sorted(files, reverse=second):
@@ -68,10 +88,9 @@ class ReleaseArchive(unittest.TestCase):
             self.assertEqual(checksum.read_bytes(), f"{digest}  {archive}\n".encode())
         expected = {
             binary: (0o755, b"\x00\xffexecutable"),
-            "LICENSE": (0o644, b"license\n"),
-            "README.md": (0o644, b"readme\n"),
+            **{name: (0o644, data) for name, data in self.linked.items()},
             **{path: (0o644, path.encode()) for path in DOCS},
-            **{path: (0o755, b"") for path in ("", "man/", "man/man1/", "completions/")},
+            **{path: (0o755, b"") for path in ("", "docs/", "docs/demo/", "man/", "man/man1/", "completions/")},
         }
         return first, {f"{prefix}/{name}": expected[name] for name in sorted(expected)}
 
@@ -111,6 +130,13 @@ class ReleaseArchive(unittest.TestCase):
         result = self.build("x86_64-unknown-linux-gnu", "v1.2.3", "mudo", missing=missing)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("mudo.fish", result.stderr)
+        self.assertFalse((self.root / "first" / "dist").exists())
+
+    def test_missing_guide_leaves_no_archive(self):
+        missing = "docs/guarantees-and-limits.md"
+        result = self.build("x86_64-unknown-linux-gnu", "v1.2.3", "mudo", missing=missing)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(Path(missing).name, result.stderr)
         self.assertFalse((self.root / "first" / "dist").exists())
 
 

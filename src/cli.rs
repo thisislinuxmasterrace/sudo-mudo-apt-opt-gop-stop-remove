@@ -11,7 +11,7 @@ mod modes;
 mod removed;
 
 pub use modes::{Check, ColorWhen, CopyKind, FreeSpace};
-use modes::{erase_only_in, erasing_in, joined_mode};
+use modes::{erase_only_in, erasing_in, joined_mode, misplaced_mode};
 pub use removed::Removed;
 use removed::{extra_value, number_after_n, removed_in};
 
@@ -66,6 +66,9 @@ exit codes: 0 done, 1 refused before erasing, 2 bad arguments, 3 declined, 4 not
 )]
 pub struct Cli {
     /// files to erase; directories need -r. a linux block device is experimental
+    ///
+    /// put a mode before all flags. to erase a file named check, free-space or vault, use
+    /// an explicit path such as `./check` or put `--` before the paths.
     #[arg(
         help_heading = "what to erase",
         required_unless_present_any = ["files_from"]
@@ -81,6 +84,7 @@ pub struct Cli {
     /// `*` and `?` match within one name and are always wildcards. a pattern without `/` matches a name at
     /// any depth; a pattern with `/` matches the path from the command-line argument (`src/*.o` skips
     /// `build/src/x.o` for `build`). a trailing `/` is ignored. command-line arguments are never excluded.
+    /// matching is case sensitive. on windows, `\` also separates path components.
     /// directories that hold excluded entries are kept, and the run still succeeds.
     #[arg(
         long = "exclude",
@@ -139,7 +143,7 @@ pub struct Cli {
     #[arg(short = 'f', long, help_heading = "safety")]
     pub force: bool,
 
-    /// allow protected paths, hard links under root and some device refusals; always warns
+    /// allow protected paths, hard links when running as root and some device refusals; always warns
     #[arg(long = "i-know-what-i-am-doing", help_heading = "safety")]
     pub allow_protected: bool,
 
@@ -276,6 +280,7 @@ pub enum Stop {
     Erasing(String),
     /// a first word that is a mode word followed by more words in the same argument, as written.
     JoinedMode(String),
+    MisplacedMode(&'static str),
     /// a `--files-from` file given to `check`: only stdin is read.
     CheckListFile,
     /// the `vault` mode, reserved and not part of 0.5.
@@ -298,7 +303,7 @@ pub fn parse() -> Result<Cli, Stop> {
         return Err(Stop::WrongWords);
     }
     let options = &args[PREFIX.len()..];
-    // a mode word counts only as the first word; after `--` or later it is a path.
+    // a mode precedes all flags. after `--` it is a path.
     let word = options
         .first()
         .and_then(|first| MODE_WORDS.into_iter().find(|word| first == word));
@@ -378,7 +383,11 @@ pub fn parse() -> Result<Cli, Stop> {
             cli.color = check.color;
             cli.check = Some(check.fail_on);
         }
-        None => {}
+        None => {
+            if let Some(word) = misplaced_mode(options) {
+                return Err(Stop::MisplacedMode(word));
+            }
+        }
     }
     cli.yes |= cli.force;
     cli.number_after_n = after_n;
@@ -452,12 +461,25 @@ pub fn usage_message(text: &str) -> &str {
 
 /// removes a leading `./` and trailing `/` from an `--exclude` pattern, and refuses what cannot match.
 fn parse_exclude(raw: &str) -> Result<String, String> {
-    if raw.starts_with('/') {
+    exclude_pattern(raw, cfg!(windows))
+}
+
+fn exclude_pattern(raw: &str, windows: bool) -> Result<String, String> {
+    // the walk compares relative paths with '/' between their components on every platform.
+    let converted;
+    let pattern = if windows {
+        converted = raw.replace('\\', "/");
+        converted.as_str()
+    } else {
+        raw
+    };
+    let pattern = pattern.trim_start_matches("./");
+    if raw.starts_with('/')
+        || windows
+            && (pattern.starts_with('/')
+                || matches!(pattern.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic()))
+    {
         return Err(format!("{raw}: the pattern must be relative"));
-    }
-    let mut pattern = raw;
-    while let Some(rest) = pattern.strip_prefix("./") {
-        pattern = rest;
     }
     let pattern = pattern.trim_end_matches('/');
     if pattern.is_empty() || pattern == "." {

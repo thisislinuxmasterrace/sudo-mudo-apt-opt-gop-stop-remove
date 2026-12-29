@@ -8,7 +8,6 @@ use crate::card::free_space_preview;
 use crate::device::refusal::PARTITION_NOTE;
 use crate::run::refusal::BYPASS;
 use crate::ui::error::{Error, Help, Message};
-use crate::ui::shown;
 
 use super::facts::Problem;
 use super::target::Target;
@@ -101,17 +100,18 @@ fn problem(target: &Target, problem: &Problem) -> Error {
         }
         Problem::MultiDeviceFs(fstype, point) => {
             // the filesystem's own tool lists its devices; it is named, never run.
-            let lists = match fstype.as_str() {
-                "btrfs" => format!(
-                    "; sudo btrfs filesystem show {} lists its devices",
-                    crate::explain::shell_word(&shown(point))
-                ),
-                "zfs" => "; zpool status lists the devices of every pool".to_owned(),
-                _ => String::new(),
-            };
-            error.with_note(Message::text(format!(
-                "a filesystem of several devices may use this one, and the mount table does not show all of them{lists}"
-            )))
+            let mut note = Message::text(
+                "a filesystem of several devices may use this one, and the mount table does not show all of them",
+            );
+            if fstype == "btrfs" && let Some(mount) = crate::explain::shell_word(point) {
+                note = note
+                    .and_text("; ")
+                    .and_command(format!("sudo btrfs filesystem show {mount}"))
+                    .and_text(" lists its devices");
+            } else if fstype == "zfs" {
+                note = note.and_text("; zpool status lists the devices of every pool");
+            }
+            error.with_note(note)
         }
         Problem::RemovableFlash(_) => error
             .with_note(Message::text(if target.partition {

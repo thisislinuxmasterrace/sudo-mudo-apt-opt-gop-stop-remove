@@ -34,6 +34,13 @@ fn row_2_only_when_every_file_is_dataless() {
         &files(9, 9, 0),
         Level::NameOnly,
         &[Cause::Placeholder],
+        "the selected files have no local data. removing their names may delete them online",
+    );
+    assert_judged(
+        &file(volume.clone()),
+        &files(1, 1, 0),
+        Level::NameOnly,
+        &[Cause::Placeholder],
         "no local data. removing the name may delete the file online",
     );
     assert_eq!(
@@ -45,6 +52,19 @@ fn row_2_only_when_every_file_is_dataless() {
         decide(&tree(volume), &files(0, 0, 0)).level(),
         Level::WillNotReach
     );
+}
+
+#[test]
+fn read_only_filesystems_are_local_but_cannot_overwrite_blocks() {
+    for fs in ["squashfs", "iso9660", "cd9660", "cdfs", "erofs", "cramfs"] {
+        let target = file(linux(fs, Medium::Rotational));
+        assert_eq!(target.volume.kind(), Some(Kind::Local));
+        let verdict = decide(&target, &ONE_FILE);
+        assert_eq!(verdict.level(), Level::WillNotReach, "{fs}");
+        assert_eq!(verdict.causes()[0].code(), "read_only");
+        assert!(verdict.line(&target, &ONE_FILE).text.contains("read-only"));
+        assert_eq!(decide_fill(&target).level(), Level::WillNotReach);
+    }
 }
 
 #[test]

@@ -152,7 +152,10 @@ fn check_members(shown: &str, members: &[PathBuf], targets: &[Target]) -> Result
     for sys in members {
         let disk = sys_disk(sys)?;
         for target in targets {
-            if overlaps(target, sys, &disk) {
+            if target
+                .overlaps(sys, &disk)
+                .map_err(|err| format!("{shown}: cannot check the log device: {err}"))?
+            {
                 return Err(format!(
                     "{shown}: the log would be on {}, choose another file",
                     crate::ui::shown(&target.shown)
@@ -168,16 +171,6 @@ fn check_members(shown: &str, members: &[PathBuf], targets: &[Target]) -> Result
         }
     }
     Ok(())
-}
-
-/// a disk overlaps its partitions, but two partitions of one disk do not overlap.
-fn overlaps(target: &Target, sys: &Path, disk: &Path) -> bool {
-    target.sys == sys
-        || if target.partition {
-            target.disk_dir() == sys
-        } else {
-            target.sys == disk
-        }
 }
 
 #[cfg(test)]
@@ -221,6 +214,9 @@ mod tests {
             }
             sysfs.device("sdb/sdb1", "8:17", true);
             sysfs.device("sdb/sdb2", "8:18", true);
+            fs::write(sysfs.sys("sdb/size"), "128\n").unwrap();
+            fs::write(sysfs.sys("sdb/sdb1/start"), "16\n").unwrap();
+            fs::write(sysfs.sys("sdb/sdb2/start"), "48\n").unwrap();
             fs::create_dir_all(sysfs.root().join("fs/btrfs/features")).unwrap();
             sysfs.member(UUID, "sdb/sdb1");
             sysfs.member(UUID, "sdc");
@@ -242,6 +238,7 @@ mod tests {
             fs::write(sys.join("dev"), format!("{dev}\n")).unwrap();
             if partition {
                 fs::write(sys.join("partition"), "1\n").unwrap();
+                fs::write(sys.join("size"), "32\n").unwrap();
             } else {
                 fs::create_dir(sys.join("slaves")).unwrap();
             }
@@ -270,18 +267,33 @@ mod tests {
 
     #[test]
     fn log_device_overlap_checks_disk_and_partition_relationships() {
-        let disk = Path::new("/sys/devices/pci/block/sdb");
+        let sysfs = Sysfs::new();
+        let disk = &sysfs.sys("sdb");
         let partition = disk.join("sdb1");
         let sibling = disk.join("sdb2");
-        let other_disk = Path::new("/sys/devices/pci/block/sdc");
+        let other_disk = &sysfs.sys("sdc");
         let disk_target = target("sdb", disk, false, 0x810);
         let partition_target = target("sdb1", &partition, true, 0x811);
 
-        assert!(overlaps(&partition_target, &partition, disk));
-        assert!(overlaps(&disk_target, &partition, disk));
-        assert!(overlaps(&partition_target, disk, disk));
-        assert!(!overlaps(&partition_target, &sibling, disk));
-        assert!(!overlaps(&disk_target, other_disk, other_disk));
+        assert!(partition_target.overlaps(&partition, disk).unwrap());
+        assert!(disk_target.overlaps(&partition, disk).unwrap());
+        assert!(partition_target.overlaps(disk, disk).unwrap());
+        assert!(!partition_target.overlaps(&sibling, disk).unwrap());
+        assert!(partition_target.overlaps(&sibling, &sibling).is_err());
+        assert!(!disk_target.overlaps(other_disk, other_disk).unwrap());
+    }
+
+    #[test]
+    fn a_log_on_an_overlapping_or_uncertain_sibling_is_refused() {
+        let sysfs = Sysfs::new();
+        let targets = [target("sdb1", &sysfs.sys("sdb/sdb1"), true, 0x811)];
+        let members = [sysfs.sys("sdb/sdb2")];
+        let check = || check_members("erase.log", &members, &targets);
+        assert!(check().is_ok());
+        fs::write(members[0].join("start"), "47\n").unwrap();
+        assert!(check().unwrap_err().contains("log would be on /dev/sdb1"));
+        fs::write(members[0].join("size"), "unknown\n").unwrap();
+        assert!(check().unwrap_err().contains("cannot check the log device"));
     }
 
     #[test]

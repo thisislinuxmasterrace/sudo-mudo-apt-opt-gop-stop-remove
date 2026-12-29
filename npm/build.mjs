@@ -187,7 +187,8 @@ async function build({ tag, assets, out, version, template, work }) {
       repository: template.repository,
       os: [platform.os],
       cpu: [platform.cpu],
-      ...(platform.libc ? { libc: [platform.libc] } : {}),
+      // the static musl binary must also install on hosts with an older glibc.
+      ...(platform.libc === "glibc" ? { libc: ["glibc"] } : {}),
       files: ["bin", "README.md", "LICENSE"],
     });
     optionalDependencies[platform.pkg] = version;

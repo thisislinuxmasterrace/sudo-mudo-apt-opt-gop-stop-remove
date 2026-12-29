@@ -14,7 +14,7 @@ sudo mudo apt opt gop stop remove check [options] <path>...    # report copies, 
 
 [free-space](free-space.md) and [check](check.md) have their own pages. check also has its own flags, such as `--fail-on <kinds>`. a fourth name, `vault`, is reserved for a planned mode and is refused for now (exit code 2).
 
-a mode name counts only as the very first word after `remove`, and only as an argument of its own. so a file named `check` is written `./check` or put after `--`. when a file with the mode's name exists in the current directory, the mode still runs and prints `note: ./check exists; to erase that file, write ./check`.
+a mode name counts only as the very first word after `remove`, and only as an argument of its own. a mode name as the first path after options is a usage error. a file named `check` is written `./check` or put after `--`. when a file with the mode's name exists in the current directory, the mode still runs and prints `note: ./check exists; to erase that file, write ./check`.
 
 | flag | default | what it is for |
 | --- | --- | --- |
@@ -27,9 +27,9 @@ a mode name counts only as the very first word after `remove`, and only as an ar
 | `--json` | off | for scripts: print one json object on stdout for every outcome, errors included. see [json output](#json-document) |
 | `--read-back` | off | read each file back after writing it and compare it with the random bytes written. a file whose bytes differ is kept under its name, and the run ends with exit code 4. not for devices or free space. after a successful run, `read back: N files matched` follows the result line, with `, most likely from the cache, not the disk` on macos and windows. a match shows only what the filesystem returns now: see [what --read-back proves](guarantees-and-limits.md#what---read-back-proves) |
 | `--log <FILE>` | | keep a record of what the run did, as json lines. the file must not exist yet. see [log format](#log-format) |
-| `-y`, `--yes` | off | erase without the [confirmation question](usage.md#confirmation), the [typed confirmation](usage.md#typed-confirmation) of a large run included, for scripts and cron. on windows it also answers the lock-holder and reboot-deletion questions. the card is still printed, and every [refusal](safety.md) still applies. a device's path must be typed even with `-y` ([devices](devices.md#confirmation)) |
+| `-y`, `--yes` | off | erase without the [confirmation question](usage.md#confirmation), the [typed confirmation](usage.md#typed-confirmation) of a large run included, for scripts and cron. on windows it closes listed holders only with `--kill-holders` and never schedules deletion at reboot. the card is still printed, and every [refusal](safety.md) still applies. a device's path must be typed even with `-y` ([devices](devices.md#confirmation)) |
 | `-f`, `--force` | off | the same as `-y`. unlike `rm -f`, it never forces past a refusal |
-| `--i-know-what-i-am-doing` | off | lift some refusals: [protected system paths](safety.md#protected-locations), [hard-linked files](safety.md#hard-links) under root and some [device refusals](devices.md#refusals). it prints a warning every time, and `-y` does not imply it |
+| `--i-know-what-i-am-doing` | off | lift some refusals: [protected system paths](safety.md#protected-locations), [hard-linked files](safety.md#hard-links) when running as root and some [device refusals](devices.md#refusals). it prints a warning every time, and `-y` does not imply it |
 | `--kill-holders` | off | windows only: close the programs that hold a locked file, so it can be erased (see [locked files](usage.md#locked-files-on-windows)). elsewhere it is an argument error (exit code 2) |
 | `-v`, `--verbose` | off | show everything. see the list under this table |
 | `-q`, `--quiet` | off | for scripts: no spinner, progress bar, progress lines or result line, and no card with `-y`. see [what -q, -y and -n print](#what--q--y-and--n-print) |
@@ -78,7 +78,7 @@ these combinations are refused with exit code 2 before any path is looked at:
 
 ## exit codes
 
-the exit code tells a script what happened, and each code means the same in every mode. the split a script needs most: 1, 2 and 3 leave the data as it was, and 4 means something was changed.
+codes 1, 2 and 3 mean that mudo stopped before erasing data. code 4 means the run did not finish. check the results before retrying.
 
 | code | meaning |
 | --- | --- |
@@ -86,7 +86,7 @@ the exit code tells a script what happened, and each code means the same in ever
 | 1 | refused: stopped before anything changed |
 | 2 | bad usage, found before anything changed |
 | 3 | not confirmed: nothing changed |
-| 4 | not finished: something was changed |
+| 4 | not finished. some paths may have changed |
 | 5 | `check` only: a copy was found |
 | 6 | `check` only: no copy was found, but some check gave no full answer |
 | 130 | quit at once after a second ctrl+c |
@@ -109,8 +109,9 @@ the checks run in this order: sudo (1), the five words (2), every other usage er
 
 - no sudo (see [invocation](usage.md#invocation)).
 - a path you named: a missing path, a directory without `-r`, a [protected path](safety.md#protected-locations), a special file, a mount point, or a hard-linked file under root.
+- a tree mudo could not count for confirmation. exclusions and known [depth limits](#depth-limit) are separate.
 - a device: a [device refusal](devices.md#refusals), or `--read-back` or `-r` on a device.
-- `free-space` on a file, a protected directory, a filesystem root, or a tmpfs, ramfs, network, fuse or unrecognized filesystem; also a fill that could not write anything.
+- `free-space` on a file, a protected directory, a filesystem root, a read-only volume, or a tmpfs, ramfs, network, fuse or unrecognized filesystem; also a fill that could not write anything.
 - a path list: an unreadable `--files-from` list, or an empty list when no other path is given.
 - the log: a log file that already exists or lies inside a tree being erased, or a log that could not be created or could not take its `start` record or the first target's record after the answer.
 
@@ -133,11 +134,12 @@ the checks run in this order: sudo (1), the five words (2), every other usage er
 
 with `-y` there is no question, so code 3 comes only from a signal before the first change. a ctrl+c while the preview is still being counted, before the question, ends the process the default way, killed by the signal, with nothing erased. see [interrupts](usage.md#interrupts).
 
-### 4: not finished, something changed
+### 4: not finished
 
-- at least one path was not erased. this includes a mount point skipped inside a tree, a hard-linked file under root found inside a tree, and a locked file that `-y` left in place.
+- the selection changed after the preview. mudo checks every target again before starting, even with `-y`. if this check fails, no target was erased. if a change is detected while working, earlier entries may already be gone.
+- at least one path was not erased. this includes a mount point skipped inside a tree, an external hard link under root and a locked file that `-y` left in place.
 - a declined windows lock-holder question after something was changed, or a declined reboot-deletion question, which comes only after a file's contents are erased.
-- a log record could not be written once the log was started.
+- a log record could not be written after changes began, or the final `end` record failed after the work finished.
 - a `--read-back` mismatch.
 - a file changed size during the overwrite. it is kept under its name.
 - `free-space` failed, or stopped because the fill wrote more than the volume size.
@@ -155,7 +157,7 @@ a second ctrl+c, sigterm or sighup during the work prints `quit at once: ...` an
 
 `--json` is for scripts and tools. stdout gets exactly one json object, on one line, for every outcome: a dry run, a finished or incomplete erase, a declined question, a refused path, a usage error, a missing sudo. the exit codes are the same as without it.
 
-`--json` is looked for among the arguments before anything else is checked, so even the sudo refusal and a wrong word among the five give a document. `--help` prints text. exit code 130 leaves no document. a signal during `check` or a dry run can stop the process before it writes json. treat missing or incomplete output as a failed run. `--version --json` prints a document with `mode: "version"` instead of the version line.
+`--json` is looked for among the arguments before anything else is checked, so even the sudo refusal and a wrong word among the five give a document. `--help` prints text. exit code 130 leaves no document. a signal during `check` or a dry run can stop the process before it writes json. a write or flush error prints a diagnostic on stderr unless the reader closed the pipe. the exit code still describes the operation. reject missing or incomplete json even with exit code 0. `--version --json` prints a document with `mode: "version"` instead of the version line.
 
 stderr keeps the same human errors as without `--json`. when the run asks its question, the card and the question stay on stderr and the document follows the work. with `-y` or `-n`, and in `check`, stderr gets errors only: see [what -q, -y and -n print](#what--q--y-and--n-print). a device is always confirmed by typing its path, so its card is shown also with `-y`.
 
@@ -225,9 +227,9 @@ sudo mudo apt opt gop stop remove -n --json /home/ann/proj/.env
 | `copies` | [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds), see [copies](#copies) |
 | `not_checked` | places this target was not checked for, in the order the card names them, see [not checked](#not-checked-and-could-not-check) |
 | `could_not_check` | checks that ran but gave no answer, see [not checked](#not-checked-and-could-not-check) |
-| `result` | `null` in a dry run and for a target the run did not reach. after the erase: the counts `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place, also a directory kept because an entry inside it failed), `failed` and `names_at_reboot` (windows), and `read_back` (`{"match", "mismatch", "cache_dropped"}` with `--read-back`, otherwise `null`; `match` counts successfully erased files whose bytes matched. `cache_dropped` is true only on linux when `match` or `mismatch` is nonzero. it records a request the kernel can ignore. a later delete failure does not count as a match) |
+| `result` | `null` in a dry run and for a target the run did not reach. an interrupted entry counts once in `failed` for its target. the counts include `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place, also a directory kept because an entry inside it failed), `failed` and `names_at_reboot` (windows), and `read_back` (`{"match", "mismatch", "cache_dropped"}` with `--read-back`, otherwise `null`; `match` counts successfully erased files whose bytes matched. `cache_dropped` is true only on linux when `match` or `mismatch` is nonzero. it records a request the kernel can ignore. a later delete failure does not count as a match) |
 
-a free-space target has `path`, `kind: "free_space"`, `free_bytes` (or `null`) and a `result` that is `null` in a dry run and `{"written"}` after the fill. on linux, a positive or incomplete [trash count](free-space.md) adds `trash` with `files`, `logical_bytes` and `incomplete`. when `incomplete` is `true`, the counts cover only the entries mudo could verify. each top-level regular file name contributes its length, so two hard links count twice. folders and their contents do not count. `could_not_check` lists gaps such as `trash` or a failed snapshot count. the field is absent when there are no gaps. an incomplete count does not change the preview's exit code.
+a free-space target has `path`, `kind: "free_space"`, `free_bytes` (or `null`) and a `result` that is `null` unless the fill completed. a completed fill reports `{"written"}` even if the last log record failed. on linux, a positive or incomplete [trash count](free-space.md) adds `trash` with `files`, `logical_bytes` and `incomplete`. when `incomplete` is `true`, the counts cover only the entries mudo could verify. each top-level regular file name contributes its length, so two hard links count twice. folders and their contents do not count. `could_not_check` lists gaps such as `trash` or a failed snapshot count. the field is absent when there are no gaps. an incomplete count does not change the preview's exit code.
 
 a device target has `path`, `kind` (`device` or `partition`), `counts.bytes` and a `result` like an erase target's.
 
@@ -252,7 +254,9 @@ the causes are checked in groups, from the top of this table down, and the first
 | `placeholder` | `name_only` | the placeholder line above |
 | `copy_on_write` | `will_not_reach` | `<fs> is copy-on-write`, or `<fs> is log-structured` for f2fs, nilfs2 and ubifs |
 | `overlay` | `will_not_reach` | `overlay copies the file up; the lower layer is never written` |
+| `shared_blocks` | `will_not_reach` | `<fs> keeps them for other files` |
 | `compression` | `will_not_reach` | `<fs> compresses this file` (or `these files`) |
+| `read_only` | `will_not_reach` | `<fs> is read-only` |
 | `network` | `unknown` | `<fs> is a network filesystem; the server writes`; for a windows drive under wsl (`facts.filesystem: "drvfs"`: wsl 1 drvfs, or a wsl 2 9p mount with `aname=drvfs`) `a windows drive seen through wsl; run mudo on windows for its facts` |
 | `remote_drive` | `unknown` | `<drive> is a remote drive; the server writes` |
 | `fuse_or_unknown` | `unknown` | `<fs> is fuse or unrecognized` |
@@ -260,6 +264,7 @@ the causes are checked in groups, from the top of this table down, and the first
 | `flash` | `may_miss` | `ssd (<disk>), <fs>` |
 | `memory` | `may_miss` | `<fs> lives in ram; old pages may be in swap` |
 | `data_journal` | `may_miss` | `<fs> journals file data (data=journal)` |
+| `shared_blocks_unknown` | `unknown` | `could not check for shared blocks on <fs>` |
 | `medium_unknown` | `unknown` | `<mount> does not report its disk type` |
 | `lvm` | `unknown` | `lvm volume; its snapshots are not checked` |
 | `device_layer` | `unknown` | `a device-mapper or loop layer sits under <fs>`, or `the device layers under <fs> could not be read` |
@@ -326,7 +331,7 @@ every erase and every `check` asks git about each target inside a work tree. a `
 
 - `root`: the work tree, as its real path (links resolved on unix).
 - `tracked`: the path is in the index.
-- `staged`: in the index and in no commit, so added but never committed.
+- `staged`: git reports a staged addition at a path absent from history. `git add -N` alone gives `tracked: true` and `staged: false` in a complete check.
 - `in_history`: a commit reachable from a ref or reflog entry changed the path. this can include an old stash or a commit replaced by an amend.
 - `files`, for a tree: how many distinct paths under it are tracked or in the history.
 - `remote`: `seen` when a fetched remote branch has the path, as of the last fetch, `not_seen`, or `unknown`.
@@ -334,19 +339,19 @@ every erase and every `check` asks git about each target inside a work tree. a `
 
 `tracked`, `staged`, `in_history` and `files` are `null` when git was not asked or could not tell, and `remote` is then `unknown`. a file that git neither tracks nor has in its history is no copy, and neither is a path that merely lies inside a work tree. a git copy counts when `tracked`, `staged` or `in_history` is true or `files` is above 0. for `check`, `fails` also requires `git` in `fail_on`.
 
-erasing the work tree root or its `.git`, or a tree that holds a repository's `.git` directory, gives `erased_with_target: true`, the other values `null` and `remote: unknown`, and never fails. linked work trees and submodules have a `.git` file whose `gitdir:` line points to their history:
+`erased_with_target: true` means the walk covers the whole local `.git` directory. the other answers are `null` and `remote` is `unknown`. this finding alone does not fail `check`. linked work trees and submodules can keep their history elsewhere. their `.git` file names that location.
 
 - when that history is inside a `.git` directory that the same erase removes, it goes with the tree too.
-- otherwise, and for a `.git` that `--exclude` keeps, the history stays in place, so git is asked about their files like any tree.
+- if history lies elsewhere, or the walk skips even part of `.git`, mudo asks git about the files. an exclusion elsewhere in the tree does not by itself keep the history.
 
 how git is asked:
 
-- `git ls-files` and `git log` with literal pathspecs, read as they stream.
-- all the queries of one repository share five seconds in a run, all the repositories of a run share fifteen, and a tree's distinct paths are held in bounded memory. past either limit the answer is `could_not_check: git`, never a guessed count.
+- mudo matches literal paths in `git ls-files` and `git log`. for new index entries it checks for additions with `git diff --cached --ita-invisible-in-index`. spaces and wildcards in file names are data.
+- all the queries of one repository share five seconds in a run, all the repositories of a run share fifteen, and a tree's distinct paths are held in bounded memory. past either limit the answer is `could_not_check: git`, never a guessed count. mudo queries up to four nested repositories per tree whose history may remain. additional ones give `git_repository_limit`.
 - the history is every ref and every reflog entry (`git log --all --reflog`), so an amended or reset commit and an older stash entry count, side branches that were merged included. renames, objects that nothing reaches any more and changes made in merge commits are not looked at.
 - git never fetches: the missing objects of a partial clone make the answer `git_unavailable`.
 - on unix git runs as the invoking user, so a repository owned by someone else gives no answer, and neither does a missing git: both are `could_not_check: git_unavailable`.
-- on unix the ancestors are read at their real place, so a target reached through a linked directory or `..` is found in its work tree.
+- on unix the ancestors are read at their real place, so a target reached through a linked directory or `..` is found in its work tree. when the same entry has several names in git, mudo can report the finding without a suggested command.
 
 #### sync folders
 
@@ -381,6 +386,8 @@ a `CloudStorage` or `Mobile Documents` folder counts only inside a folder named 
 | code | the card says | why |
 | --- | --- | --- |
 | `local_snapshots`, `shadow_copies`, `btrfs_snapshots`, `zfs_snapshots` | `local snapshots (could not count)`, and so on | the tool was missing, failed, timed out or printed more than its [limit](#time-limits) |
+| `target_metadata` | `target metadata (could not read)` | the target disappeared or changed kind after the walk |
+| `git_repository_limit` | `git (nested repository limit reached)` | the tree exceeded the [git query limit](#git-copies) |
 | `git` | `git (timed out)` | git ran out of its time or printed more than its limits |
 | `git_unavailable` | `git (no answer)` | a work tree is there, but git is missing or failed, or the invoking user may not read its repository |
 | `git_history_shallow` | `git history (shallow clone)` | a shallow clone, whose older history is not there to look in |
@@ -398,7 +405,7 @@ a `CloudStorage` or `Mobile Documents` folder counts only inside a folder named 
 | the paths | `not_found`, `is_directory`, `protected_path`, `filesystem_root`, `mount_point`, `hard_link`, `special_file`, `device`, `devices_mixed`, `not_a_directory` |
 | `free-space` | `memory_filesystem`, `network_filesystem`, `fuse_filesystem`, `unknown_filesystem`, `remote_drive`, `nothing_written` |
 | the log and path lists | `log_exists`, `log_inside_target`, `log_create_failed`, `log_write_failed`, `list_unreadable`, `no_paths` |
-| during the erase | `io`, `locked`, `read_back_mismatch`, `read_back_failed`, `interrupted` |
+| during the erase | `selection_changed`, `io`, `locked`, `read_back_mismatch`, `read_back_failed`, `interrupted` |
 
 codes may be added; treat an unknown one like `io`.
 
@@ -411,7 +418,7 @@ the refusals of a file or tree follow the `error:` / `note:` / `help:` shape on 
 | code | message | note and help |
 | --- | --- | --- |
 | `protected_path` | `<path> is a protected system path` | `help: add --i-know-what-i-am-doing to erase it anyway` |
-| `is_directory` | `<path> is a directory` | `help: sudo mudo apt opt gop stop remove -r <path as given>` |
+| `is_directory` | `<path> is a directory` | `help: sudo mudo apt opt gop stop remove -r -- <quoted path>` |
 | `filesystem_root` | `/ is a filesystem root`, or `<path> names '.' or '..'` | `note: no option allows erasing a root, '.' or '..'` |
 | `hard_link` | `<path> has N other names (hard links)` | `note: erasing the contents empties every name; as root this is done only when every name is inside the same erased tree`, `help: add --i-know-what-i-am-doing to erase it anyway` |
 | `mount_point` | `<path> is a mount point (another filesystem starts here)` | preview a fill from a folder on that volume with `free-space -n .` |
@@ -428,7 +435,7 @@ each record has a `type`:
 2. for each target, a `target` record, followed by one `entry` per object the erase handles, written after it is handled. on linux and macos, a file's `entry` is preceded by a `started` record, written once the file is under its hidden name and before its first byte is overwritten.
 3. one `end` record, once the run has its exit code.
 
-a log without `end` belongs to a process that was killed (exit code 130 included) or crashed, or whose log could not be written to the end. a `started` record without an `entry` for its `path` names the file such a run left behind: it may be partly overwritten under the `hidden` path. check that the path still exists: a kill between the delete and the `entry` leaves a record for a file that is gone, and a kill between the rename and the record leaves a hidden file without one. windows writes no `started` records. without one, check the last error or quit message for a path and look in the original directory, including hidden files. a random name alone cannot identify the file. do not erase a candidate on that evidence.
+a log without `end` belongs to a process that was killed (exit code 130 included) or crashed, or whose log could not be written to the end. a `started` record without an `entry` for its `path` names the file such a run left behind: it may be partly overwritten under the `hidden` path. check that the path still exists: a kill between the delete and the `entry` leaves a record for a file that is gone, and a kill between the rename and the record leaves a hidden file without one. windows writes no `started` records. without one, check the last error or quit message for a path and look in the original directory, including hidden files. without a reliable record there may be no way to identify the file. leave an uncertain candidate alone.
 
 ```json
 {"schema_version":2,"type":"start","time":"2026-12-01T10:00:00Z","run_id":"5f0c9a2e4b7d41c8a3e6f0b1d2c3e4f5","tool_version":"0.5.0","mode":"erase","read_back":true,"paths":["/home/ann/keys"]}
@@ -462,7 +469,7 @@ a log without `end` belongs to a process that was killed (exit code 130 included
 | `kind` | `file`, `dir`, `link`, `other` (fifos, sockets, unsupported windows reparse points, entries that could not be inspected); `device` or `partition` in a device run |
 | `size` | bytes |
 | `result` | `erased` (the data was overwritten and the name removed), `removed` (the name was removed without an overwrite: directories, links, other names of a file inside the tree, files with no local data), `kept` (a directory that holds an excluded entry, or an entry that failed or was refused), `skipped` (excluded, or a mount point inside a tree), `refused` (refused before it was touched) or `failed` |
-| `overwritten` | `true` when every byte was written, `false` when nothing was, `null` when the write may have stopped part way (a file that failed or was interrupted) |
+| `overwritten` | `true` for a completed overwrite, `false` when nothing was written, `null` if writing may have stopped part way. a read-back mismatch in a named ntfs stream leaves this `null` for the whole file |
 | `read_back` | `match` for an erased file with `--read-back`, `mismatch` for a file kept because the bytes read back differed, otherwise `null` |
 | `name_removal` | windows only, and only for a file whose name goes at the next reboot: `at_reboot` |
 | `detail` | a code or `null`, see below |
@@ -487,7 +494,7 @@ a log without `end` belongs to a process that was killed (exit code 130 included
 | `path`, `path_bytes` | the file, as in its `entry` |
 | `hidden`, `hidden_bytes` | the path used during the overwrite. it names the resolved directory, even if a symlink led there, and a random name such as `.34b8d0abee89a9e2` |
 
-when this record cannot be written, the file gets its name back and nothing of it is overwritten.
+if this record fails, mudo leaves the contents untouched and tries to put the name back. if that fails, check the path in the error.
 
 `end`:
 
@@ -503,7 +510,7 @@ rules for the log file:
 
 - before the question, the log path is checked: it must not exist, and it must not lie inside a tree being erased (compared by the device and inode of its directories, so another spelling of the path does not help). either problem stops the run with exit code 1. a dry run skips these checks, writes no log and says `--log is not written in a dry run`.
 - right after the answer, the file is created only if it does not exist, so an existing file is never overwritten. on unix it gets mode 0600, because the names can be sensitive, and the run says so in a note. if the user who invoked sudo owns the enclosing directory, mudo gives that user ownership of the open log file. otherwise the log stays with root. if the transfer fails, mudo stops before erasing. if the log cannot be created or cannot take its `start` record, the run stops with exit code 1 and nothing changed, and a file that was created is removed.
-- a record that cannot be written stops the erase. the remaining paths are not erased, the file is cut back to the last complete record, no `end` follows, and the run ends with exit code 4. when it is the record of the first target, nothing was changed yet and the code is 1. when only `end` cannot be written, a run that would have ended with 0 ends with 4 (`outcome` `incomplete`), and a run that stopped with nothing changed keeps its code.
+- a failed write stops further erasure, including removal of parent directories. mudo tries to trim the log to its last complete record. a target record that fails before any change or other failure gives exit code 1. a failure after changes gives 4. mudo writes `end` before printing success. if that write fails after the work finished, mudo reports the completed work and exits 4.
 - an entry is written after its object is handled. a sigkill in the middle of an object leaves no entry for it, although the object may be partly erased.
 
 ## progress
@@ -524,8 +531,8 @@ progress goes to stderr. it never changes what is erased or the exit code.
 - when the run ends, the result takes the bar's place: `erased 1 directory (1,291 entries, 2.3 gib) in 11 s` (no time under a second), or for a fill `erased the free space of /home: 212.0 gib written in 23 min 18 s; temporary files removed`.
 - when `--exclude` kept directories because they hold excluded entries, not every target was removed, so the result counts entries instead: `erased 3 of 4 entries in 2 s; 1 directory kept because of --exclude`, or `nothing was erased: 1 directory kept because of --exclude` when every entry was excluded.
 - after the result, `still there:` lists copies to check. if the erase failed and the preview found linux trash entries or thumbnails, the heading is `copies to check (original paths):`. a [failed restore](usage.md#reading-the-screen) can leave a different name.
-- a run with failed entries prints one `error:` per entry, and then, instead of the result, `not finished: erased 1,286 of 1,291 entries; kept 1 file and the 4 directories that hold it`. the total counts every entry the run met, refused fifos, sockets and devices included, so the erased and kept counts add up to it. `help: the disk reported an i/o error; check its health first` follows when the disk reported one.
-- the first signal during the work blanks the bar for good and prints `stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)` (for a fill: `the temporary files are removed`; for a device: `the device stays partly overwritten`). then come `interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly overwritten and is kept; the rest is untouched` and `help: run the same command again to erase the rest`. between two targets it says `<path> and the paths after it are untouched`. a signal before the first change prints `nothing was erased` instead (exit code 3).
+- a run with failed entries prints one `error:` per entry, and then, instead of the result, `not finished: erased 1,286 of 1,291 entries; kept 1 file and the 4 directories that hold it`. the total includes refused fifos, sockets and devices. if the run stopped early, it can also include entries never reached. `help: the disk reported an i/o error; check its health first` follows when the disk reported one.
+- the first signal stops the progress bar. while a file is being written, `stopping:` warns that it may be partly overwritten. `interrupted:` gives the counts and the path to inspect, which can be a hidden name. review the remaining paths with `-n` before retrying. see [interrupts](usage.md#interrupts).
 - a second signal writes `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits with 130. on linux and macos, while a file is being written under its hidden name, the line ends with that path instead: `... partly overwritten as <dir>/.<hidden name>`.
 
 ## card layout
@@ -572,8 +579,8 @@ unicode glyphs (`·`, `→`, the braille spinner, the `━─` bar) are used onl
 
 a run of more than 1000 entries or 10 gib in all asks for something to be typed instead of `y`, so a habitual `y` cannot erase something big. [confirmation](usage.md#confirmation) explains it; these are the exact rules:
 
-- one target whose name is printable ascii without spaces at either end (and is not `?`): type its name, as in `erase 1 directory (1,291 entries, 2.3 gib)? type 2023 to confirm [?]:`.
-- several targets, or a name with other characters: type the entry count of the whole run, as in `type 1,295 to confirm [?]:`. the commas may be left out. the count confirms the whole run at once. names outside ascii are not used because some terminals, a windows console among them, do not pass them through reliably.
+- one target whose name is printable ascii without spaces at either end except `?`, `y`, `yes`, `n` and `no` in any letter case: type its name, as in `erase 1 directory (1,291 entries, 2.3 gib)? type 2023 to confirm [?]:`.
+- several targets, a reserved answer or any other name that cannot be typed as shown: type the entry count of the whole run, as in `type 1,295 to confirm [?]:`. the commas may be left out. the count confirms the whole run at once. names outside ascii are not used because some terminals, a windows console among them, do not pass them through reliably.
 - the answer is compared in unicode normalization form c, without spaces, tabs or `\r` at its end. on windows a name is compared without case, as its filesystems do.
 - `?` prints the details and asks again.
 - end of input or a wrong answer (`the name did not match; nothing was erased`, `the number did not match; nothing was erased`) ends the run with exit code 3.
@@ -587,7 +594,8 @@ a run of more than 1000 entries or 10 gib in all asks for something to be typed 
 - a pattern without `/` is compared with the name of an entry at any depth, files and directories alike.
 - a pattern with `/` is compared with the path of an entry relative to its command-line argument: `--exclude 'src/*.o'` skips `build/src/x.o` when `build` is the argument.
 - `*` matches any characters except `/`. `?` matches one character except `/`. there are no other wildcards, so `[` is an ordinary character, and a name that contains `*` or `?` cannot be matched literally.
-- a leading `./` and a trailing `/` are removed, so `build/` is `build`. an empty pattern, `.` and an absolute path are refused (exit code 2).
+- matching is case sensitive. windows treats `\` and `/` as separators. `sub\keep.txt` and `sub/keep.txt` select the same path there. unix treats `\` literally.
+- mudo removes a leading `./` and a trailing `/`. an empty pattern, `.`, an absolute path or a windows drive prefix on windows gives exit code 2.
 - the paths you name on the command line are never excluded.
 - an excluded entry is neither erased nor walked. the directories that hold it are kept, and the run still ends with exit code 0. the card names the patterns under the target (`kept by --exclude: ...`) and counts the excluded entries under `not checked:`.
 - after an erase, `kept DIR: N entries excluded by --exclude` names each directory that holds excluded entries, also when another entry in it failed.
@@ -604,7 +612,7 @@ a run of more than 1000 entries or 10 gib in all asks for something to be typed 
 
 ## depth limit
 
-recursive walks stop beyond 64 levels below the path you named. the preview reports deeper entries as not checked, and the erase reports an error and keeps them. running out of file descriptors also stops the affected walk. `-y` does not lift these limits.
+recursive walks stop beyond 64 levels below the path you named. the preview reports deeper entries as not checked. the erase keeps them, can erase shallower entries and exits 4. if mudo cannot count a tree, for example because it runs out of file descriptors, it refuses the erase before starting. `-y` does not lift these limits.
 
 ## time limits
 
@@ -663,7 +671,7 @@ the version 1 log of 0.2 had one record per object and no header. a reader moves
 
 ### ntfs streams
 
-versions before 0.2.0 overwrote only the default data stream of an ntfs file, not its named streams ([other limits](guarantees-and-limits.md#other-limits)).
+on windows, give the path to the file itself. mudo refuses a named stream as a target or log path. versions before 0.2.0 overwrote only the default data stream of an ntfs file, not its named streams ([other limits](guarantees-and-limits.md#other-limits)).
 
 ## man page and completions
 

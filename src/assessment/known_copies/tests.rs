@@ -1,6 +1,8 @@
 use super::*;
 use crate::preview::NestedRepository;
 
+#[cfg(unix)]
+mod metadata;
 mod reparse;
 
 #[test]
@@ -144,8 +146,13 @@ fn a_work_tree_erased_whole_takes_its_history_and_does_not_fail() {
         }],
         ..Summary::default()
     };
-    for summary in [&walked, &Summary::default()] {
-        let known = find(dir.path(), TargetKind::Dir, summary);
+    let dot_git = root.join(".git");
+    let explicit = Summary {
+        dirs: 1,
+        ..Summary::default()
+    };
+    for (path, summary) in [(dir.path(), &walked), (dot_git.as_path(), &explicit)] {
+        let known = find(path, TargetKind::Dir, summary);
         let git = git_copies(&known);
         assert_eq!(
             git,
@@ -158,14 +165,15 @@ fn a_work_tree_erased_whole_takes_its_history_and_does_not_fail() {
         assert!(known.ran.git);
         assert!(known.found().git);
     }
-    let dot_git = find(&root.join(".git"), TargetKind::Dir, &Summary::default());
-    assert_eq!(
-        git_copies(&dot_git),
-        [&GitCopy::erased(
-            root.clone(),
-            GitScope::Tree { files: None }
-        )]
-    );
+    let incomplete = Summary {
+        unreadable: 1,
+        ..explicit
+    };
+    for path in [&root, &dot_git] {
+        let known = find(path, TargetKind::Dir, &incomplete);
+        assert!(git_copies(&known).is_empty());
+        assert_eq!(known.could_not_check, [CouldNotCheck::GitUnavailable]);
+    }
 }
 
 #[test]
@@ -194,7 +202,10 @@ fn repositories_inside_a_tree_go_with_it_or_are_asked() {
     // the rest could not be checked.
     assert_eq!(
         known.could_not_check,
-        [CouldNotCheck::GitUnavailable, CouldNotCheck::Git]
+        [
+            CouldNotCheck::GitUnavailable,
+            CouldNotCheck::GitRepositoryLimit
+        ]
     );
     assert!(!known.ran.git);
 }
@@ -439,6 +450,7 @@ fn shared_blocks_are_a_copy_tied_to_the_target_and_unread_ones_could_not_be_chec
 fn counted_placeholders_are_a_cloud_copy_and_links_get_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let summary = Summary {
+        dirs: 1,
         files: 3,
         placeholders: 2,
         ..Summary::default()
@@ -451,7 +463,14 @@ fn counted_placeholders_are_a_cloud_copy_and_links_get_nothing() {
             .any(|copy| matches!(copy, KnownCopy::Cloud { count: 2, .. }))
     );
     assert_eq!(
-        find(dir.path(), TargetKind::Link, &summary),
+        find(
+            dir.path(),
+            TargetKind::Link,
+            &Summary {
+                links: 1,
+                ..Summary::default()
+            }
+        ),
         KnownCopies::default()
     );
     // a placeholder shown as a reparse point is refused: a cloud copy of its own state.

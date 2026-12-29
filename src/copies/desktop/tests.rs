@@ -350,6 +350,34 @@ fn a_shared_time_limit_stops_new_queries_without_waiting_on_another_path() {
 }
 
 #[test]
+fn an_expired_search_keeps_verified_home_and_volume_trash_matches() {
+    let desk = Desktop::new();
+    let path = desk.target();
+    let home = desk.home().join(".local/share/Trash");
+    let volume = desk.top().join(format!(".Trash-{}", desk.uid));
+    desk.trash(&home, &path.to_string_lossy().replace(" #", "%20%23"));
+    desk.trash(&volume, "scan%20%231");
+    desk.cached(&path, "normal");
+    let mut search = desk.search();
+    let other = desk.top().join("other");
+    write(&other, b"other");
+    assert_eq!(
+        search.find(&other, Some(&desk.top()), false),
+        Matches::default()
+    );
+    search.time_left = Duration::ZERO;
+    let lookups = search.thumbnails.lookups;
+    let found = search.find(&path, Some(&desk.top()), false);
+    assert!(found.trash_incomplete && found.thumbnail_incomplete);
+    assert_eq!(found.trash.len(), 2);
+    assert_eq!(found.trash[0].root, home);
+    assert_eq!(found.trash[1].root, volume);
+    assert!(found.thumbnails.is_empty());
+    assert_eq!(search.thumbnails.lookups, lookups);
+    assert_eq!(search.remaining, MAX_MATCHES - 2);
+}
+
+#[test]
 fn exhausted_budgets_leave_confirmed_matches_and_gaps() {
     let desk = Desktop::new();
     let file = desk.target();

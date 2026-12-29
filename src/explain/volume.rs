@@ -1,5 +1,7 @@
 //! the linux trim facts of a volume and the quoting of printed commands.
 
+use std::path::Path;
+
 /// what the linux discard facts say about trim, in order of precedence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -55,17 +57,39 @@ pub(crate) fn trim_of(discard: &crate::storage::facts::DiscardFacts) -> Trim {
     }
 }
 
-/// a word for a printed shell command: quoted with single quotes unless it is plain.
-pub(crate) fn shell_word(text: &str) -> String {
-    let plain = !text.is_empty()
+/// one literal argument for a posix shell or windows powershell. an escaped display name
+/// could name another file, so omit the command if the path cannot go on one line as is.
+pub(crate) fn shell_word(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    if text.is_empty()
+        || crate::ui::shown_str(text) != text
+        || text.contains(['\u{061c}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}'])
+    {
+        return None;
+    }
+    // powershell treats smart quotes as delimiters and --% stops argument parsing.
+    #[cfg(windows)]
+    if text == "--%" || text.contains(['"', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}']) {
+        return None;
+    }
+    let plain = !text.starts_with(['@', '%'])
         && text.bytes().all(|byte| {
             byte.is_ascii_alphanumeric()
                 || matches!(byte, b'/' | b'.' | b'_' | b'+' | b':' | b'@' | b'%' | b'-')
         });
     if plain {
-        text.to_owned()
+        Some(text.to_owned())
+    } else if cfg!(windows) {
+        Some(format!("'{}'", text.replace('\'', "''")))
     } else {
-        format!("'{}'", text.replace('\'', r"'\''"))
+        // fish interprets backslash pairs inside single quotes. escape each one outside
+        // the quotes so fish and posix shells pass the same bytes.
+        let word = text
+            .split('\\')
+            .map(|part| part.replace('\'', r"'\''"))
+            .collect::<Vec<_>>()
+            .join(r"'\\'");
+        Some(format!("'{word}'"))
     }
 }
 
@@ -141,10 +165,31 @@ mod tests {
 
     #[test]
     fn shell_words_are_quoted_only_when_needed() {
-        assert_eq!(shell_word("/System/Volumes/Data"), "/System/Volumes/Data");
-        assert_eq!(shell_word("/a-b_c.d+e:f@g%h"), "/a-b_c.d+e:f@g%h");
-        assert_eq!(shell_word("/Volumes/My Disk"), "'/Volumes/My Disk'");
-        assert_eq!(shell_word("/Volumes/it's"), r"'/Volumes/it'\''s'");
-        assert_eq!(shell_word(""), "''");
+        let quote = |text: &str| shell_word(Path::new(text)).unwrap();
+        assert_eq!(quote("/System/Volumes/Data"), "/System/Volumes/Data");
+        assert_eq!(quote("/a-b_c.d+e:f@g%h"), "/a-b_c.d+e:f@g%h");
+        assert_eq!(quote("/Volumes/My Disk"), "'/Volumes/My Disk'");
+        #[cfg(unix)]
+        assert_eq!(quote(r"line\nbreak"), r"'line'\\'nbreak'");
+        #[cfg(windows)]
+        assert_eq!(quote(r"line\nbreak"), r"'line\nbreak'");
+        assert_eq!(quote("@args"), "'@args'");
+        #[cfg(not(windows))]
+        assert_eq!(quote("/Volumes/it's"), r"'/Volumes/it'\''s'");
+        #[cfg(windows)]
+        assert_eq!(quote(r"C:\it's"), r"'C:\it''s'");
+    }
+
+    #[test]
+    fn no_shell_word_for_paths_that_cannot_be_printed_literally() {
+        for path in [
+            "", "a\nb", "\t", "\r", "\x1b", "\u{2028}", "\u{202e}", "\u{2066}",
+        ] {
+            assert_eq!(shell_word(Path::new(path)), None, "{path:?}");
+        }
+        #[cfg(windows)]
+        for path in ["--%", "a\u{2019}b", "a\"b"] {
+            assert_eq!(shell_word(Path::new(path)), None, "{path:?}");
+        }
     }
 }

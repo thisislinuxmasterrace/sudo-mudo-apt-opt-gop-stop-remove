@@ -43,7 +43,11 @@ pub(super) fn check_hard_links(shown: &Path, hard_linked: bool, opts: &Options) 
             );
             Ok(())
         }
-        HardLinkRule::Refuse => Err(io::Error::other(HARD_LINK_REFUSAL)),
+        HardLinkRule::Refuse => Err(crate::document::Refusal::new(
+            crate::document::Code::HardLink,
+            HARD_LINK_REFUSAL,
+        )
+        .into_io_kind(io::ErrorKind::Other)),
     }
 }
 

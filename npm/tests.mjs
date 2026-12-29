@@ -13,9 +13,9 @@ const scope = "@archhaze24";
 const tag = "v0.0.0";
 const platforms = [
   ["linux-x64", "x86_64-unknown-linux-gnu", "linux", "x64", "glibc"],
-  ["linux-x64-musl", "x86_64-unknown-linux-musl", "linux", "x64", "musl"],
+  ["linux-x64-musl", "x86_64-unknown-linux-musl", "linux", "x64"],
   ["linux-arm64", "aarch64-unknown-linux-gnu", "linux", "arm64", "glibc"],
-  ["linux-arm64-musl", "aarch64-unknown-linux-musl", "linux", "arm64", "musl"],
+  ["linux-arm64-musl", "aarch64-unknown-linux-musl", "linux", "arm64"],
   ["darwin-x64", "x86_64-apple-darwin", "darwin", "x64"],
   ["darwin-arm64", "aarch64-apple-darwin", "darwin", "arm64"],
   ["win32-x64", "x86_64-pc-windows-msvc", "win32", "x64"],
@@ -23,7 +23,8 @@ const platforms = [
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "npm-packaging-test-"));
 const assets = path.join(tmp, "assets");
 const out = path.join(tmp, "dist");
-const fake = '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify(process.argv.slice(2)));\nprocess.exit(37);\n';
+const fake = '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(1)));\nprocess.exitCode = 37;\n';
+const linuxOnly = { skip: process.platform !== "linux" || !["x64", "arm64"].includes(process.arch) };
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function runBuild(output = out, input = assets, releaseTag = tag) {
@@ -50,12 +51,11 @@ before(() => {
     fs.writeFileSync(`${archive}.sha256`, `${createHash("sha256").update(fs.readFileSync(archive)).digest("hex")}  ${path.basename(archive)}\n`);
     fs.unlinkSync(path.join(source, executable));
   }
-
+  const result = runBuild();
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test("builds packages from verified local release archives", () => {
-  const result = runBuild();
-  assert.equal(result.status, 0, result.stderr);
   const dependencies = {};
   for (const [suffix, , platform, cpu, libc] of platforms) {
     const packageName = `${scope}/${name}-${suffix}`;
@@ -77,23 +77,86 @@ test("builds packages from verified local release archives", () => {
   assert.deepEqual(fs.readFileSync(path.join(launcher, "LICENSE")), fs.readFileSync(path.join(root, "LICENSE")));
 });
 
-test("launcher forwards arguments and exit status", { skip: process.platform !== "linux" || !["x64", "arm64"].includes(process.arch) }, () => {
-  const launcherOut = path.join(tmp, "launcher-dist");
-  const built = runBuild(launcherOut);
-  assert.equal(built.status, 0, built.stderr);
-  const modules = path.join(tmp, "node_modules", scope);
-  fs.mkdirSync(modules, { recursive: true });
-  fs.cpSync(path.join(launcherOut, name), path.join(modules, name), { recursive: true });
-  // provide both variants so the test works on glibc and musl hosts.
-  for (const suffix of [`linux-${process.arch}`, `linux-${process.arch}-musl`]) {
-    fs.cpSync(path.join(launcherOut, `${name}-${suffix}`), path.join(modules, `${name}-${suffix}`), { recursive: true });
+function installLauncher() {
+  const modules = path.join(fs.mkdtempSync(path.join(tmp, "install-")), "node_modules");
+  const launcher = path.join(modules, name);
+  fs.cpSync(path.join(out, name), launcher, { recursive: true });
+  const gnu = path.join(modules, scope, `${name}-linux-${process.arch}`);
+  const musl = `${gnu}-musl`;
+  for (const dir of [gnu, musl]) {
+    fs.cpSync(path.join(out, path.basename(dir)), dir, { recursive: true });
   }
-  const args = ["space in argument", "--example", "", "quoted'argument"];
-  const result = spawnSync(process.execPath, [path.join(modules, name, "bin", "mudo.js"), ...args], { encoding: "utf8", timeout: 30000, killSignal: "SIGKILL" });
+  return { script: path.join(launcher, "bin", "mudo.js"), gnu, musl };
+}
+
+function launch(script, glibcVersionRuntime, args = []) {
+  const header = JSON.stringify({ glibcVersionRuntime });
+  const load = `process.report.getReport = () => ({ header: ${header} }); require(process.argv[1])`;
+  const result = spawnSync(process.execPath, ["-e", load, script, ...args], {
+    encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
+  });
   assert.ifError(result.error);
+  return result;
+}
+
+test("launcher forwards arguments and exit status", linuxOnly, () => {
+  const { script, gnu } = installLauncher();
+  const args = ["space in argument", "--example", "", "quoted'argument"];
+  const result = launch(script, "2.39", args);
   assert.equal(result.status, 37, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), args);
+  assert.deepEqual(JSON.parse(result.stdout), [path.join(gnu, "bin", "mudo"), ...args]);
 });
+
+test("only a known compatible glibc can select the dynamic build", linuxOnly, () => {
+  const { script, gnu, musl } = installLauncher();
+  for (const version of ["2.35", "2.38", "2.9", "2.39", "2.100", "3.0", "unknown", undefined, 2.39]) {
+    const result = launch(script, version);
+    const dir = ["2.39", "2.100", "3.0"].includes(version) ? gnu : musl;
+    assert.equal(result.status, 37, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), [path.join(dir, "bin", "mudo")], version);
+  }
+  fs.unlinkSync(path.join(musl, "bin", "mudo"));
+  const result = launch(script, "2.35");
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /musl/);
+});
+
+test("a stale hoisted package cannot run, even as the static fallback", linuxOnly, () => {
+  const { script, gnu, musl } = installLauncher();
+  for (const dir of [gnu, musl]) {
+    const file = path.join(dir, "package.json");
+    fs.writeFileSync(file, JSON.stringify({ ...json(file), version: "0.2.1" }));
+    const result = launch(script, "2.39");
+    if (dir === gnu) {
+      assert.equal(result.status, 37, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), [path.join(musl, "bin", "mudo")]);
+    } else {
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /0\.0\.0/);
+    }
+  }
+});
+
+for (const check of ["argv", "signals"]) {
+  test(`unix launcher preserves ${check}`, linuxOnly, () => {
+    const { script, gnu, musl } = installLauncher();
+    const recorder = path.join(root, "npm", "test_unix.py");
+    for (const dir of [gnu, musl]) {
+      const binary = path.join(dir, "bin", "mudo");
+      fs.copyFileSync(recorder, binary);
+      fs.chmodSync(binary, 0o755);
+    }
+    const run = (...args) => execFileSync("python3", ["-B", recorder, check, process.execPath, ...args, script], {
+      timeout: 30000,
+    });
+    run();
+    if (typeof process.execve === "function" || check === "signals") {
+      run("-e", "process.execve = undefined; require(process.argv[1])");
+    }
+  });
+}
 
 test("refuses an unmarked nonempty output directory", () => {
   const guarded = path.join(tmp, "guarded");

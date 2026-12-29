@@ -106,7 +106,7 @@ mudo only prints these commands. it leaves any fact it cannot determine marked a
 
 ## while it runs
 
-a [progress bar](reference.md#progress) labelled `erasing free space` counts against the free space measured before the question. without a terminal, a long fill instead prints a line each time another tenth of that space is written. `-v` also prints a line for every gigabyte written and the total. a finished fill ends with:
+a [progress bar](reference.md#progress) labelled `erasing free space` counts against the free space measured before the question. on windows the estimate reflects the space available to your account. without a terminal, a long fill instead prints a line each time another tenth of that space is written. `-v` also prints a line for every gigabyte written and the total. a finished fill ends with:
 
 ```
 erased the free space of /home: 212.0 gib written in 23 min 18 s; temporary files removed
@@ -118,11 +118,11 @@ how a run can end:
 
 | what happens | result | exit code |
 | --- | --- | --- |
-| the volume is full | the fill is done, the temporary files are removed | 0 |
+| the volume reports no space left after writing data | the fill finishes after the files are flushed and removed | 0 |
 | ctrl+c, sigterm or sighup | the fill stops, the temporary files are removed: `interrupted: <dir>: free space was partly wiped, the temporary files are removed` | 4 |
-| a disk quota or a failed flush | the run stops | 4 |
+| a disk quota, a failed flush or a cleanup error | the run stops. inspect any path reported by the error | 4 |
 | the fill wrote more than the volume size | the run stops: the filesystem probably compresses or deduplicates the data, so free space may not be wiped | 4 |
-| nothing could be written, and the temporary files are gone | nothing changed; the run ends with an error | 1 |
+| no space was available, even for the first temporary file | no fill data was written | 1 |
 
 after the fill the run waits, up to 60 seconds, until the filesystem has freed that space again (zfs frees deleted blocks seconds later), so the volume does not look full when the run ends. if the space is not freed in time, a warning is printed and the filesystem frees it later by itself.
 
@@ -137,7 +137,7 @@ nothing was erased
 ```
 
 - [protected locations](safety.md#protected-locations) and the filesystem root (`/` on unix): `error: / is a filesystem root`. the fill puts temporary files in the directory you name, so name another directory on the same filesystem instead. no option lifts this; `--i-know-what-i-am-doing` belongs to erasing paths and is an argument error here. a mounted folder such as `/mnt/usb` can work even when it has no subfolders. `sudo mudo apt opt gop stop remove free-space -n /mnt/usb` previews unused space there. erasing [the mount point itself](safety.md#mount-points) is a different operation.
-- a path that is not a directory.
+- a path that is not a directory or a volume that reports it is read-only.
 - tmpfs and ramfs, which have no disk blocks to erase.
 - network filesystems and remote drives, whose free space belongs to the server and to other users.
 - any fuse mount, where the program behind it decides where the data goes.
@@ -167,7 +167,7 @@ the general picture is in [guarantees and limits](guarantees-and-limits.md#by-ki
 
 with `--json` the [`--json` output](reference.md#json-document) names the directory, its free bytes and, after the fill, the bytes written.
 
-`--log <file>` is created after the answer, as for an erase, and is not written by a dry run or a refusal. it holds a `start` record with `"mode":"free_space"` and the directory as `volume`, and an `end` record with the bytes written (`null` when the fill was interrupted or failed) and the exit code. see [log format](reference.md#log-format).
+mudo checks `--log <file>` before the question and creates it after confirmation. a dry run writes no log. `start` records `mode: "free_space"` and the directory as `volume`. `end` records the exit code and the number of bytes written, or `null` if the fill failed or was interrupted. a failed `end` after a completed fill gives exit code 4. see [log format](reference.md#log-format).
 
 ## how the fill works
 

@@ -7,7 +7,7 @@ use std::io::{self, IsTerminal};
 /// what one question got back.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Reply {
-    /// a typed line, without its surrounding spaces.
+    /// a typed line without its line ending.
     Line(String),
     /// end of input or a read error, which is reported here.
     NoAnswer,
@@ -29,6 +29,14 @@ pub(crate) fn is_yes(answer: &str) -> bool {
 /// prints `prompt` on stderr and reads one line. the cursor stays after the prompt until the answer,
 /// so end of input and an interrupt move it to a new line first.
 pub(crate) fn read_line(prompt: &str) -> Reply {
+    match read_exact_line(prompt) {
+        Reply::Line(answer) => Reply::Line(answer.trim().to_owned()),
+        other => other,
+    }
+}
+
+/// device confirmation compares the entire path, including any surrounding spaces.
+pub(crate) fn read_exact_line(prompt: &str) -> Reply {
     if crate::erase::interrupted() {
         return Reply::Interrupted;
     }
@@ -46,7 +54,15 @@ pub(crate) fn read_line(prompt: &str) -> Reply {
         return Reply::Interrupted;
     }
     match result {
-        Ok(Some(answer)) => Reply::Line(answer.trim().to_owned()),
+        Ok(Some(mut answer)) => {
+            if answer.ends_with('\n') {
+                answer.pop();
+                if answer.ends_with('\r') {
+                    answer.pop();
+                }
+            }
+            Reply::Line(answer)
+        }
         Ok(None) => {
             crate::ui::message!();
             Reply::NoAnswer
@@ -99,7 +115,9 @@ fn read_answer() -> io::Result<Option<String>> {
             Err(err) => return Err(err.into()),
         }
     }
-    Ok(Some(String::from_utf8_lossy(&line).into_owned()))
+    String::from_utf8(line)
+        .map(Some)
+        .map_err(|_| io::Error::other("the answer is not valid utf-8"))
 }
 
 /// a blocked console read survives ctrl+c, so a worker reads and this thread watches the interrupt

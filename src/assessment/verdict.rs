@@ -1,7 +1,7 @@
 //! the verdict of one target: how an overwrite meets its storage. only the physics of writing in
-//! place counts here: the filesystem, the medium and the layers below them. snapshots, git, sync
-//! folders and backups are copies and are reported apart, or every file on a volume with restore
-//! points would get the same "will not reach".
+//! place counts here: shared extents, the filesystem, the medium and the layers below them.
+//! snapshots, git, sync folders and backups are reported apart, or every file on a volume with
+//! restore points would get the same "will not reach".
 //!
 //! no level is positive. the best one, `in_place`, is a neutral fact: the filesystem writes the
 //! file's current blocks in place on a disk that reports itself rotational. it never says "hard
@@ -58,6 +58,8 @@ pub(crate) enum Cause {
     CopyOnWrite,
     Overlay,
     Compression,
+    SharedBlocks,
+    ReadOnly,
     /// row 4.
     Network,
     RemoteDrive,
@@ -75,6 +77,7 @@ pub(crate) enum Cause {
     DeviceLayer,
     /// ext3 or ext4 whose data journal mode could not be read.
     JournalUnknown,
+    SharedBlocksUnknown,
     /// row 7.
     Rotational,
 }
@@ -87,6 +90,8 @@ impl Cause {
             Self::CopyOnWrite => "copy_on_write",
             Self::Overlay => "overlay",
             Self::Compression => "compression",
+            Self::SharedBlocks => "shared_blocks",
+            Self::ReadOnly => "read_only",
             Self::Network => "network",
             Self::RemoteDrive => "remote_drive",
             Self::FuseOrUnknown => "fuse_or_unknown",
@@ -98,6 +103,7 @@ impl Cause {
             Self::Lvm => "lvm",
             Self::DeviceLayer => "device_layer",
             Self::JournalUnknown => "journal_unknown",
+            Self::SharedBlocksUnknown => "shared_blocks_unknown",
             Self::Rotational => "rotational",
         }
     }
@@ -108,10 +114,18 @@ impl Cause {
         match self {
             Self::Link => 1,
             Self::Placeholder => 2,
-            Self::CopyOnWrite | Self::Overlay | Self::Compression => 3,
+            Self::CopyOnWrite
+            | Self::Overlay
+            | Self::Compression
+            | Self::SharedBlocks
+            | Self::ReadOnly => 3,
             Self::Network | Self::RemoteDrive | Self::FuseOrUnknown | Self::FsUnreadable => 4,
             Self::Flash | Self::Memory | Self::DataJournal => 5,
-            Self::MediumUnknown | Self::Lvm | Self::DeviceLayer | Self::JournalUnknown => 6,
+            Self::MediumUnknown
+            | Self::Lvm
+            | Self::DeviceLayer
+            | Self::JournalUnknown
+            | Self::SharedBlocksUnknown => 6,
             Self::Rotational => 7,
         }
     }
@@ -136,6 +150,10 @@ pub(crate) struct FileFacts {
     pub(crate) dataless: u64,
     /// regular files marked compressed (the ntfs attribute, macos `UF_COMPRESSED`).
     pub(crate) compressed: u64,
+    /// the walk could not tell whether more regular files were selected.
+    incomplete: bool,
+    shared: bool,
+    shared_checked: bool,
 }
 
 impl FileFacts {
@@ -144,6 +162,9 @@ impl FileFacts {
             files: summary.files,
             dataless: summary.dataless,
             compressed: summary.compressed,
+            incomplete: summary.unreadable > 0 || summary.depth_limited || summary.refused > 0,
+            shared: summary.shared > 0,
+            shared_checked: summary.shared_checked && summary.shared_unknown == 0,
         }
     }
 }
@@ -191,15 +212,21 @@ impl TargetVerdict {
                 };
             }
             Cause::Placeholder => {
+                let text = if target.kind == TargetKind::Dir {
+                    "the selected files have no local data. removing their names may delete them online"
+                } else {
+                    "no local data. removing the name may delete the file online"
+                };
                 return VerdictLine {
                     glyph: Glyph::Fact,
-                    text: "no local data. removing the name may delete the file online".to_owned(),
+                    text: text.to_owned(),
                 };
             }
             _ => {}
         }
         let verdict = match (self.level, first) {
             (_, Cause::Memory) => "overwrite may miss old copies",
+            (_, Cause::SharedBlocks) => "overwrite will not reach shared blocks",
             (Level::WillNotReach, _) => "overwrite will not reach old blocks",
             (Level::MayMiss, _) => "overwrite may miss old blocks",
             (Level::InPlace, _) => "overwrite writes in place",
@@ -265,6 +292,8 @@ fn reason(cause: Cause, target: &TargetFacts, files: &FileFacts) -> String {
         Cause::CopyOnWrite => format!("{fs} is copy-on-write"),
         Cause::Overlay => "overlay copies the file up; the lower layer is never written".to_owned(),
         Cause::Compression => format!("{fs} compresses {}", compressed_subject(target, files)),
+        Cause::SharedBlocks => format!("{fs} keeps them for other files"),
+        Cause::ReadOnly => format!("{fs} is read-only"),
         Cause::Network if volume.filesystem.as_deref() == Some("drvfs") => {
             "a windows drive seen through wsl; run mudo on windows for its facts".to_owned()
         }
@@ -287,6 +316,7 @@ fn reason(cause: Cause, target: &TargetFacts, files: &FileFacts) -> String {
         }
         Cause::DeviceLayer => format!("a device-mapper or loop layer sits under {fs}"),
         Cause::JournalUnknown => format!("the journal mode of {fs} could not be read"),
+        Cause::SharedBlocksUnknown => format!("could not check for shared blocks on {fs}"),
         Cause::Rotational => format!("reported rotational, {fs}"),
     }
 }
@@ -320,10 +350,21 @@ fn causes(target: &TargetFacts, files: &FileFacts) -> Vec<Cause> {
         return vec![Cause::Link];
     }
     let mut found = Vec::new();
-    if files.files > 0 && files.dataless == files.files {
+    if matches!(target.kind, TargetKind::File | TargetKind::Dir)
+        && !files.incomplete
+        && files.files > 0
+        && files.dataless == files.files
+    {
         found.push(Cause::Placeholder);
     }
     let volume = &target.volume;
+    if files.shared {
+        found.push(Cause::SharedBlocks);
+    } else if matches!(volume.filesystem.as_deref(), Some("xfs" | "ocfs2"))
+        && (files.incomplete || (files.files > 0 && !files.shared_checked))
+    {
+        found.push(Cause::SharedBlocksUnknown);
+    }
     if volume.remote {
         found.push(Cause::RemoteDrive);
     }
@@ -339,6 +380,14 @@ fn causes(target: &TargetFacts, files: &FileFacts) -> Vec<Cause> {
         Some(Kind::Memory) => found.push(Cause::Memory),
         Some(Kind::Network) => found.push(Cause::Network),
         Some(Kind::FuseOrUnknown) => found.push(Cause::FuseOrUnknown),
+        Some(Kind::Local)
+            if volume
+                .filesystem
+                .as_deref()
+                .is_some_and(|fs| crate::storage::READ_ONLY.contains(&fs)) =>
+        {
+            found.push(Cause::ReadOnly);
+        }
         Some(Kind::Local) => found.extend(in_place_causes(target)),
     }
     found

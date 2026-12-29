@@ -2,10 +2,15 @@
 //! passed as arguments, never through a shell. a count is a hint about one subvolume or dataset;
 //! older ancestry and other backups stay unknown.
 
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::Command;
 
+use super::target::Target;
 use crate::advisory::Failure;
+
+mod listing;
+use listing::{btrfs_count, zfs_count};
 
 /// the snapshot tool of a filesystem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,10 +67,10 @@ impl Count {
 pub(crate) type Probe = Result<Count, Failure>;
 
 /// counts the snapshots of the subvolume or dataset that holds `path`.
-pub(crate) fn probe(tool: Tool, path: &Path) -> Probe {
+pub(crate) fn probe(tool: Tool, path: &Path, target: &Target) -> Probe {
     match tool {
-        Tool::Btrfs => btrfs_using(path, system_tool("btrfs")?.as_os_str()),
-        Tool::Zfs => zfs(path, &system_tool("zfs")?),
+        Tool::Btrfs => btrfs_using(path, target, system_tool("btrfs")?.as_os_str()),
+        Tool::Zfs => zfs(target, &system_tool("zfs")?),
     }
 }
 
@@ -83,85 +88,47 @@ fn read(command: &mut Command) -> Result<String, Failure> {
     String::from_utf8(bytes).map_err(|_| Failure::Unavailable)
 }
 
-fn btrfs_using(path: &Path, tool: &std::ffi::OsStr) -> Probe {
-    let path = std::path::absolute(path).map_err(|_| Failure::Unavailable)?;
-    let meta = std::fs::symlink_metadata(&path).map_err(|_| Failure::Unavailable)?;
-    let directory = if meta.is_dir() {
-        path.as_path()
-    } else if meta.is_file() {
-        path.parent().ok_or(Failure::Unavailable)?
-    } else {
-        return Err(Failure::Unavailable);
-    };
-    let id: u64 = read(
-        Command::new(tool)
-            .args(["inspect-internal", "rootid"])
-            .arg(&path),
-    )?
-    .trim()
-    .parse()
-    .map_err(|_| Failure::Unavailable)?;
-    let output = read(
-        Command::new(tool)
-            .args(["subvolume", "list", "-a", "-u", "-q"])
-            .arg(directory),
-    )?;
+fn btrfs_using(path: &Path, target: &Target, tool: &std::ffi::OsStr) -> Probe {
+    let dir = target.directory(path).ok_or(Failure::Unavailable)?;
+    // the child changes directory before exec closes the descriptor. both commands see
+    // the same subvolume even if a parent directory moves between them.
+    let directory = format!("/proc/self/fd/{}", dir.as_raw_fd());
+    let query = |args: &[&str]| read(Command::new(tool).current_dir(&directory).args(args));
+    let id = query(&["inspect-internal", "rootid", "."])?
+        .trim()
+        .parse()
+        .map_err(|_| Failure::Unavailable)?;
+    let output = query(&["subvolume", "list", "-a", "-u", "-q", "."])?;
     btrfs_count(id, &output)
         .map(Count::Btrfs)
         .ok_or(Failure::Unavailable)
 }
 
-fn btrfs_count(id: u64, output: &str) -> Option<usize> {
-    let fields: Vec<Vec<&str>> = output
-        .lines()
-        .map(|line| line.split_whitespace().collect())
-        .collect();
-    let value = |fields: &[&str], key: &str| {
-        fields
-            .windows(2)
-            .find(|pair| pair[0] == key)
-            .map(|pair| pair[1].to_owned())
-    };
-    let source = fields
-        .iter()
-        .find(|row| value(row, "ID").as_deref().and_then(|s| s.parse().ok()) == Some(id))?;
-    let uuid = value(source, "uuid")?;
-    if uuid.len() != 36 || uuid == "-" {
-        return None;
-    }
-    Some(
-        fields
-            .iter()
-            .filter(|row| value(row, "parent_uuid").as_deref() == Some(&uuid))
-            .count(),
-    )
-}
-
-/// counts the snapshots of the dataset mounted where `path` is. `-d 1` lists only that dataset's
+/// counts the snapshots of the selected mount. `-d 1` lists only that dataset's
 /// own snapshots, so those of its children never fill the output cap.
-fn zfs(path: &Path, tool: &Path) -> Probe {
-    let dataset = mounted_dataset(path).ok_or(Failure::Unavailable)?;
+fn zfs(target: &Target, tool: &Path) -> Probe {
+    let dataset = mounted_dataset(target).ok_or(Failure::Unavailable)?;
     let snapshots = read(
         Command::new(tool)
             .args(["list", "-H", "-t", "snapshot", "-o", "name", "-d", "1"])
             .arg(&dataset),
     )?;
+    if mounted_dataset(target).as_ref() != Some(&dataset) {
+        return Err(Failure::Unavailable);
+    }
     Ok(Count::Zfs {
-        count: zfs_count(&dataset, &snapshots),
+        count: zfs_count(&dataset, &snapshots).ok_or(Failure::Unavailable)?,
         dataset,
     })
 }
 
-/// the dataset of the mount that holds `path`, named by the source of its mountinfo line. `zfs
+/// the dataset of the open file's mount, named by the source of its mountinfo line. `zfs
 /// list` would also offer datasets that are not mounted, such as other boot environments with the
 /// same mountpoint.
-fn mounted_dataset(path: &Path) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
-
-    let path = std::fs::canonicalize(path).ok()?;
-    let dev = std::fs::symlink_metadata(&path).ok()?.dev();
+fn mounted_dataset(target: &Target) -> Option<String> {
     let table = crate::storage::mountinfo::read_table().ok()?;
-    zfs_dataset(&crate::storage::mountinfo::entry_for(&table, &path)?, dev)
+    let mount = crate::storage::mountinfo::entry_for_file(&table, &target.file)?;
+    zfs_dataset(&mount, target.id.dev)
 }
 
 /// the dataset a mountinfo line names, when it is the zfs mount with the path's own device: the
@@ -173,16 +140,6 @@ fn zfs_dataset(entry: &crate::storage::mountinfo::Entry, dev: u64) -> Option<Str
     }
     let name = entry.source.to_str()?;
     (!name.is_empty() && !name.starts_with('-') && !name.contains('@')).then(|| name.to_owned())
-}
-
-fn zfs_count(dataset: &str, snapshots: &str) -> usize {
-    snapshots
-        .lines()
-        .filter(|line| {
-            line.split_once('@')
-                .is_some_and(|(name, _)| name == dataset)
-        })
-        .count()
 }
 
 #[cfg(test)]
@@ -251,11 +208,11 @@ mod tests {
             // another device is another mount, so the line does not name the path's dataset.
             prop_assert_eq!(zfs_dataset(&entry, libc::makedev(0, minor + 1)), None);
 
-            let mut snapshots = format!("{dataset}/child@backup\n{dataset}-other@backup\n{dataset}\n");
+            let mut snapshots = format!("{dataset}/child@backup\n{dataset}-other@backup\n");
             for index in 0..count {
                 writeln!(snapshots, "{dataset}@backup-{index}").unwrap();
             }
-            prop_assert_eq!(zfs_count(&dataset, &snapshots), count);
+            prop_assert_eq!(zfs_count(&dataset, &snapshots), Some(count));
         }
     }
 
@@ -313,6 +270,7 @@ mod tests {
         let tool = fake_btrfs(
             dir.path(),
             concat!(
+                "[ -f ./file ] || exit 1\n",
                 "if [ \"$1\" = inspect-internal ]; then printf '256\\n'; exit 0; fi\n",
                 "[ -d \"$6\" ] || exit 1\n",
                 "printf 'ID 256 gen 7 top level 5 parent_uuid - uuid aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa path live\\n'\n",
@@ -322,12 +280,37 @@ mod tests {
         let path = dir.path().join("file");
         std::fs::write(&path, b"contents").unwrap();
         for target in [&path, &dir.path().to_path_buf()] {
+            let selected = Target::open(target).unwrap();
             assert_eq!(
-                retried(|| btrfs_using(target, tool.as_os_str())),
+                retried(|| btrfs_using(target, &selected, tool.as_os_str())),
                 Ok(Count::Btrfs(1))
             );
         }
         assert_eq!(std::fs::read(path).unwrap(), b"contents");
+    }
+
+    #[test]
+    fn both_btrfs_queries_use_the_open_directory_after_a_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        std::fs::create_dir(&live).unwrap();
+        std::fs::write(live.join("marker"), "original").unwrap();
+        let selected = Target::open(&live).unwrap();
+        std::fs::rename(&live, dir.path().join("moved")).unwrap();
+        std::fs::create_dir(&live).unwrap();
+        let tool = fake_btrfs(
+            dir.path(),
+            concat!(
+                "[ -f ./marker ] || exit 1\n",
+                "if [ \"$1\" = inspect-internal ]; then printf '256\\n'; exit 0; fi\n",
+                "printf 'ID 256 gen 7 top level 5 parent_uuid - uuid aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa path moved\\n'\n",
+            ),
+        );
+        assert_eq!(
+            retried(|| btrfs_using(&live, &selected, tool.as_os_str())),
+            Ok(Count::Btrfs(0))
+        );
+        assert!(!selected.still_at(&live));
     }
 
     #[cfg(unix)]
@@ -335,8 +318,9 @@ mod tests {
     fn a_tool_that_hangs_is_a_timeout_and_a_flood_is_too_large() {
         let dir = tempfile::tempdir().unwrap();
         let hang = fake_btrfs(dir.path(), "exec sleep 5\n");
+        let selected = Target::open(dir.path()).unwrap();
         assert_eq!(
-            retried(|| btrfs_using(dir.path(), hang.as_os_str())),
+            retried(|| btrfs_using(dir.path(), &selected, hang.as_os_str())),
             Err(Failure::Timeout)
         );
         // no script file: running a freshly written executable races with forks in parallel tests.
@@ -345,7 +329,11 @@ mod tests {
             Err(Failure::TooLarge)
         );
         assert_eq!(
-            btrfs_using(dir.path(), std::ffi::OsStr::new("mudo-missing-tool")),
+            btrfs_using(
+                dir.path(),
+                &selected,
+                std::ffi::OsStr::new("mudo-missing-tool")
+            ),
             Err(Failure::Unavailable)
         );
     }

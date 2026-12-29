@@ -180,7 +180,7 @@ fn copies_tied_to_the_file_come_first_and_the_question_says_anyway() {
          \x20     → change exposed passwords or revoke tokens. clones may have a copy\n\
          \x20   editor backup: /home/ann/proj/.env~\n\
          \x20     → to erase it too:\n\
-         \x20       {NAME} /home/ann/proj/.env '/home/ann/proj/.env~'\n\
+         \x20       {NAME} -- /home/ann/proj/.env '/home/ann/proj/.env~'\n\
          \x20   snapshots: 3 btrfs snapshots of its subvolume may keep older versions\n\
          \x20 ! overwrite will not reach old blocks: btrfs is copy-on-write\n\
          \x20 not checked: other clones and forks, backup tools, swap\n",

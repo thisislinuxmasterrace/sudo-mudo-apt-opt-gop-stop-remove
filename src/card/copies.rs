@@ -1,11 +1,14 @@
 //! the copies of known kinds in the card, in the depth view and in `still there:` after the erase.
-//! the card gives each kind one line and at most one action; the depth view gives every copy and every
-//! command. a command is printed, never run.
+//! the card gives each kind one line and at most one action. the details list every copy.
+//! suggestions need literal paths. the program never runs them.
 
+mod commands;
 mod desktop;
 mod details;
 mod entry;
 mod findings;
+#[cfg(test)]
+mod tests;
 
 use std::path::{Path, PathBuf};
 
@@ -16,10 +19,8 @@ use crate::assessment::known_copies::{
 };
 use crate::assessment::not_checked::CouldNotCheck;
 use crate::assessment::target::TargetKind;
-use crate::cli::NAME;
 use crate::copies::git::Remote;
 use crate::copies::sync::Provider;
-use crate::explain::shell_word;
 use crate::ui::paint::Paint;
 use crate::ui::{count, count_grouped, shown};
 pub(super) use desktop::Covered;
@@ -179,16 +180,9 @@ fn git_card(git: &GitCopy, target: &Target<'_>, excludes: &[String]) -> Entry {
     let rotate = Action::text("change exposed passwords or revoke tokens. clones may have a copy");
     match git.scope {
         GitScope::Tree { files } => {
-            let here = match files {
-                Some(files) => format!(
-                    "git: {} here {} tracked or in the history of ",
-                    count_grouped(files, "file", "files"),
-                    if files == 1 { "is" } else { "are" }
-                ),
-                None => "git: files here are tracked or in the history of ".to_owned(),
-            };
+            let here = format!("git: {} of ", tree_facts(git, files));
             let mut text = vec![words(here), whole(root)];
-            if !excludes.is_empty()
+            if crate::erase::is_excluded(excludes, Path::new(".git"))
                 && known_copies::real_path(target.path, target.kind()) == git.root
                 && git.root.join(".git").is_dir()
             {
@@ -196,18 +190,13 @@ fn git_card(git: &GitCopy, target: &Target<'_>, excludes: &[String]) -> Entry {
             }
             Entry::new(text).with(rotate)
         }
-        GitScope::File if staged_only(git) => Entry::new(vec![
-            words("git: a staged copy is in the index of "),
-            whole(root.clone()),
-        ])
-        .with(Action::below(
-            "unstage it:",
-            format!(
-                "git -C {} --literal-pathspecs rm --cached -- {}",
-                shell_word(&root),
-                in_repository(target, git)
-            ),
-        )),
+        GitScope::File if staged_only(git) => {
+            let entry = Entry::new(vec![words("git: staged in the index of "), whole(root)]);
+            match commands::GitPath::of(target, git) {
+                Some(path) => entry.with(Action::below("unstage it:", path.unstage())),
+                None => entry,
+            }
+        }
         GitScope::File => {
             let tracked = git.tracked == Some(true);
             let history = git.in_history == Some(true);
@@ -244,9 +233,26 @@ fn git_card(git: &GitCopy, target: &Target<'_>, excludes: &[String]) -> Entry {
     }
 }
 
-/// in the index but in no commit: unstaging removes the only copy git has.
+/// a tree can contain both staged files and committed files. only suggest unstaging
+/// a single file when both the index and history checks succeeded.
 fn staged_only(git: &GitCopy) -> bool {
-    git.staged == Some(true) && git.in_history != Some(true)
+    git.scope == GitScope::File && git.staged == Some(true) && git.in_history == Some(false)
+}
+
+fn tree_facts(git: &GitCopy, files: Option<u64>) -> String {
+    let subject = match files {
+        Some(n) => format!(
+            "{} here {}",
+            count_grouped(n, "file", "files"),
+            if n == 1 { "is" } else { "are" }
+        ),
+        None => "files here are".to_owned(),
+    };
+    if git.tracked == Some(true) && git.in_history != Some(true) {
+        format!("{subject} tracked in the index")
+    } else {
+        format!("{subject} tracked or in the history")
+    }
 }
 
 /// git gave no answer for some repository: the card says so in the copies block, and `not
@@ -254,16 +260,21 @@ fn staged_only(git: &GitCopy) -> bool {
 fn git_unanswered<'a>(copies: impl Iterator<Item = &'a KnownCopies>) -> Option<Entry> {
     let mut timed_out = false;
     let mut unavailable = false;
+    let mut limited = false;
     for known in copies {
         timed_out |= known.could_not_check.contains(&CouldNotCheck::Git);
+        limited |= known
+            .could_not_check
+            .contains(&CouldNotCheck::GitRepositoryLimit);
         unavailable |= known
             .could_not_check
             .contains(&CouldNotCheck::GitUnavailable);
     }
-    // not "timed out": the same code covers git output over its limit and repositories past the
-    // number a tree may ask about, which never ran out of time.
+    // not "timed out": the same code covers git output over its limit.
     let reason = if timed_out {
         "no complete answer in 5 s"
+    } else if limited {
+        "nested repository limit reached"
     } else if unavailable {
         "git gave no answer"
     } else {
@@ -272,22 +283,6 @@ fn git_unanswered<'a>(copies: impl Iterator<Item = &'a KnownCopies>) -> Option<E
     Some(Entry::new(vec![words(format!(
         "git: could not check ({reason})"
     ))]))
-}
-
-/// the path of the target inside the repository, for a git command run at its root.
-fn in_repository(target: &Target<'_>, git: &GitCopy) -> String {
-    let real = known_copies::real_path(target.path, target.kind());
-    let inside = match real.strip_prefix(&git.root) {
-        Ok(rest) if rest.as_os_str().is_empty() => PathBuf::from("."),
-        Ok(rest) => rest.to_path_buf(),
-        // a repository inside the tree: all of it is in question.
-        Err(_) if git.root.starts_with(&real) => PathBuf::from("."),
-        Err(_) => target
-            .path
-            .file_name()
-            .map_or_else(|| target.path.to_path_buf(), PathBuf::from),
-    };
-    shell_word(&shown(&inside))
 }
 
 /// every editor backup of the run in one line, and one command that erases them: with their files
@@ -307,10 +302,10 @@ fn backups_entry(targets: &[Target<'_>], with_targets: bool) -> Option<Entry> {
             continue;
         }
         if with_targets {
-            command_paths.push(shell_word(&shown(target.path)));
+            command_paths.push(target.path.to_path_buf());
         }
         for backup in own {
-            command_paths.push(shell_word(&shown(&written_like(target.path, backup))));
+            command_paths.push(written_like(target.path, backup));
             backups.push(backup);
         }
     }
@@ -336,10 +331,7 @@ fn backups_entry(targets: &[Target<'_>], with_targets: bool) -> Option<Entry> {
         (true, false) => "to erase it:",
         (false, false) => "to erase them:",
     };
-    Some(Entry::new(text).with(Action::below(
-        lead,
-        format!("{NAME} {}", command_paths.join(" ")),
-    )))
+    Some(Entry::new(text).with(commands::backups(lead, &command_paths)))
 }
 
 /// a path written like the target it belongs to: from the current directory when the target was
@@ -447,11 +439,8 @@ pub(super) fn still_there(target: &Target<'_>) -> Vec<String> {
     for copy in target.shown_copies() {
         let item = match copy {
             KnownCopy::Git(git) if git.erased_with_target => continue,
-            KnownCopy::Git(git) if git.scope == GitScope::File && staged_only(git) => {
-                "the git index".to_owned()
-            }
-            KnownCopy::Git(git) if git.in_history == Some(false) => "the git index".to_owned(),
-            KnownCopy::Git(_) => "git history".to_owned(),
+            KnownCopy::Git(git) if git.in_history == Some(true) => "git history".to_owned(),
+            KnownCopy::Git(_) => "the git index".to_owned(),
             KnownCopy::EditorBackup { path } => format!("{} (editor backup)", shown(path)),
             KnownCopy::Sync { provider, .. } if *provider == Provider::Unknown => {
                 "possible sync service copies".to_owned()

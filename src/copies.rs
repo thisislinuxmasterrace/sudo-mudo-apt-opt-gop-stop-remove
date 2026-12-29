@@ -22,9 +22,6 @@ pub(crate) struct TrashUsage {
     pub(crate) incomplete: bool,
 }
 
-/// how many ancestors of a path are looked at.
-const MAX_DEPTH: usize = 64;
-
 /// targets in the same directory share the results of its ancestor lookups.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Ancestry {
@@ -63,7 +60,7 @@ fn scan(dir: &Path) -> Ancestry {
     let mut ancestry = Ancestry::default();
     // the files inside `.git` are the history itself, not a work tree that holds a copy.
     let mut inside_git_dir = false;
-    for ancestor in dir.ancestors().take(MAX_DEPTH) {
+    for ancestor in dir.ancestors() {
         let name = ancestor
             .file_name()
             .map(|name| name.to_string_lossy().to_lowercase())

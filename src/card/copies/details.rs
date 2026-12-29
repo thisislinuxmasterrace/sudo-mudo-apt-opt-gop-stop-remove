@@ -1,37 +1,32 @@
-//! the copies of one target in the details of `-v` and `?`: every copy, with every action and its
-//! exact command. the snapshot commands follow the target's own filesystem.
+//! the details list every copy and the commands that can represent its paths exactly.
+//! snapshot commands follow the target's own filesystem.
 
 use super::entry::{Action, Entry};
 use super::{
-    cloud_text, desktop, git_card, in_repository, shared_text, staged_only, sync_entry,
+    cloud_text, commands, desktop, git_card, shared_text, staged_only, sync_entry, tree_facts,
     written_like,
 };
 use crate::assessment::known_copies::{GitCopy, GitScope, KnownCopy};
 use crate::assessment::target::TargetVolume;
 use crate::card::Target;
 use crate::card::layout::{Line, glyph, whole, words};
-use crate::cli::NAME;
 use crate::copies::git::Remote;
 use crate::copies::sync::Provider;
 use crate::explain::shell_word;
 use crate::ui::glyph::Glyph;
-use crate::ui::{count, count_grouped, shown};
+use crate::ui::{count, shown};
 
-/// the copies of one target in the depth view: every copy, with every action and command.
+/// the copies and editor locks of one target in the depth view.
 pub(in crate::card) fn depth_lines(target: &Target<'_>, indent: usize) -> Vec<Line> {
     let mut lines = Vec::new();
     for copy in target.shown_copies() {
         let entry = match copy {
             KnownCopy::Git(git) => git_depth(git, target),
             KnownCopy::EditorBackup { path } => {
-                Entry::new(vec![words("editor backup: "), whole(shown(path))]).with(Action::below(
-                    "to erase it too:",
-                    format!(
-                        "{NAME} {} {}",
-                        shell_word(&shown(target.path)),
-                        shell_word(&shown(&written_like(target.path, path)))
-                    ),
-                ))
+                let backup = written_like(target.path, path);
+                Entry::new(vec![words("editor backup: "), whole(shown(path))]).with(
+                    commands::backups("to erase it too:", &[target.path, &backup]),
+                )
             }
             KnownCopy::Sync { root, provider } => {
                 let mut entry = sync_entry(root, *provider);
@@ -81,8 +76,6 @@ fn git_depth(git: &GitCopy, target: &Target<'_>) -> Entry {
     if git.erased_with_target {
         return git_card(git, target, &[]);
     }
-    let root = shown(&git.root);
-    let inside = in_repository(target, git);
     let answer = |value: Option<bool>| match value {
         Some(true) => "yes",
         Some(false) => "no",
@@ -94,14 +87,13 @@ fn git_depth(git: &GitCopy, target: &Target<'_>) -> Entry {
         Remote::Unknown => "unknown",
     };
     let facts = match git.scope {
-        GitScope::Tree { files: Some(files) } => vec![words(format!(
-            "{} here {} tracked or in the history",
-            count_grouped(files, "file", "files"),
-            if files == 1 { "is" } else { "are" }
-        ))],
-        GitScope::Tree { files: None } => vec![words(
-            "files here are tracked or in the history; how many is unknown",
-        )],
+        GitScope::Tree { files } => {
+            let mut fact = tree_facts(git, files);
+            if files.is_none() {
+                fact.push_str("; how many is unknown");
+            }
+            vec![words(fact)]
+        }
         GitScope::File => vec![
             words(format!("tracked: {} ", answer(git.tracked))),
             glyph(Glyph::Fact),
@@ -110,37 +102,42 @@ fn git_depth(git: &GitCopy, target: &Target<'_>) -> Entry {
             words(format!(" on a fetched remote branch: {remote}")),
         ],
     };
-    let mut entry = Entry::new(vec![words("git: "), whole(root.clone())]);
+    let mut entry = Entry::new(vec![words("git: "), whole(shown(&git.root))]);
     entry.details.push(facts);
+    let path = commands::GitPath::of(target, git);
     if staged_only(git) {
-        return entry.with(Action::inline(
-            "unstage it:",
-            format!(
-                "git -C {} --literal-pathspecs rm --cached -- {inside}",
-                shell_word(&root)
-            ),
-        ));
+        return match path {
+            Some(path) => entry.with(Action::inline("unstage it:", path.unstage())),
+            None => entry,
+        };
     }
     entry = entry.with(Action::text(
         "change exposed passwords or revoke tokens first. forks, clones, ci caches and the hosting service's cached views and pull request refs may keep them",
     ));
-    if git.remote == Remote::Seen && git.scope == GitScope::File {
+    if git.remote == Remote::Seen
+        && git.scope == GitScope::File
+        && let Some(path) = &path
+    {
         entry = entry.with(Action::inline(
             "latest change on fetched branches:",
-            format!(
-                "git -C {} --literal-pathspecs log --remotes --oneline -1 -- {inside}",
-                shell_word(&root)
-            ),
+            path.latest_change(),
         ));
     }
-    entry = entry.with(Action::inline(
-        "look for other leaks:",
-        format!("gitleaks git {}", shell_word(&root)),
-    ));
-    entry.with(Action::below(
-        "dropping it from history is your call; history is never rewritten here. in a fresh clone:",
-        format!("git filter-repo --path {inside} --invert-paths"),
-    ))
+    if let Some(root) = shell_word(&git.root) {
+        entry = entry.with(Action::inline(
+            "look for other leaks:",
+            format!("gitleaks git {root}"),
+        ));
+    }
+    if git.in_history == Some(true)
+        && let Some(path) = path
+    {
+        entry = entry.with(Action::below(
+            "dropping it from history is your call; history is never rewritten here. in a fresh clone:",
+            path.filter_repo(),
+        ));
+    }
+    entry
 }
 
 /// the snapshots of the target's subvolume, dataset or volume, with the command that lists them.
@@ -172,27 +169,29 @@ fn snapshots_depth(target: &Target<'_>, tool: &str, n: usize) -> Entry {
             count(n64, "local snapshot", "local snapshots")
         ),
     };
-    Entry::new(vec![words(text)]).with(Action::inline("list them:", snapshot_listing(tool, volume)))
+    let entry = Entry::new(vec![words(text)]);
+    match snapshot_listing(tool, volume) {
+        Some(command) => entry.with(Action::inline("list them:", command)),
+        None => entry,
+    }
 }
 
 /// the command that lists the snapshots `tool` counted on `volume`.
-pub(in crate::card) fn snapshot_listing(tool: &str, volume: &TargetVolume) -> String {
+pub(in crate::card) fn snapshot_listing(tool: &str, volume: &TargetVolume) -> Option<String> {
     let mount = || {
         volume
             .lower
-            .as_ref()
-            .or(volume.mount.as_ref())
-            .map_or_else(|| "<mount>".to_owned(), |mount| shell_word(&shown(mount)))
+            .as_deref()
+            .or(volume.mount.as_deref())
+            .and_then(shell_word)
     };
-    match tool {
-        "btrfs" => format!("sudo btrfs subvolume list -s {}", mount()),
+    Some(match tool {
+        "btrfs" => format!("sudo btrfs subvolume list -s {}", mount()?),
         "zfs" => "zfs list -t snapshot".to_owned(),
         "vss" => format!(
             "vssadmin list shadows /for={}:",
-            volume
-                .drive
-                .map_or_else(|| "<letter>".to_owned(), String::from)
+            volume.drive.filter(char::is_ascii_alphabetic)?
         ),
-        _ => format!("diskutil apfs listSnapshots {}", mount()),
-    }
+        _ => format!("diskutil apfs listSnapshots {}", mount()?),
+    })
 }

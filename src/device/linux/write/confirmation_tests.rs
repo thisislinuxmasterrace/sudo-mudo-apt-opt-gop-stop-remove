@@ -263,10 +263,15 @@ fn device_distinguishes_first_and_later_buffer_failures() {
         } else {
             crate::EXIT_INCOMPLETE
         };
+        crate::document::start(true);
         let exit = crate::fault::with_failure("device_buffer", call, libc::ENOMEM, || {
-            erase_probe(&paths, &[])
+            erase_probe(&paths, &["--json"])
         });
         assert_eq!(exit, ExitCode::from(expected));
+        let doc: serde_json::Value =
+            serde_json::from_str(&crate::document::rendered(exit)).unwrap();
+        assert_eq!(doc["targets"][call - 1]["result"]["failed"], 1, "{doc}");
+        assert_eq!(doc["targets"][call - 1]["result"]["erased"], 0, "{doc}");
         return;
     }
 
@@ -302,10 +307,7 @@ fn device_distinguishes_io_failure_from_interruption() {
 
     for (operation, detail) in [
         ("sync", "could not flush the pass"),
-        (
-            "write",
-            "device partly overwritten, the data cannot be restored",
-        ),
+        ("write", "may be partly overwritten"),
     ] {
         let mut command = test_child(concat!(
             module_path!(),

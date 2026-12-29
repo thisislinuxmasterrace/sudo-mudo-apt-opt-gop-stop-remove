@@ -82,6 +82,7 @@ fn tick(now: Instant) {
         }
     };
     let mut err = io::stderr();
+    live.screen.fit(width);
     match drawing {
         Some((text, columns)) => live.screen.draw(&mut err, &text, columns),
         None => live.screen.clear(&mut err),

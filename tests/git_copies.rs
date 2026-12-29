@@ -81,7 +81,18 @@ fn repositories() -> Repositories {
     git(&first, &["add", ".env"]);
     git(&first, &["commit", "-q", "-m", "env"]);
     git(&first, &["push", "-q", "origin", "main"]);
-    git(&base, &["clone", "-q", path_str(&remote), path_str(&clone)]);
+    // a local clone normally shares its objects with the source. the root hard-link
+    // refusal would then keep some of the history in tests that need a complete walk.
+    git(
+        &base,
+        &[
+            "clone",
+            "-q",
+            "--no-hardlinks",
+            path_str(&remote),
+            path_str(&clone),
+        ],
+    );
     Repositories {
         _dir: dir,
         remote,
@@ -234,6 +245,36 @@ fn the_work_tree_root_is_erased_with_its_history_unless_its_git_is_kept() {
 }
 
 #[test]
+fn a_refused_hard_link_inside_git_prevents_full_history_coverage() {
+    crate::common::require_sudo!(root);
+    let (dir, root) = real_tempdir();
+    let repo = root.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    write_file(&repo, "secret");
+    git(&repo, &["add", "secret"]);
+    let dot_git = repo.join(".git");
+    fs::hard_link(dot_git.join("index"), dir.path().join("another-name")).unwrap();
+    for path in [&repo, &dot_git] {
+        let target = tree_target(path, &[]);
+        let git = &git_copies(&target)[0];
+        assert_eq!(git["erased_with_target"], false, "{target}");
+        assert_eq!(git["tracked"], true, "{target}");
+        assert_eq!(git["fails"], true, "{target}");
+        let allowed = tree_target(path, &["--i-know-what-i-am-doing"]);
+        assert_eq!(git_copies(&allowed)[0]["erased_with_target"], true);
+        let out = run(&["check", "--json", "--fail-on", "git", path_str(path)], "");
+        assert_exit(&out, 5);
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            git_copies(&doc["targets"][0])[0]["erased_with_target"],
+            false,
+            "{doc}"
+        );
+    }
+}
+
+#[test]
 fn a_file_added_and_removed_on_a_merged_branch_is_in_the_history() {
     crate::common::require_sudo!();
     let repos = repositories();
@@ -320,6 +361,13 @@ fn a_linked_work_tree_inside_the_tree_goes_with_its_repository() {
         "{whole}"
     );
     assert!(could_not_check(&whole).is_empty(), "{whole}");
+    let kept = tree_target(clone, &["--exclude", ".git/objects"]);
+    let entries = git_copies(&kept);
+    assert_eq!(entries.len(), 2, "{kept}");
+    for entry in entries {
+        assert_eq!(entry["erased_with_target"], false, "{kept}");
+        assert_eq!(entry["in_history"], true, "{kept}");
+    }
     // erased alone, the linked work tree leaves the history of its repository in place.
     let linked = tree_target(&clone.join("wt"), &[]);
     let copy = &git_copies(&linked)[0];

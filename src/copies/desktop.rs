@@ -96,6 +96,12 @@ impl Catalog {
         catalog
     }
 
+    fn contains(&self, path: &Path) -> bool {
+        self.roots
+            .iter()
+            .any(|(_, index)| index.entries.contains_key(path))
+    }
+
     fn collect(&self, path: &Path, result: &mut Matches, remaining: &mut usize) {
         result.trash_incomplete |= self.incomplete;
         for (root, index) in &self.roots {
@@ -264,14 +270,26 @@ impl Search {
         mount: Option<&Path>,
         directory: bool,
     ) -> Matches {
+        let mut names = vec![path];
+        let mut second_uris = Vec::new();
+        names::add_name(path, given, &mut names, &mut second_uris);
+        // after a timeout, only recheck the target's identity for a cached match.
+        // no new trash locations, repeat names or thumbnail files are opened.
         if self.records.expired() {
-            return Matches::unknown();
+            let volume = mount.and_then(|point| self.volumes.get(point));
+            if self.remaining == 0
+                || !names.iter().any(|name| {
+                    self.home.contains(name)
+                        || volume.is_some_and(|(_, index)| index.contains(name))
+                })
+            {
+                return Matches::unknown();
+            }
         }
         let Some(identity) = names::identity(path, given, directory) else {
             return Matches::unknown();
         };
         let mut result = Matches::default();
-        let mut names = vec![path];
         let mut aliases = Vec::new();
         let mut points = Vec::new();
         if let Some(point) = mount.filter(|point| path.starts_with(point)) {
@@ -279,8 +297,6 @@ impl Search {
         } else {
             result.trash_incomplete = true;
         }
-        let mut second_uris = Vec::new();
-        names::add_name(path, given, &mut names, &mut second_uris);
         for alias in repeats {
             if self.records.expired() {
                 result.trash_incomplete = true;
@@ -317,15 +333,19 @@ impl Search {
             second_uris.retain(|name| seen.insert(*name));
         }
         for name in &names {
+            self.home.collect(name, &mut result, &mut self.remaining);
             if self.records.expired() {
                 result.thumbnail_incomplete = true;
                 result.trash_incomplete = true;
-                break;
+                continue;
             }
-            self.home.collect(name, &mut result, &mut self.remaining);
             self.thumbnails.collect(name, &mut result, &self.records);
         }
         for name in second_uris {
+            if self.records.expired() {
+                result.thumbnail_incomplete = true;
+                break;
+            }
             self.thumbnails.collect(name, &mut result, &self.records);
         }
         for point in points {
@@ -354,11 +374,8 @@ impl Search {
         }
         match self.volumes.get(mount) {
             Some((seen, catalog)) if *seen == dev => {
+                result.trash_incomplete |= self.records.expired();
                 for name in names {
-                    if self.records.expired() {
-                        result.trash_incomplete = true;
-                        break;
-                    }
                     if name.starts_with(mount) {
                         catalog.collect(name, result, &mut self.remaining);
                     }

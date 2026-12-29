@@ -4,6 +4,7 @@
 "use strict";
 
 const { spawn } = require("node:child_process");
+const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -11,6 +12,7 @@ const NAME = "sudo-mudo-apt-opt-gop-stop-remove";
 // the prefix of the launcher's own errors, the same as the program's diagnostics.
 const PROGRAM = "sudo mudo apt opt gop stop remove";
 const SCOPE = "@archhaze24";
+const WINDOWS = process.platform === "win32";
 
 // candidate packages per platform, in order of preference. the musl build is fully static, so on
 // linux (x64 and arm64) it is also a valid fallback when the glibc package was not installed.
@@ -22,18 +24,16 @@ const PLATFORMS = {
   "win32-x64": [`${SCOPE}/${NAME}-win32-x64`],
 };
 
-// true on a musl-based linux (alpine etc.): glibc reports its version, musl does not.
-function isMusl() {
-  if (process.platform !== "linux") return false;
+// without a known compatible runtime, only the static build is safe to select.
+function supportsGlibcBuild() {
   try {
     const report = process.report.getReport();
     const header = typeof report === "string" ? JSON.parse(report).header : report.header;
-    if (header && "glibcVersionRuntime" in header) return !header.glibcVersionRuntime;
-  } catch {
-    // fall through to the file check
-  }
-  try {
-    return require("node:fs").readdirSync("/lib").some((name) => name.startsWith("ld-musl-"));
+    if (typeof header.glibcVersionRuntime !== "string") return false;
+    const version = /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(header.glibcVersionRuntime);
+    if (!version) return false;
+    const major = Number(version[1]);
+    return major > 2 || (major === 2 && Number(version[2]) >= 39);
   } catch {
     return false;
   }
@@ -48,49 +48,76 @@ function binaryPath() {
         `build from source instead: cargo install ${NAME}`,
     );
   }
-  const ordered = key.startsWith("linux-") && isMusl() ? [...candidates].reverse() : candidates;
-  const exe = process.platform === "win32" ? "mudo.exe" : "mudo";
+  const launcher = require("../package.json");
+  if (typeof launcher.version !== "string" || !launcher.version) {
+    throw new Error("the launcher manifest has no version");
+  }
+  const ordered = process.platform === "linux" && !supportsGlibcBuild() ? candidates.slice(1) : candidates;
+  const exe = WINDOWS ? "mudo.exe" : "mudo";
   for (const pkg of ordered) {
+    if (launcher.optionalDependencies?.[pkg] !== launcher.version) continue;
     try {
       const manifest = require.resolve(`${pkg}/package.json`);
-      return path.join(path.dirname(manifest), "bin", exe);
+      // resolution can reach a hoisted copy for another launcher. flags change between releases.
+      const { name, version } = JSON.parse(fs.readFileSync(manifest, "utf8"));
+      if (name !== pkg || version !== launcher.version) continue;
+      const binary = path.join(path.dirname(manifest), "bin", exe);
+      fs.accessSync(binary, fs.constants.X_OK);
+      if (fs.statSync(binary).isFile()) return binary;
     } catch {
-      // not installed, try the next candidate
+      // try the next compatible package if this installation is incomplete.
     }
   }
   throw new Error(
-    `the platform package ${ordered[0]} is not installed (npm skipped the optional dependency). ` +
+    `no usable platform package for version ${launcher.version} (expected ${ordered.join(" or ")}). ` +
       `reinstall without --omit=optional, or run: cargo install ${NAME}`,
   );
 }
 
+const args = process.argv.slice(2);
 let binary;
 try {
+  // node decodes both invalid unix path bytes and a literal replacement character as U+FFFD.
+  if (!WINDOWS && args.some((arg) => arg.includes("\ufffd"))) {
+    throw new Error(
+      "an argument contains U+FFFD and may have lost bytes. use the native binary " +
+        "with -0 --files-from - and pass nul-separated paths on stdin",
+    );
+  }
   binary = binaryPath();
+  // replace the launcher to keep terminal job control and a single signal recipient.
+  // before node 26.1, a failed execve could abort the process instead of throwing.
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (!WINDOWS && typeof process.execve === "function" && (major > 26 || (major === 26 && minor >= 1))) {
+    process.execve(binary, [binary, ...args]);
+  }
 } catch (error) {
   console.error(`${PROGRAM}: ${error.message}`);
   process.exit(1);
 }
 
-// the child keeps the terminal: the confirmation questions are read from the same stdin.
-const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
-
-// forward termination signals so the native process does not outlive the launcher (timeout, ci
-// cancel, closing terminal). windows only supports SIGINT, SIGBREAK and SIGHUP; the others are skipped.
-// SIGHUP is how libuv reports closing the console window: with a handler, node stays alive while
-// mudo.exe performs its bounded clean stop (without one node exits, and its job object kills the child).
-const WINDOWS = process.platform === "win32";
-const FORWARDED = WINDOWS ? ["SIGINT", "SIGBREAK", "SIGHUP"] : ["SIGINT", "SIGTERM", "SIGHUP"];
-// on a posix terminal ctrl-c already reaches the child through the tty (same foreground process
-// group), so SIGINT is only swallowed here (the handler keeps the launcher alive until the child
-// exits) and not forwarded a second time: the erase treats a second signal as a hard stop.
-const TTY_SIGINT = !WINDOWS && process.stdin.isTTY === true;
-for (const signal of FORWARDED) {
+// a second signal forces an immediate stop. on unix only the launcher receives group signals.
+// the child still reads answers on the original terminal and the launcher waits for its exit.
+const signals = WINDOWS ? ["SIGINT", "SIGBREAK", "SIGHUP"] : ["SIGINT", "SIGTERM", "SIGHUP"];
+for (const signal of signals) {
   process.on(signal, () => {
-    // on windows the console delivers ctrl+c, ctrl+break and the close event to the child itself, which
-    // stops cleanly, while child.kill terminates it forcibly for every signal. so the signal is only swallowed.
-    if (WINDOWS || (signal === "SIGINT" && TTY_SIGINT)) return;
-    if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+    // the windows console already delivers each event to both processes. child.kill would
+    // terminate mudo.exe before it could finish its clean stop on console close.
+    if (!WINDOWS && child.exitCode === null && child.signalCode === null) child.kill(signal);
+  });
+}
+const child = spawn(binary, args, { stdio: "inherit", detached: !WINDOWS });
+
+// the detached child does not receive the terminal's ctrl+z. pause it before the shell
+// sees a stopped launcher, then resume both jobs together.
+if (!WINDOWS) {
+  process.on("SIGTSTP", () => {
+    if (child.exitCode === null && child.signalCode === null && child.kill("SIGSTOP")) {
+      process.kill(process.pid, "SIGSTOP");
+    }
+  });
+  process.on("SIGCONT", () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGCONT");
   });
 }
 

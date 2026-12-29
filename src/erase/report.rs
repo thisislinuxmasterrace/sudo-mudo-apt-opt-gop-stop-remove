@@ -34,11 +34,14 @@ const HOLDS_EXCLUDED: &str = "holds_excluded";
 /// the error of a directory kept because entries inside it failed. it prints as its text alone,
 /// so the human message stays the same, and its log entry is `kept` instead of an i/o failure.
 #[derive(Debug)]
-struct HeldFailures(String);
+struct HeldFailures {
+    message: String,
+    selection_changed: bool,
+}
 
 impl std::fmt::Display for HeldFailures {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -46,14 +49,36 @@ impl std::error::Error for HeldFailures {}
 
 /// the error of the directory `shown`, kept because `failed` entries inside it were not erased.
 pub(super) fn held_failures(failed: usize, shown: &Path) -> io::Error {
-    io::Error::other(HeldFailures(format!(
-        "{} could not be erased, {} was kept",
-        crate::ui::count(failed as u64, "entry", "entries"),
-        crate::ui::shown(shown)
-    )))
+    io::Error::other(HeldFailures {
+        selection_changed: false,
+        message: format!(
+            "{} could not be erased, {} was kept",
+            crate::ui::count(failed as u64, "entry", "entries"),
+            crate::ui::shown(shown)
+        ),
+    })
 }
 
-fn is_held_failures(err: &io::Error) -> bool {
+/// report the changed entry once. each parent is kept because of this child, and the
+/// stop must reach the run even though ordinary kept directories allow other targets.
+pub(super) fn changed_child(path: &Path, err: io::Error) -> io::Error {
+    if is_held_failures(&err) {
+        return err;
+    }
+    super::entry_failed(path, &err);
+    io::Error::other(HeldFailures {
+        selection_changed: true,
+        message: err.to_string(),
+    })
+}
+
+pub(super) fn holds_changed(err: &io::Error) -> bool {
+    err.get_ref()
+        .and_then(|inner| inner.downcast_ref::<HeldFailures>())
+        .is_some_and(|held| held.selection_changed)
+}
+
+pub(crate) fn is_held_failures(err: &io::Error) -> bool {
     err.get_ref()
         .is_some_and(|inner| inner.is::<HeldFailures>())
 }
@@ -112,6 +137,7 @@ thread_local! {
     /// set when the file being erased had its name removal queued for the next reboot, and taken
     /// by its log entry.
     static AT_REBOOT: Cell<bool> = const { Cell::new(false) };
+    static INTERRUPT_COUNTED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn add(change: impl FnOnce(&mut Tally)) {
@@ -143,6 +169,7 @@ pub(super) fn count_name_at_reboot() {
 
 /// the entries handled on this thread since the last call.
 pub(crate) fn take_tally() -> Tally {
+    INTERRUPT_COUNTED.set(false);
     TALLY.replace(Tally::default())
 }
 
@@ -204,7 +231,7 @@ pub(super) fn log_done(
         Err(err) if err.kind() == io::ErrorKind::Interrupted => {
             // the entry the interrupt stopped may be partly overwritten; the directories above it
             // are only stopped and keep their entries.
-            if kind == Kind::File {
+            if !INTERRUPT_COUNTED.replace(true) {
                 count(Done::Failed, kind);
             }
             if let Some(log) = log {
@@ -248,7 +275,7 @@ fn failed(log: Option<&Log>, shown: &Path, kind: Kind, size: u64, err: &io::Erro
             size,
             done: Done::Failed,
             overwritten: match kind {
-                Kind::File if mismatch => Some(true),
+                Kind::File if mismatch && !super::cause(err).2 => Some(true),
                 Kind::File => None,
                 _ => Some(false),
             },
@@ -356,6 +383,22 @@ mod tests {
         assert_eq!(entries[2]["overwritten"], true);
         assert_eq!(entries[2]["read_back"], "mismatch");
         assert_eq!(take_tally().failed, 3);
+    }
+
+    #[test]
+    fn mismatch_in_a_named_stream_keeps_whole_file_coverage_unknown() {
+        let memory = Memory::default();
+        let log = Log::new(Path::new("erase.log"), Box::new(memory.clone()));
+        let err = crate::erase::stream_error(
+            io::Error::from(io::ErrorKind::InvalidData),
+            "stream mismatch".into(),
+        );
+        let err = crate::erase::context(err, "the file is kept".into());
+        failed(Some(&log), Path::new("a"), Kind::File, 7, &err);
+        let entries = memory.records("entry");
+        assert_eq!(entries[0]["detail"], "read_back_mismatch");
+        assert_eq!(entries[0]["read_back"], "mismatch");
+        assert!(entries[0]["overwritten"].is_null());
     }
 
     #[test]

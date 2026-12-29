@@ -108,6 +108,9 @@ fn descriptor_exhaustion_preserves_deeper_contents() {
     fs::create_dir_all(&deepest).unwrap();
     let sentinel = write_file(&deepest, "data");
     let erased = limited(&["-rf", path_str(&tree)], 24);
-    assert_exit(&erased, 4);
+    assert_exit(&erased, 1);
+    assert!(
+        String::from_utf8_lossy(&erased.stderr).contains("could not count every selected entry")
+    );
     assert_eq!(fs::read(sentinel).unwrap(), b"sensitive data");
 }

@@ -140,6 +140,72 @@ fn wipe_free_dry_run_writes_nothing() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
+#[test]
+fn free_space_quiet_help_explains_the_dry_run_exception() {
+    crate::common::require_sudo!();
+    let out = run(&["free-space", "--help"], "");
+    assert_exit(&out, 0);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("hide the card too unless this is a dry run"),
+        "{text}"
+    );
+    assert!(!text.contains("what was not checked still print"), "{text}");
+}
+
+#[test]
+fn free_space_checks_the_log_before_asking_but_skips_it_in_a_preview() {
+    crate::common::require_sudo!();
+    let dir = tempfile::tempdir().unwrap();
+    let log = write_file(dir.path(), "existing.log");
+    let path = path_str(dir.path());
+    let log_path = path_str(&log);
+    #[cfg(unix)]
+    {
+        let out =
+            common::terminal::answer(&["free-space", "--log", log_path, "--json", path], &["n\n"]);
+        assert_exit(&out, 1);
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["mode"], "free_space");
+        assert_eq!(doc["outcome"], "refused");
+        assert_eq!(doc["errors"][0]["code"], "log_exists");
+        assert_eq!(doc["errors"][0]["path"], log_path);
+        assert!(doc["targets"].as_array().unwrap().is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("free space of"), "{stderr}");
+    }
+
+    let preview = run(&["free-space", "-nqy", "--log", log_path, path], "");
+    assert_exit(&preview, 0);
+    let text = String::from_utf8_lossy(&preview.stdout);
+    assert!(text.contains("--log is not written in a dry run"), "{text}");
+    assert!(text.contains("not checked:"), "{text}");
+    assert_eq!(fs::read(&log).unwrap(), b"sensitive data");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn free_space_defers_creating_a_new_log_and_refuses_a_dangling_link() {
+    crate::common::require_sudo!();
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_str(dir.path());
+    let log = dir.path().join("fill.log");
+    let args = ["free-space", "--log", path_str(&log), path];
+    let declined = common::terminal::answer(&args, &["n\n"]);
+    assert_exit(&declined, 3);
+    assert!(!log.exists());
+
+    std::os::unix::fs::symlink("missing", &log).unwrap();
+    let refused = common::terminal::answer(&args, &["n\n"]);
+    assert_exit(&refused, 1);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("log file already exists"), "{stderr}");
+    assert!(!stderr.contains("[y/N/?]"), "{stderr}");
+    assert!(log.is_symlink());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
 #[cfg(unix)]
 #[test]
 fn wipe_free_dry_run_follows_a_link_to_a_directory() {

@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::paths::{HISTORY, INDEX, PathSet};
+use super::paths::{HISTORY, INDEX, PathSet, REMOTE, STAGED, Scope};
 use crate::advisory::{self, Failure};
 
 /// the time every query of one repository may take together.
@@ -15,7 +15,7 @@ pub(crate) const BUDGET: Duration = Duration::from_secs(5);
 const STREAM_LIMIT: u64 = 256 * 1024 * 1024;
 /// the memory the distinct paths of one tree may take.
 const PATHS_LIMIT: usize = 32 * 1024 * 1024;
-/// a query that prints a commit id or a flag has nothing long to say.
+/// a query that prints a flag has nothing long to say.
 const SHORT_LIMIT: u64 = 64 * 1024;
 
 /// whether a fetched remote branch has the path: as of the last fetch, never asked online.
@@ -46,7 +46,7 @@ pub(crate) struct Answer {
     /// a commit reachable from any ref changed the path, or a path under the tree. a shallow
     /// clone can only say yes.
     pub(crate) in_history: Option<bool>,
-    /// the index holds a copy that no commit has: added, never committed.
+    /// a staged addition at a path absent from history, excluding intent-to-add entries.
     pub(crate) staged: Option<bool>,
     pub(crate) remote: Remote,
     /// trees only: the distinct paths under the tree that are tracked or in the history.
@@ -113,34 +113,17 @@ impl Repository {
     /// one file, at `relative` from the root: whether the index has it, whether a commit has it,
     /// and whether a fetched remote branch has it.
     pub(crate) fn file(&self, relative: &Path) -> Result<Answer, Failure> {
-        let tracked = self.any_output(&["ls-files", "-z", "--cached"], relative)?;
-        let mut answer = Answer {
-            tracked,
-            in_history: None,
-            staged: None,
-            remote: Remote::Unknown,
-            files: None,
-            stopped: None,
-        };
-        // every ref and every reflog entry: the reflogs keep what no ref reaches any more, such as
-        // an amended or reset commit and an older stash entry.
-        let args = history_args(&["--all", "--reflog", "-1", "--format=%H"]);
-        match self.any_output(&args, relative) {
-            Ok(found) => answer.in_history = self.history(found),
-            Err(failure) => {
-                answer.stopped = Some(failure);
-                return Ok(answer);
-            }
-        }
-        answer.staged = answer.in_history.map(|found| tracked && !found);
-        answer.remote = self.remote(answer.in_history, relative, &mut answer.stopped);
-        Ok(answer)
+        self.inspect(relative, Scope::file(relative))
     }
 
     /// a tree, at `relative` from the root (`.` for the whole work tree): the same, and how many
     /// distinct paths under it the index or the history has.
     pub(crate) fn tree(&self, relative: &Path) -> Result<Answer, Failure> {
-        let mut set = PathSet::new(PATHS_LIMIT);
+        self.inspect(relative, Scope::tree(relative))
+    }
+
+    fn inspect(&self, relative: &Path, scope: Scope) -> Result<Answer, Failure> {
+        let mut set = PathSet::new(PATHS_LIMIT, scope);
         let index = self.list(&["ls-files", "-z", "--cached"], relative, &mut set, INDEX);
         let mut answer = Answer {
             tracked: set.seen(INDEX),
@@ -159,8 +142,8 @@ impl Repository {
                 Err(failure)
             };
         }
-        let args = history_args(&["--all", "--reflog", "-z", "--format=", "--name-only"]);
-        if let Err(failure) = self.list(&args, relative, &mut set, HISTORY) {
+        // the reflogs keep amended or reset commits and older stash entries.
+        if let Err(failure) = self.log(&["--all", "--reflog"], relative, &mut set, HISTORY) {
             answer.in_history = set.seen(HISTORY).then_some(true);
             answer.stopped = Some(failure);
             return Ok(answer);
@@ -168,11 +151,42 @@ impl Repository {
         answer.in_history = self.history(set.seen(HISTORY));
         // a shallow history may miss paths, so neither the count nor "only in the index" is known.
         if !self.shallow {
-            answer.files = Some(set.len());
-            answer.staged = Some(set.any_only(INDEX));
+            if set.is_tree() {
+                answer.files = Some(set.len());
+            }
+            match self.staged(relative, &mut set) {
+                Ok(staged) => answer.staged = Some(staged),
+                Err(failure) => {
+                    answer.stopped = Some(failure);
+                    return Ok(answer);
+                }
+            }
+        } else if !set.is_tree() && set.seen(HISTORY) {
+            answer.staged = Some(false);
         }
-        answer.remote = self.remote(answer.in_history, relative, &mut answer.stopped);
+        answer.remote = self.remote(answer.in_history, relative, &mut set, &mut answer.stopped);
         Ok(answer)
+    }
+
+    /// an index entry alone can be a promise to add the file later. only query the cached
+    /// diff when at least one tracked path has never appeared in the history.
+    fn staged(&self, relative: &Path, set: &mut PathSet) -> Result<bool, Failure> {
+        if !set.any_only(INDEX) {
+            return Ok(false);
+        }
+        let args = [
+            "diff",
+            "--cached",
+            "--ita-invisible-in-index",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--diff-filter=A",
+            "--name-only",
+            "-z",
+        ];
+        self.list(&args, relative, set, STAGED)?;
+        Ok(set.any_only(INDEX | STAGED))
     }
 
     /// what a history search that found `found` says, given the depth of the clone.
@@ -189,67 +203,69 @@ impl Repository {
         &self,
         in_history: Option<bool>,
         relative: &Path,
+        set: &mut PathSet,
         stopped: &mut Option<Failure>,
     ) -> Remote {
         match in_history {
             Some(false) => Remote::NotSeen,
             None => Remote::Unknown,
-            Some(true) => {
-                match self.any_output(&history_args(&["--remotes", "-1", "--format=%H"]), relative)
-                {
-                    Ok(true) => Remote::Seen,
-                    Ok(false) => Remote::NotSeen,
-                    Err(failure) => {
-                        *stopped = Some(failure);
-                        Remote::Unknown
-                    }
+            Some(true) => match self.log(&["--remotes"], relative, set, REMOTE) {
+                Ok(()) if set.seen(REMOTE) => Remote::Seen,
+                Ok(()) => Remote::NotSeen,
+                Err(failure) => {
+                    *stopped = Some(failure);
+                    Remote::Unknown
                 }
-            }
+            },
         }
     }
 
-    /// whether a query about `relative` printed anything but white space.
-    fn any_output(&self, args: &[&str], relative: &Path) -> Result<bool, Failure> {
-        let mut found = false;
-        self.query(args, relative, SHORT_LIMIT, |bytes| {
-            found |= bytes
-                .iter()
-                .any(|byte| !byte.is_ascii_whitespace() && *byte != 0);
-            true
-        })?;
-        Ok(found)
+    fn log(
+        &self,
+        refs: &[&str],
+        relative: &Path,
+        set: &mut PathSet,
+        flag: u8,
+    ) -> Result<(), Failure> {
+        let mut args = history_args(refs);
+        // only a tree count needs every change. for a yes or no, the latest change
+        // usually suffices. if it changed a different kind of path, look further back.
+        if flag == REMOTE || !set.is_tree() {
+            args.push("-1");
+            let listed = self.list(&args, relative, set, flag)?;
+            if !listed || set.seen(flag) {
+                return Ok(());
+            }
+            args.pop();
+        }
+        self.list(&args, relative, set, flag)?;
+        Ok(())
     }
 
-    /// streams a nul-separated listing about `relative` into `set`.
+    /// streams nul-separated names into `set`. true if git emitted anything before filtering.
     fn list(
         &self,
         args: &[&str],
         relative: &Path,
         set: &mut PathSet,
         flag: u8,
-    ) -> Result<(), Failure> {
-        self.query(args, relative, STREAM_LIMIT, |bytes| set.feed(bytes, flag))?;
-        if set.finish(flag) {
-            Ok(())
-        } else {
-            Err(Failure::TooLarge)
-        }
-    }
-
-    fn query(
-        &self,
-        args: &[&str],
-        relative: &Path,
-        limit: u64,
-        sink: impl FnMut(&[u8]) -> bool,
-    ) -> Result<(), Failure> {
+    ) -> Result<bool, Failure> {
         let command = super::command(&self.root).ok_or(Failure::Unavailable)?;
+        let mut listed = false;
         run(
             super::with_args(command, args, relative.as_os_str()),
             self.deadline,
-            limit,
-            sink,
-        )
+            STREAM_LIMIT,
+            |bytes| {
+                listed = true;
+                set.feed(bytes, flag)
+            },
+        )?;
+        if set.complete() {
+            Ok(listed)
+        } else {
+            Err(Failure::Unavailable)
+        }
     }
 }
 
@@ -260,9 +276,14 @@ fn history_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let mut all = vec![
         "log",
         "--full-history",
+        "--no-merges",
+        "--root",
         "--no-renames",
         "--no-ext-diff",
         "--no-textconv",
+        "-z",
+        "--format=",
+        "--name-only",
     ];
     all.extend_from_slice(args);
     all
@@ -335,19 +356,20 @@ mod tests {
     fn remote_branches_are_asked_only_for_a_path_in_the_history() {
         let mut stopped = None;
         let repository = repository(false);
+        let mut set = PathSet::new(PATHS_LIMIT, Scope::file(Path::new("a")));
         assert_eq!(
-            repository.remote(Some(false), Path::new("a"), &mut stopped),
+            repository.remote(Some(false), Path::new("a"), &mut set, &mut stopped),
             Remote::NotSeen
         );
         assert_eq!(
-            repository.remote(None, Path::new("a"), &mut stopped),
+            repository.remote(None, Path::new("a"), &mut set, &mut stopped),
             Remote::Unknown
         );
         assert_eq!(stopped, None);
         // this repository cannot be asked (no invoking user, or its budget is spent): a query
         // without an answer is unknown, never "not seen".
         assert_eq!(
-            repository.remote(Some(true), Path::new("a"), &mut stopped),
+            repository.remote(Some(true), Path::new("a"), &mut set, &mut stopped),
             Remote::Unknown
         );
         assert!(stopped.is_some());

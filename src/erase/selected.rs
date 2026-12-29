@@ -147,6 +147,20 @@ impl Selected {
         })
     }
 
+    /// folded arguments still name the same entries as when the caller selected them.
+    pub(crate) fn retained_path(&self) -> io::Result<PathBuf> {
+        let now = fstatat(
+            &self.dir,
+            self.entry.as_c_str(),
+            AtFlags::AT_SYMLINK_NOFOLLOW,
+        )
+        .map_err(|_| super::changed(Path::new("")))?;
+        if !super::at::same_entry(&now, &self.st) {
+            return Err(super::changed(Path::new("")));
+        }
+        self.current_real()
+    }
+
     pub(super) fn current_real(&self) -> io::Result<PathBuf> {
         let parent = self
             .real

@@ -70,7 +70,7 @@ here is a whole run on a file that git tracks and an editor backed up. the user 
 
   copies of known kinds:
     git: tracked, in the history of /home/ann/proj and on a fetched remote
-      → if it holds a secret, rotate it now: every clone has a copy
+      → change exposed passwords or revoke tokens. clones may have a copy
     editor backup: /home/ann/proj/.env~
       → to erase it too:
         sudo mudo apt opt gop stop remove proj/.env 'proj/.env~'
@@ -94,7 +94,7 @@ from the top:
    ```
 
    other rows name compressed files, or the fscrypt folder, luks container or (on windows) bitlocker virtual disk that holds the target.
-3. **copies of known kinds**: other places the same data may still exist, of the kinds the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders and snapshots. each kind gets one `→` suggestion. the tool erases none of these copies and runs none of the commands; to erase the backup too, copy the command. when nothing is found, the line says `no copies of known kinds found (git, editor backups, sync)`, naming the checks that gave a full answer, and adds `git: could not check (...)` when git gave none. finding none does not prove there are no other copies. every kind is described in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
+3. **copies of known kinds**: other places the same data may still exist, of the kinds the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders and snapshots. each kind gets one `→` suggestion. mudo never adds copies to the erase. an editor backup inside a selected tree goes with the tree unless excluded. to include the backup in the example, cancel the first prompt and run the suggested command from `/home/ann`. if you already erased the file, name just the backup. when nothing is found, the line says `no copies of known kinds found (git, editor backups, sync)`, naming the checks that gave a full answer, and adds `git: could not check (...)` when git gave none. finding none does not prove there are no other copies. every kind is described in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
 4. **the verdict line**: whether overwriting the file writes over the old physical blocks on this storage. a filesystem that writes in place puts the new bytes into the same disk blocks as the old ones. copy-on-write filesystems and ssds put them elsewhere, and the old blocks survive until they happen to be reused ([by kind of storage](guarantees-and-limits.md#by-kind-of-storage)). the glyph tells you how to read the line:
 
    | glyph | example | meaning |
@@ -103,7 +103,7 @@ from the top:
    | `!` | `overwrite may miss old blocks: ssd, ext4`, or `overwrite will not reach old blocks: btrfs is copy-on-write` | a warning: old blocks may stay where the overwrite does not reach |
    | `?` | `cannot tell if overwrite reaches old blocks: / does not report its disk type` | the tool cannot tell |
 
-   the card shows one verdict, the worst of the run; a link or a cloud placeholder touches no data, so its verdict comes last. with several targets it adds how many paths that verdict covers and how many other verdicts there are: `... (2 paths), and 1 more (? lists them)`. no verdict ever says the data is gone. every verdict, including the ones for a link and a cloud placeholder, and what to do about it: [the verdict line](guarantees-and-limits.md#the-verdict-line).
+   the card shows one verdict, the worst of the run; a link or a dataless macos file has no local contents to overwrite, so its verdict comes last. on windows, opening a plain offline file can download data before the overwrite. with several targets it adds how many paths that verdict covers and how many other verdicts there are: `... (2 paths), and 1 more (? lists them)`. no verdict ever says the data is gone. every verdict, including the ones for a link and a cloud placeholder, and what to do about it: [the verdict line](guarantees-and-limits.md#the-verdict-line).
 5. **not checked**: two to four places this run did not or could not look at, with the checks that gave no answer first (`git (no answer)`). the details list every one, including places no run ever looks at. the order is in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
 6. **the question**: the action and its size. it says `anyway` here because copies were found. see [confirmation](#confirmation).
 7. **the result**: the question again in the past tense, then `still there:` with the copies the erase left. other results:
@@ -122,8 +122,8 @@ the card is kept short so that it and the question fit on an 80 by 24 terminal. 
     /home/ann/proj/.env  18 bytes
     git: /home/ann/proj
       tracked: yes · in history: yes · on a fetched remote branch: yes
-      → rotate a secret first: forks, clones and ci caches keep it
-      → find which remote branch: git log --remotes --oneline -1 -- .env
+      → change exposed passwords or revoke tokens first. forks, clones, ci caches and the hosting service's cached views and pull request refs may keep them
+      → latest change on fetched branches: git -C /home/ann/proj --literal-pathspecs log --remotes --oneline -1 -- .env
       → look for other leaks: gitleaks git /home/ann/proj
       → dropping it from history is your call; history is never rewritten here. in a fresh clone:
         git filter-repo --path .env --invert-paths
@@ -150,9 +150,7 @@ the details list:
 - a dim line per target with its filesystem, mount point, medium, compression and encryption.
 - its verdict, and what can reach the old blocks there: trim, a [free-space](free-space.md) erase of the volume, or what the disk reports about itself.
 - everything not checked.
-- once for the run, where the system pages memory out, as it reports it: on linux each swap area from `/proc/swaps` (a file, a device, on dm-crypt, or zram in ram, which may write pages back to a disk) and the hibernation device in `/sys/power/resume`; on macos the swap in use and whether it is encrypted (`vm.swapusage`). this is a fact, not a check: an encrypted or in-ram swap can still hold the data while the system runs, so swap stays under not checked.
-
-commands are printed, never run.
+- once for the run, where the system pages memory out, as it reports it: on linux each swap area from `/proc/swaps` (a file, a device, on dm-crypt, or zram in ram, which may write pages back to a disk) and the hibernation device in `/sys/power/resume`; on macos the swap in use and whether it is encrypted (`vm.swapusage`). mudo does not inspect the pages. even encrypted swap or swap in ram may hold your data while the system runs. on linux, `not checked` still lists swap.
 
 what git cannot see: git is asked about the index (staged files), the history that its branches, tags, other refs and reflogs reach (git's own record of where branches pointed, which still holds an amended commit or an older stash), and the remote branches as of the last fetch. it does not see a file under an earlier name, objects that nothing reaches any more (such as an amended commit once its reflog entry expires, after 30 days by default, though `git gc` removes the object later), or other clones. for snapshots, btrfs checks the direct snapshots of the subvolume, and zfs the snapshots of the dataset that holds the target.
 
@@ -261,7 +259,7 @@ to keep a record of what was erased, add `--log`:
 sudo mudo apt opt gop stop remove -r --log erase.jsonl build/
 ```
 
-the log gets one json line per object with what happened to it, and the verdict of each target ([log format](reference.md#log-format)). the file must not exist yet and must not lie inside what you erase. it holds file names, not contents, and on unix it is created with mode 0600. a log is a record of what the tool did, not proof that the data is unrecoverable.
+the log records what happened to each object and the verdict of each target ([log format](reference.md#log-format)). the file must not exist yet and must not lie inside what you erase. it holds file names, not contents, and on unix it is created with mode 0600. put the log in a directory you own to read it without sudo. after a crash on linux or macos, look for a `started` record without a matching `entry` and check its `hidden` path. a log is a record of what the tool did, not proof that the data is unrecoverable.
 
 for the unused space of a volume, see [free-space](free-space.md).
 

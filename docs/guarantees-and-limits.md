@@ -34,10 +34,10 @@ a file erase continues on any of these; the card only warns. [free-space wiping]
 
 ### cloud placeholders
 
-a cloud placeholder is a file whose contents live only with a cloud provider, such as icloud with "optimize storage" or onedrive files on demand. only the name and metadata exist locally. the tool recognizes them from metadata, without reading the file's data, and prints one warning per run.
+a cloud placeholder represents a file that a cloud provider manages. it may have a local copy. examples include icloud with "optimize storage" or onedrive files on demand. mudo reads the file's attributes without opening its contents.
 
 - on macos such a file has no local data (apple calls it dataless), so only its name is removed. downloads are turned off while it is opened, so nothing is downloaded; when they cannot be turned off, the file is kept with an error.
-- on windows a file that onedrive or another provider manages is refused, downloaded or not; the tool asks windows to show it cloud files as what they are, which windows may otherwise hide from a program. the card names the ones that are not downloaded as a cloud copy. delete such files through their service, then from its recycle bin and version history. a plain file marked offline or recall on access (fetched when opened), with no provider behind it, is overwritten, and opening it may download it first.
+- on windows a file that onedrive or another provider manages is refused, downloaded or not; the tool asks windows to show it cloud files as what they are, which windows may otherwise hide from a program. if windows cannot show these attributes, mudo stops before erasing files. `check` and dry runs flag the incomplete check. the card and `check` use the offline and recall flags. a downloaded onedrive file may have neither flag and still be refused at erase time. delete such files through their service, then from its recycle bin and version history. a plain file marked offline or recall on access (fetched when opened), with no provider behind it, is overwritten, and opening it may download it first.
 - the provider keeps its copy either way. a missing flag does not prove the data is local.
 
 ### what one pass does
@@ -117,7 +117,7 @@ see the [reference](reference.md#json-document) for every field.
 
 ## copies of known kinds
 
-copies of known kinds are other places the same data may still exist, which the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders, blocks shared with another file, snapshots and the trash. they are hints: the tool never erases them, and finding none does not prove there are no other copies.
+copies of known kinds are other places the same data may still exist, which the tool knows how to look for: git, editor backups next to the file, sync folders, cloud placeholders, blocks shared with another file, snapshots and the trash. finding a copy never adds it to the erase. a copy already inside a selected tree can be erased with that tree. finding none does not prove there are no other copies.
 
 the card before an erase names the copies it found next to each target, with one suggested action each; `-v` and `?` give every copy and every command.
 
@@ -127,7 +127,7 @@ the card before an erase names the copies it found next to each target, with one
 | editor backup | the non-empty backup, swap and auto-save files next to a named file (`name~`, `.name.swp`, ...), with the command that erases them too | yes |
 | sync | the provider whose folder holds the target (dropbox, onedrive, icloud drive, syncthing, ...) | yes |
 | cloud | placeholders with no local data (macos), cloud placeholders that are refused, or files offline or recalled on access (windows) | yes |
-| shared blocks | linux, on xfs and ocfs2: files that share blocks with another file, such as a copy made with `cp --reflink`; the other file keeps the old bytes until it is erased too | yes |
+| shared blocks | linux on xfs and ocfs2 reports shared blocks, for example after `cp --reflink`. this may be only part of a file. the other file can be in the same erase | yes |
 | snapshots | the btrfs subvolume, zfs dataset, apfs volume or windows drive count | no |
 | trash | only in the details: the target is inside a trash folder | no |
 
@@ -150,9 +150,9 @@ the details list every one, and the places no run ever looks at: renames and unr
 
 - with `--read-back`, the bytes come from a random seed per file, held in memory and never written anywhere, so they can be produced again for the comparison without keeping a copy. the generator that expands the seed is not cryptographic, and does not need to be: the bytes only have to differ from the old contents, not stay secret.
 - a sparse file is read back over its whole logical length, holes included.
-- linux asks the kernel to drop the file from its cache before reading (`posix_fadvise(DONTNEED)`); macos does not drop the cache.
-- a mismatch (`read-back found different bytes`) keeps the file under its name and returns exit code 4; other paths continue.
-- on unix the read-back adds the owner's read permission, which a kept file retains.
+- linux asks the kernel to drop the file from its cache before reading (`posix_fadvise(DONTNEED)`). the kernel can ignore this request. macos and windows make no such request.
+- a mismatch (`read-back found different bytes`) keeps the file with its new contents. the run continues with other paths and returns exit code 4.
+- on unix mudo restores temporary owner permissions and the original name. if either step fails, check the error for changed permissions or a hidden name. the [log](reference.md#log-format) can help locate the file after an interruption.
 - it is refused for devices (exit code 1), is an argument error with `free-space` (exit code 2), and is ignored in a dry run. the old name `--verify` is a [removed option](reference.md#removed-options).
 
 ## other limits

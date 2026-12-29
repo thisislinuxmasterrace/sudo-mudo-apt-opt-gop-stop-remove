@@ -145,7 +145,7 @@ with `-y` there is no question, so code 3 comes only from a signal before the fi
 
 ### 5 and 6: check
 
-5 means `check` found a copy of a kind listed in `--fail-on`. 6 means it found none, but a check gave no full answer: entries could not be read; with `git` in `--fail-on`, git is missing, timed out or could not read the repository, or the clone is shallow; with `snapshots` in `--fail-on`, a snapshot count gave no answer. see [check](check.md#exit-codes).
+5 means `check` found a copy of a kind listed in `--fail-on`. 6 means it found none, but a check gave no full answer: entries could not be read; with `git` in `--fail-on`, git is missing, timed out or could not read the repository, or the clone is shallow; with `snapshots`, `cloud` or `shared_blocks` in `--fail-on`, the corresponding check gave no answer. see [check](check.md#exit-codes).
 
 ### 130: quit at once
 
@@ -223,7 +223,7 @@ sudo mudo apt opt gop stop remove -n --json /home/ann/proj/.env
 | `copies` | [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds), see [copies](#copies) |
 | `not_checked` | places this target was not checked for, in the order the card names them, see [not checked](#not-checked-and-could-not-check) |
 | `could_not_check` | checks that ran but gave no answer, see [not checked](#not-checked-and-could-not-check) |
-| `result` | `null` in a dry run and for a target the run did not reach. after the erase: the counts `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place, also a directory kept because an entry inside it failed), `failed` and `names_at_reboot` (windows), and `read_back` (`{"match", "mismatch", "cache_dropped"}` with `--read-back`, otherwise `null`; `cache_dropped` is true on linux, which asks to drop the file's cached pages before reading, and false on macos and windows, where the bytes most likely come from the cache) |
+| `result` | `null` in a dry run and for a target the run did not reach. after the erase: the counts `erased` (files overwritten and removed), `removed` (names removed without an overwrite), `kept` (entries left in place, also a directory kept because an entry inside it failed), `failed` and `names_at_reboot` (windows), and `read_back` (`{"match", "mismatch", "cache_dropped"}` with `--read-back`, otherwise `null`; `match` counts successfully erased files whose bytes matched. `cache_dropped` is true only on linux when `match` or `mismatch` is nonzero. it records a request the kernel can ignore. a later delete failure does not count as a match) |
 
 a free-space target has `path`, `kind: "free_space"`, `free_bytes` (or `null`) and a `result` that is `null` in a dry run and `{"written"}` after the fill. a device target has `path`, `kind` (`device` or `partition`), `counts.bytes` and a `result` like an erase target's.
 
@@ -300,7 +300,7 @@ when not `null` it has two members, either of which can be `null`:
 
 ### copies
 
-`copies` lists other places the same data may still exist, of the kinds the tool knows how to look for. copies are never erased. a copy found is a hint, and none found is not proof. each copy has `kind` and `fails`:
+`copies` lists other places the same data may still exist, of the kinds the tool knows how to look for. a finding never adds a target. copies already selected, including files inside a selected tree, can be erased. an empty list cannot rule out other copies. each copy has `kind` and `fails`:
 
 - in an erase, `fails` is true for a copy tied to the target itself. such a copy makes the question say [`anyway`](usage.md#confirmation). it is false for a repository erased with its history, for snapshots and for the trash.
 - in `check`, `fails` is true for a copy that made the run exit 5: a copy tied to the target whose kind is in `fail_on`, or snapshots when `snapshots` is.
@@ -312,7 +312,7 @@ when not `null` it has two members, either of which can be `null`:
 | `sync` | `root` and `provider`: a folder of a sync client above the target, or a syncthing folder (one that holds `.stfolder`) above or inside a tree. see [sync folders](#sync-folders) |
 | `trash` | `root`: the target is inside a trash folder |
 | `cloud` | `count` of cloud placeholder files and `state`: `no_local_data` (macos: nothing is local, only the names go), `may_recall` (windows: a plain file marked offline or recall on access, which may be downloaded first) or `refused` (windows: a placeholder that a cloud provider manages as a reparse point, which is not erased). a target can have one `cloud` copy per state |
-| `shared_blocks` | linux, on xfs and ocfs2: `count` of files that share blocks with another file, such as a reflink copy (`cp --reflink`, the default of `cp` since coreutils 9.0). the overwrite writes new blocks, and the other file keeps the old ones, with the same bytes. read with the fiemap ioctl through a read-only descriptor of the file the walk counted, which never reads its contents |
+| `shared_blocks` | linux, on xfs and ocfs2: `count` of files with at least one shared block, for example after `cp --reflink`. the block map cannot identify the other file or tell whether all the bytes match. mudo reads only the block map |
 | `snapshots` | only with a count above 0: `scope` `volume` with `tool` `tmutil` (macos) or `vss` (windows), `scope` `subvolume` with `btrfs` (the direct snapshots of the target's subvolume) or `scope` `dataset` with `zfs` (linux: the snapshots of the dataset that holds the target, as the mount table names it), and `count` |
 
 #### git copies
@@ -322,7 +322,7 @@ every erase and every `check` asks git about each target inside a work tree. a `
 - `root`: the work tree, as its real path (links resolved on unix).
 - `tracked`: the path is in the index.
 - `staged`: in the index and in no commit, so added but never committed.
-- `in_history`: a commit reachable from any branch, tag or remote branch changed the path.
+- `in_history`: a commit reachable from a ref or reflog entry changed the path. this can include an old stash or a commit replaced by an amend.
 - `files`, for a tree: how many distinct paths under it are tracked or in the history.
 - `remote`: `seen` when a fetched remote branch has the path, as of the last fetch, `not_seen`, or `unknown`.
 - `erased_with_target`: the erase takes the repository's history along.
@@ -379,6 +379,7 @@ a `CloudStorage` or `Mobile Documents` folder counts only inside a folder named 
 | `git` | `git (timed out)` | git ran out of its time or printed more than its limits |
 | `git_unavailable` | `git (no answer)` | a work tree is there, but git is missing or failed, or the invoking user may not read its repository |
 | `git_history_shallow` | `git history (shallow clone)` | a shallow clone, whose older history is not there to look in |
+| `cloud` | `cloud placeholders (windows may hide their attributes)` | windows could not make the attributes visible. file erasure stops before writing |
 | `shared_blocks` | `shared blocks (could not read)` | the block map of some files on xfs or ocfs2 could not be read |
 
 ### error codes
@@ -419,11 +420,12 @@ each record has a `type`:
 2. for each target, a `target` record, followed by one `entry` per object the erase handles, written after it is handled. on linux and macos, a file's `entry` is preceded by a `started` record, written once the file is under its hidden name and before its first byte is overwritten.
 3. one `end` record, once the run has its exit code.
 
-a log without `end` belongs to a process that was killed (exit code 130 included) or crashed, or whose log could not be written to the end. a `started` record without an `entry` for its `path` names the file such a run left behind: it may be partly overwritten under the `hidden` path. check that the path still exists: a kill between the delete and the `entry` leaves a record for a file that is gone, and a kill between the rename and the record leaves a hidden file without one. windows writes no `started` records.
+a log without `end` belongs to a process that was killed (exit code 130 included) or crashed, or whose log could not be written to the end. a `started` record without an `entry` for its `path` names the file such a run left behind: it may be partly overwritten under the `hidden` path. check that the path still exists: a kill between the delete and the `entry` leaves a record for a file that is gone, and a kill between the rename and the record leaves a hidden file without one. windows writes no `started` records. without one, check the last error or quit message for a path and look in the original directory, including hidden files. a random name alone cannot identify the file. do not erase a candidate on that evidence.
 
 ```json
 {"schema_version":2,"type":"start","time":"2026-12-01T10:00:00Z","run_id":"5f0c9a2e4b7d41c8a3e6f0b1d2c3e4f5","tool_version":"0.5.0","mode":"erase","read_back":true,"paths":["/home/ann/keys"]}
 {"schema_version":2,"type":"target","path":"/home/ann/keys","kind":"dir","counts":{…},"coverage":{…},"hard_linked":0,"verdict":{"level":"in_place","causes":["rotational"]},"facts":{…},"copies":[],"not_checked":["earlier_versions_in_free_space","backup_tools","swap"],"could_not_check":[]}
+{"schema_version":2,"type":"started","time":"2026-12-01T10:00:00Z","path":"/home/ann/keys/id_old","hidden":"/home/ann/keys/.34b8d0abee89a9e2"}
 {"schema_version":2,"type":"entry","time":"2026-12-01T10:00:00Z","path":"/home/ann/keys/id_old","kind":"file","size":411,"result":"erased","overwritten":true,"read_back":"match","detail":null}
 {"schema_version":2,"type":"entry","time":"2026-12-01T10:00:01Z","path":"/home/ann/keys","kind":"dir","size":0,"result":"removed","overwritten":false,"read_back":null,"detail":null}
 {"schema_version":2,"type":"end","time":"2026-12-01T10:00:01Z","outcome":"done","exit_code":0,"erased":1,"removed":1,"kept":0,"failed":0}
@@ -475,7 +477,7 @@ a log without `end` belongs to a process that was killed (exit code 130 included
 | --- | --- |
 | `time` | as in every record but `target` |
 | `path`, `path_bytes` | the file, as in its `entry` |
-| `hidden`, `hidden_bytes` | the path the file is renamed to while it is overwritten: its directory and a random name such as `.34b8d0abee89a9e2` |
+| `hidden`, `hidden_bytes` | the path used during the overwrite. it names the resolved directory, even if a symlink led there, and a random name such as `.34b8d0abee89a9e2` |
 
 when this record cannot be written, the file gets its name back and nothing of it is overwritten.
 
@@ -492,7 +494,7 @@ an entry records what was done, not what an overwrite reached: the target's `ver
 rules for the log file:
 
 - before the question, the log path is checked: it must not exist, and it must not lie inside a tree being erased (compared by the device and inode of its directories, so another spelling of the path does not help). either problem stops the run with exit code 1. a dry run skips these checks, writes no log and says `--log is not written in a dry run`.
-- right after the answer, the file is created only if it does not exist, so an existing file is never overwritten. on unix it gets mode 0600, because the names can be sensitive, and the run says so in a note. if it cannot be created or cannot take its `start` record, the run stops with exit code 1 and nothing changed, and a file that was created is removed.
+- right after the answer, the file is created only if it does not exist, so an existing file is never overwritten. on unix it gets mode 0600, because the names can be sensitive, and the run says so in a note. if the user who invoked sudo owns the enclosing directory, mudo gives that user ownership of the open log file. otherwise the log stays with root. if the transfer fails, mudo stops before erasing. if the log cannot be created or cannot take its `start` record, the run stops with exit code 1 and nothing changed, and a file that was created is removed.
 - a record that cannot be written stops the erase. the remaining paths are not erased, the file is cut back to the last complete record, no `end` follows, and the run ends with exit code 4. when it is the record of the first target, nothing was changed yet and the code is 1. when only `end` cannot be written, a run that would have ended with 0 ends with 4 (`outcome` `incomplete`), and a run that stopped with nothing changed keeps its code.
 - an entry is written after its object is handled. a sigkill in the middle of an object leaves no entry for it, although the object may be partly erased.
 
@@ -607,9 +609,9 @@ before it prints the card, every erase and `check` runs a few read-only system t
 | `btrfs`, `zfs` | linux, on a btrfs subvolume or zfs dataset | two seconds and 64 kib of output each |
 | `git` | a target inside a work tree | five seconds shared by all the queries of one repository in a run, and fifteen by all the repositories of the run ([git copies](#git-copies)) |
 
-on linux and macos a tool is stopped together with the processes it started, both at its limit and when ctrl+c ends the run while the targets are checked, before anything is erased. a query that fails, times out or prints too much leaves its answer unknown. the card names it under `not checked:`, and the json output lists it under [`could_not_check`](#not-checked-and-could-not-check).
+on linux and macos mudo stops the tool's process group at the time limit. pressing ctrl+c during a check also stops registered groups. a signal just as a tool starts may leave it running. a query that fails, times out or prints too much leaves its answer unknown. the card names it under `not checked:`, and the json output lists it under [`could_not_check`](#not-checked-and-could-not-check).
 
-`btrfs`, `zfs` and the `zpool` query of a device run are not looked up in `PATH`, which sudo may keep from the caller. they are taken only from `/usr/sbin`, `/usr/bin`, `/sbin`, `/bin`, `/usr/local/sbin`, `/usr/local/bin` and `/run/current-system/sw/bin` (nixos), and only when root owns the file and its directory and neither is writable by group or others. a tool found nowhere else counts as missing, so its answer is unknown and the run goes on without it. a tool installed elsewhere, such as under `/opt`, is used once root links it into one of these directories: `sudo ln -s /opt/zfs/bin/zfs /usr/local/sbin/zfs`.
+`btrfs`, `zfs` and the `zpool` query of a device run are not looked up in `PATH`, which sudo may keep from the caller. they are taken only from `/usr/sbin`, `/usr/bin`, `/sbin`, `/bin`, `/usr/local/sbin`, `/usr/local/bin` and `/run/current-system/sw/bin` (nixos), and only when root owns the file, the links and every directory on the way. the tool and its directory must reject group and other writes. a writable ancestor needs the sticky bit, as on a multi-user nix store. an untrusted tool counts as missing. the snapshot count stays unknown. a device check that needs the tool can refuse the device. a tool installed elsewhere, such as under `/opt`, is used once root links it into one of these directories: `sudo ln -s /opt/zfs/bin/zfs /usr/local/sbin/zfs`.
 
 ## upgrading from earlier versions
 

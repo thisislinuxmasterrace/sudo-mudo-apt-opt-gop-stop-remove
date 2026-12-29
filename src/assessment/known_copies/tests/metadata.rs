@@ -47,7 +47,14 @@ fn a_target_lost_after_the_walk_leaves_a_metadata_gap() {
     let paths = [path];
     let card = Card::build(&paths, &summaries, &[], false, vec![]).for_check();
     let target = &card.targets[0];
-    assert!(target.copies.ran.names().is_empty());
+    // macos already read the placeholder flags during the walk, before the move.
+    assert_eq!(
+        target.copies.ran,
+        Detectors {
+            placeholders: cfg!(target_os = "macos"),
+            ..Detectors::default()
+        }
+    );
     assert_eq!(target.report.could_not_check_codes(), ["target_metadata"]);
     for kind in [
         "git",

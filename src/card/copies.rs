@@ -358,28 +358,28 @@ fn sync_entry(root: &Path, provider: Provider) -> Entry {
         return Entry::new(vec![
             words("sync: "),
             whole(shown(root)),
-            words(" is a sync folder; the service keeps copies and old versions"),
+            words(" is a sync folder. deletion may reach other devices"),
         ])
         .with(Action::text(
-            "delete it in the sync service too, including its trash and versions",
+            "check the service for deleted files and earlier versions",
         ));
     }
     let name = provider.name();
     Entry::new(vec![words(format!(
-        "sync: {name} keeps copies and old versions"
+        "sync: deleting here may delete the file in {name} too"
     ))])
     .with(Action::text(format!(
-        "delete it in {name} too, including its trash and versions"
+        "check {name} for deleted files and earlier versions"
     )))
 }
 
 fn cloud_text(placeholders: u64, state: CloudState) -> String {
     match (state, placeholders) {
         (CloudState::NoLocalData, 1) => {
-            "cloud: 1 file is a placeholder with no local data; only its name goes".to_owned()
+            "cloud: deleting 1 placeholder may delete the file online".to_owned()
         }
         (CloudState::NoLocalData, n) => format!(
-            "cloud: {} files are placeholders with no local data; only names go",
+            "cloud: deleting {} placeholders may delete the files online",
             crate::ui::grouped(n)
         ),
         (CloudState::MayRecall, 1) => {
@@ -424,7 +424,7 @@ fn snapshots_text(target: &Target<'_>, tool: &str, n: usize) -> String {
                 ("these files", "them")
             };
             format!(
-                "snapshots: {} has {}; any taken while {it} existed keep {them}",
+                "snapshots: {} has {}. those taken while {it} existed may keep {them}",
                 target.report.facts.volume.label(),
                 count(n, "shadow copy", "shadow copies")
             )
@@ -450,10 +450,10 @@ pub(super) fn still_there(target: &Target<'_>) -> Vec<String> {
             KnownCopy::Git(_) => "git history".to_owned(),
             KnownCopy::EditorBackup { path } => format!("{} (editor backup)", shown(path)),
             KnownCopy::Sync { provider, .. } if *provider == Provider::Unknown => {
-                "sync service copies".to_owned()
+                "possible sync service copies".to_owned()
             }
-            KnownCopy::Sync { provider, .. } => format!("{} copies", provider.name()),
-            KnownCopy::Cloud { .. } => "cloud copies".to_owned(),
+            KnownCopy::Sync { provider, .. } => format!("possible {} copies", provider.name()),
+            KnownCopy::Cloud { .. } => "possible cloud copies".to_owned(),
             KnownCopy::SharedBlocks { .. } => "possible copies of shared blocks".to_owned(),
             KnownCopy::Snapshots { tool, count: n, .. } => {
                 let n = *n as u64;

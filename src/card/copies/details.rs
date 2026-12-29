@@ -38,7 +38,10 @@ pub(in crate::card) fn depth_lines(target: &Target<'_>, indent: usize) -> Vec<Li
                     entry.text = vec![
                         words("sync: "),
                         whole(shown(root)),
-                        words(format!(" ({})", provider.name())),
+                        words(format!(
+                            " ({}). deletion may reach other devices",
+                            provider.name()
+                        )),
                     ];
                 }
                 entry

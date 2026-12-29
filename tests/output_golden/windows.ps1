@@ -71,8 +71,8 @@ function Normalize-VolumeFacts([string]$Value) {
 # that ran are left out of that line in both cases.
 function Normalize-CardSnapshots([string]$Value) {
     # check prints the shadow copies under the path, after the line that no copy of it was found.
-    $Value = $Value -creplace '(?m)^  snapshots: drive [A-Z]: has [0-9]+ shadow cop(y|ies); any taken while (the file|these files) existed keep (it|them)\n', ''
-    $Value = $Value -creplace '(?m)^  copies of known kinds:\n    snapshots: drive [A-Z]: has [0-9]+ shadow cop(y|ies); any taken while (the file|these files) existed keep (it|them)\n(?!    )', "  no copies of known kinds found (<detectors>)`n"
+    $Value = $Value -creplace '(?m)^  snapshots: drive [A-Z]: has [0-9]+ shadow cop(y|ies)\. those taken while (the file|these files) existed may keep (it|them)\n', ''
+    $Value = $Value -creplace '(?m)^  copies of known kinds:\n    snapshots: drive [A-Z]: has [0-9]+ shadow cop(y|ies)\. those taken while (the file|these files) existed may keep (it|them)\n(?!    )', "  no copies of known kinds found (<detectors>)`n"
     $Value = $Value -creplace '(?m)^  no copies of known kinds found \([^)\n]*\)$', '  no copies of known kinds found (<detectors>)'
     return $Value -creplace '(?m)^(warning: [^\n]*: )?still there: [0-9]+ shadow cop(y|ies)\n', ''
 }

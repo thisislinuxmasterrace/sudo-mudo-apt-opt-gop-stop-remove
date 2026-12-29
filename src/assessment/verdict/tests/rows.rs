@@ -34,7 +34,7 @@ fn row_2_only_when_every_file_is_dataless() {
         &files(9, 9, 0),
         Level::NameOnly,
         &[Cause::Placeholder],
-        "removes the name only: no local data; the cloud copy stays",
+        "no local data. removing the name may delete the file online",
     );
     assert_eq!(
         decide(&tree(volume.clone()), &files(14, 9, 0)).level(),

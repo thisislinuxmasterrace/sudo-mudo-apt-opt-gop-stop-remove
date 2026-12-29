@@ -193,7 +193,7 @@ impl TargetVerdict {
             Cause::Placeholder => {
                 return VerdictLine {
                     glyph: Glyph::Fact,
-                    text: "removes the name only: no local data; the cloud copy stays".to_owned(),
+                    text: "no local data. removing the name may delete the file online".to_owned(),
                 };
             }
             _ => {}

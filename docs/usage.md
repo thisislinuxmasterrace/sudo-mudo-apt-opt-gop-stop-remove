@@ -1,6 +1,6 @@
 # usage
 
-this page follows one run from start to finish: how to start the tool, what an erase does to each file, how to read the screen it shows before erasing, how to answer its question, and what happens with trees, scripts, interrupts and locked files on windows. every flag is in [reference](reference.md#flags), every refusal in [safety](safety.md), and what an overwrite can reach in [guarantees and limits](guarantees-and-limits.md).
+start with `-n` to see what the erase would touch. if you want to keep the original online, [remove only the download](#cloud-copies) through the sync client. removing even a placeholder can delete that file on other devices. see [flags](reference.md#flags), [refusals](safety.md) and [what an overwrite can reach](guarantees-and-limits.md).
 
 ## invocation
 
@@ -20,6 +20,8 @@ the tool refuses to run unless sudo started it. this is a guard against running 
 the tool must run as root, and sudo must have set `SUDO_USER`, `SUDO_UID` and `SUDO_GID`, which are checked against the account database. a shell started through sudo (`sudo -s`, `sudo -i`) keeps these variables and is accepted; a root login that did not go through sudo is refused.
 
 two home directories are [protected](safety.md#protected-locations) from being erased as a whole: the home of the user who ran sudo, and the home the root process sees. and since every unix run is root, the [hard-link refusal](safety.md#hard-links), which is tied to root, always applies on unix.
+
+if file names are sensitive, see [file names in logs and shell history](#file-names-in-logs-and-shell-history) before you type a path.
 
 ### windows
 
@@ -106,7 +108,7 @@ from the top:
    the card shows one verdict, the worst of the run; a link or a dataless macos file has no local contents to overwrite, so its verdict comes last. on windows, opening a plain offline file can download data before the overwrite. with several targets it adds how many paths that verdict covers and how many other verdicts there are: `... (2 paths), and 1 more (? lists them)`. no verdict ever says the data is gone. every verdict, including the ones for a link and a cloud placeholder, and what to do about it: [the verdict line](guarantees-and-limits.md#the-verdict-line).
 5. **not checked**: two to four places this run did not or could not look at, with the checks that gave no answer first (`git (no answer)`). the details list every one, including places no run ever looks at. the order is in [copies of known kinds](guarantees-and-limits.md#copies-of-known-kinds).
 6. **the question**: the action and its size. it says `anyway` here because copies were found. see [confirmation](#confirmation).
-7. **the result**: the question again in the past tense, then `still there:` with the copies the erase left. other results:
+7. **the result**: the question again in the past tense, then `still there:` with copies to check. a sync folder and a placeholder can refer to the same online file. mudo cannot confirm what the provider kept. other results:
    - a tree: `erased 1 directory (1,291 entries, 2.3 gib) in 11 s`.
    - when `--exclude` kept directories, entries are counted instead: `erased 3 of 4 entries; 1 directory kept because of --exclude`.
    - when some entries failed: `not finished:` and the counts, such as `not finished: erased 0 of 2 entries; kept 1 entry and the directory that holds it`.
@@ -143,10 +145,12 @@ the card is kept short so that it and the question fit on an 80 by 24 terminal. 
       /dev/zram0 (compressed in ram); no hibernation device set
 ```
 
+on linux, use `findmnt -T /home/ann/proj/.env -no SOURCE` with your own path. find the source in `lsblk -o NAME,ROTA,TYPE,MOUNTPOINTS` and follow the tree up to its disks. `ROTA=1` means the disk reports spinning media and `0` means nonrotating. a virtual disk or adapter can hide the real medium. if the source is unclear, leave the disk type unknown.
+
 the details list:
 
 - every target.
-- every copy with every suggestion and its exact command: git, editor backups, sync folders, the trash, and snapshots with the command that lists them on the target's own filesystem.
+- findings and suggestions. placeholders have a count per target, even with `-n -v`. look for [in icloud](https://support.apple.com/en-gb/guide/mac-help/mchlc994344b/mac) in finder or the [onedrive cloud icon](https://support.microsoft.com/en-us/onedrive/save-disk-space-with-onedrive-files-on-demand-for-windows) in explorer. deletion can sync even for a downloaded file. the details tell you where to check [cloud copies](#cloud-copies) for a sync folder and how to list [snapshots](#snapshots).
 - a dim line per target with its filesystem, mount point, medium, compression and encryption.
 - its verdict, and what can reach the old blocks there: trim, a [free-space](free-space.md) erase of the volume, or what the disk reports about itself.
 - everything not checked.
@@ -156,7 +160,7 @@ what git cannot see: git is asked about the index (staged files), the history th
 
 ## before anything is erased
 
-every path is checked first. one refused path stops the whole run with exit code 1 before anything is touched ([safety](safety.md)).
+mudo checks every named path first. a [refusal at this stage](safety.md) stops the run before erasure with exit code 1. an error during the walk, such as a windows cloud file that mudo cannot erase, can leave earlier files erased. the run then returns 4.
 
 then every erase, with or without `-y`, `-n` or `--json`, gathers what the card needs. all of it is read-only:
 
@@ -193,6 +197,10 @@ on a terminal the question is bold, `!`, `?` and the labels that ask for attenti
 
 `--color auto|always|never` wins over everything else, and it is the one color control that always reaches the tool: sudo's default `env_reset` drops `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR` and `CLICOLOR_FORCE` unless sudoers keeps them. `--color always` colors a pipe too, but there the glyphs stay ascii (`-` for `·`, `->` for `→`) and lines are not wrapped. json and logs are never colored. the full rules: [colors and glyphs](reference.md#colors-and-glyphs).
 
+### accessibility
+
+for a screen reader on unix, try `TERM=dumb sudo mudo apt opt gop stop remove -n --color never file`. `TERM=dumb` turns off animation and uses ascii for symbols. `--color never` turns off color even when another setting forces it. add [`-q`](#quiet-and-verbose) to hide progress updates and the success line. a dry run still prints the card.
+
 ## confirmation
 
 the confirmation question is the last line of the card. it names the action and its size: `erase 1 file (2.1 mib)? [y/N/?]`, `erase 3 files and 1 directory (1,295 entries, 2.4 gib)? [y/N/?]`.
@@ -222,7 +230,9 @@ a run of more than 1000 entries or 10 gib in all, with or without `-r`, does not
 
 ### skipping questions
 
-`-y` (`--yes`) skips every question: the confirmation question, the typed confirmation, and on windows the lock-holder and reboot-deletion questions. `-f` and `--force` are the same as `-y`. warnings are still printed, and so is the card unless `-q` is given too. `-y` never lifts a refusal ([safety](safety.md)), and a [device](devices.md) is erased only after its path is typed, `-y` or not.
+`-y` or `--yes` skips the confirmation question, including typed confirmation for large runs. `-f` and `--force` do the same. by default, mudo still prints the card and warnings. `-y` never lifts a [refusal](safety.md). to erase a [device](devices.md), you must still type its exact path.
+
+on [windows](#locked-files-on-windows), `-y` never schedules deletion at reboot. it closes programs without asking only if you also pass `--kill-holders`. you can lose unsaved work.
 
 ## trees
 
@@ -246,14 +256,23 @@ a path that `--exclude` keeps out of the directory's walk stays its own target a
 
 ## recipes
 
-a list from stdin needs `-y` (or `-n`), because the question also reads stdin. preview it first:
+### file names in logs and shell history
+
+on unix, let `find` send matching paths through a pipe. this keeps the individual names out of the command your shell saves and the arguments sudo logs. the directory and pattern you type still appear in shell history. preview the matches first with `-n`.
 
 ```sh
-find build -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -n --json -0 --files-from - | jq .totals
-find build -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -y -0 --files-from -
+find build -type f -name '*.tmp' -print0 | sudo mudo apt opt gop stop remove -n -0 --files-from -
 ```
 
-to keep a record of what was erased, add `--log`:
+`-print0` and `-0` keep names with newlines intact. add `-v` to see every target. for totals alone, append `--json | jq .totals`.
+
+the list uses stdin, so mudo cannot ask for confirmation. replacing `-n` with `-y` erases the files that match when `find` runs again. the matches can change after the preview.
+
+even a dry run can leave names in logs. sudo's [`log_input`](https://manpages.ubuntu.com/manpages/noble/man5/sudoers.5.html#i-o-logging) can record the pipe and `log_output` can record the preview. sudo can send both to a remote `sudo_logsrvd` server. on linux, `auditd` can record paths when programs access files.
+
+### recording an erase
+
+to keep a record of what was erased, add `--log`.
 
 ```sh
 sudo mudo apt opt gop stop remove -r --log erase.jsonl build/
@@ -262,6 +281,35 @@ sudo mudo apt opt gop stop remove -r --log erase.jsonl build/
 the log records what happened to each object and the verdict of each target ([log format](reference.md#log-format)). the file must not exist yet and must not lie inside what you erase. it holds file names, not contents, and on unix it is created with mode 0600. put the log in a directory you own to read it without sudo. after a crash on linux or macos, look for a `started` record without a matching `entry` and check its `hidden` path. a log is a record of what the tool did, not proof that the data is unrecoverable.
 
 for the unused space of a volume, see [free-space](free-space.md).
+
+### snapshots
+
+mudo counts snapshots and leaves them alone. a count cannot tell you which ones contain your file. start with the listing command in the [details](#details). deleting a snapshot removes a rollback point for every file it covers. an incremental backup can fail if it needs that snapshot as a starting point. check your backup settings first. deletion does not overwrite the old blocks.
+
+look for the same relative path inside a mounted btrfs snapshot or under [`.zfs/snapshot/<name>`](https://openzfs.github.io/openzfs-docs/man/master/8/zfs-snapshot.8.html) at the root of a zfs dataset. on windows, check the folder's [previous versions](https://support.microsoft.com/en-gb/windows/experience/backup-recovery/backup-and-restore-with-file-history) if available. the list may omit shadow copies. keep any snapshot you cannot identify.
+
+- on [zfs](https://openzfs.github.io/openzfs-docs/man/master/8/zfs-destroy.8.html), preview with `zfs destroy -nv pool/data@snap`. replace `pool/data@snap` with one full name from `zfs list -t snapshot`. check that the preview lists only that snapshot. changing `-nv` to `-v` deletes it. omitting the `@snap` part targets the whole dataset.
+- on [btrfs](https://btrfs.readthedocs.io/en/latest/btrfs-subvolume.html), run `sudo btrfs subvolume show PATH` on the snapshot and the original. for a direct snapshot, its parent uuid matches the original's uuid. `sudo btrfs subvolume delete PATH` has no dry run and can delete the original if you give its path.
+- on [windows](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/vssadmin-delete-shadows), run `vssadmin list shadows /for=C:` in an elevated command prompt for drive `C:`. check the original volume and creation time. `vssadmin delete shadows /for=C: /shadow={id}` deletes one client-accessible copy without a dry run. use the exact shadow copy id in braces. the shadow copy set has a different id.
+- on macos, [time machine](https://support.apple.com/en-us/102154) can keep older versions both in local snapshots and on the backup disk. check both.
+
+### cloud copies
+
+to keep the original online, first confirm the upload has finished. in finder, control-click the file in icloud drive and choose [remove download](https://support.apple.com/en-ie/guide/mac-help/mchl1a02d711/27/mac/27). for onedrive in windows, right-click the file in explorer and choose [free up space](https://support.microsoft.com/en-us/onedrive/save-disk-space-with-onedrive-files-on-demand-for-windows). in dropbox, right-click the file and choose [make online-only](https://help.dropbox.com/sync/make-files-online-only). these controls do not guarantee that the old blocks are gone.
+
+deleting a file in a sync folder can delete it on other devices. the provider can still keep earlier versions and deleted files. mudo does not check your account. these links to the providers' instructions were checked on 2026-12-29.
+
+| provider | earlier versions | deleted files |
+| --- | --- | --- |
+| box | [version history](https://support.box.com/hc/en-us/articles/360043697054-Accessing-Version-History) | [trash](https://support.box.com/hc/en-us/articles/360044196093-Managing-Trash) |
+| dropbox | [version history](https://help.dropbox.com/delete-restore/version-history-overview) | [deleted files](https://help.dropbox.com/delete-restore/delete-files) |
+| google drive | [file versions](https://support.google.com/drive/answer/2409045?hl=en) | [trash](https://support.google.com/drive/answer/2375102?hl=en) |
+| icloud drive | [pages documents](https://support.apple.com/guide/pages-icloud/restore-earlier-versions-gilc269af9ca/icloud) | [recently deleted](https://support.apple.com/guide/icloud/permanently-remove-deleted-files-mm9cf51c51f4/icloud) |
+| nextcloud | [versions](https://docs.nextcloud.com/server/stable/user_manual/en/files/version_control.html) | [deleted files](https://docs.nextcloud.com/server/stable/user_manual/en/files/deleted_file_management.html) |
+| onedrive | [version history](https://support.microsoft.com/en-us/onedrive/restore-a-previous-version-of-a-file-stored-in-onedrive) | [recycle bin](https://support.microsoft.com/en-us/onedrive/delete-files-or-folders-in-onedrive) |
+| owncloud server | [versions](https://doc.owncloud.com/server/11.1/classic_ui/files/version_control.html) | [deleted files](https://doc.owncloud.com/server/11.1/classic_ui/files/deleted_file_management.html) |
+
+for [syncthing](https://docs.syncthing.net/users/versioning.html), check the folder's versioning settings on each device.
 
 ## in scripts
 

@@ -51,7 +51,7 @@ errors always print. so do the `not finished:` and `interrupted:` lines of a run
 
 | run | the card | spinner, progress and result line | after the erase |
 | --- | --- | --- | --- |
-| no flag | on stderr, followed by the question | yes | `still there:` names the copies left |
+| no flag | on stderr, followed by the question | yes | `still there:` lists copies to check |
 | `-y` | on stderr | yes | `still there:` |
 | `-n` | on stdout, then `dry run: nothing was erased` | spinner only | nothing is erased |
 | `-q` | on stderr, followed by the question | no | `still there:` |
@@ -238,7 +238,7 @@ the verdict is the one line of the card that says whether overwriting this file 
 | `will_not_reach` | `! overwrite will not reach old blocks: ...` | the storage writes new data somewhere else |
 | `unknown` | `? cannot tell if overwrite reaches old blocks: ...` | the tool cannot tell. readers also treat an unknown level as this |
 | `link_only` | `· removes the link only; <target> is not touched` | a symbolic link or a junction |
-| `name_only` | `· removes the name only: no local data; the cloud copy stays` | every file is a cloud placeholder with no local data |
+| `name_only` | `· no local data. removing the name may delete the file online` | every file is a cloud placeholder with no local data |
 
 the causes are checked in groups, from the top of this table down, and the first group that has a cause decides the level, even when a later group would be worse. `causes` lists every cause found in that group, in the order below; the card shows the first one. `<fs>` stands for the filesystem's name.
 
@@ -311,7 +311,7 @@ when not `null` it has two members, either of which can be `null`:
 | `editor_backup` | `path`: a non-empty regular file next to a named file, under a backup, swap or auto-save name: `name~`, `.name.swp`, `.name.swo`, `name.bak`, `name.orig`, `#name#`. links and empty files are not listed. the emacs lock `.#name` means the file is open in an editor; it holds no data, so it is not listed |
 | `sync` | `root` and `provider`: a folder of a sync client above the target, or a syncthing folder (one that holds `.stfolder`) above or inside a tree. see [sync folders](#sync-folders) |
 | `trash` | `root`: the target is inside a trash folder |
-| `cloud` | `count` of cloud placeholder files and `state`: `no_local_data` (macos: nothing is local, only the names go), `may_recall` (windows: a plain file marked offline or recall on access, which may be downloaded first) or `refused` (windows: a placeholder that a cloud provider manages as a reparse point, which is not erased). a target can have one `cloud` copy per state |
+| `cloud` | `count` of cloud placeholder files and `state`: `no_local_data` (macos: no local data, removing the name may delete the online file), `may_recall` (windows: a plain file marked offline or recall on access, which may be downloaded first) or `refused` (windows: a placeholder that a cloud provider manages as a reparse point, which is not erased). a target can have one `cloud` copy per state |
 | `shared_blocks` | linux, on xfs and ocfs2: `count` of files with at least one shared block, for example after `cp --reflink`. the block map cannot identify the other file or tell whether all the bytes match. mudo reads only the block map |
 | `snapshots` | only with a count above 0: `scope` `volume` with `tool` `tmutil` (macos) or `vss` (windows), `scope` `subvolume` with `btrfs` (the direct snapshots of the target's subvolume) or `scope` `dataset` with `zfs` (linux: the snapshots of the dataset that holds the target, as the mount table names it), and `count` |
 
@@ -490,7 +490,7 @@ when this record cannot be written, the file gets its name back and nothing of i
 | `erased`, `removed`, `kept`, `failed` | the entries above by `result`: `kept` counts kept and skipped entries, `failed` failed and refused ones |
 | `written` | `free-space` only, instead of the counts: the bytes the fill wrote, `null` when it was interrupted or failed. a `free-space` log has no `target` or `entry` records |
 
-an entry records what was done, not what an overwrite reached: the target's `verdict`, `copies` and `not_checked` say that. an `internal_hard_link` name records `removed` and does not claim that the remaining name was overwritten. a macos file with no local data records `removed` with `cloud_placeholder`: nothing was overwritten and the cloud copy is not erased. see [the verdict line](guarantees-and-limits.md#the-verdict-line).
+an entry records what was done, not what an overwrite reached: the target's `verdict`, `copies` and `not_checked` say that. an `internal_hard_link` name records `removed` and does not claim that the remaining name was overwritten. a macos file with no local data records `removed` with `cloud_placeholder`: nothing was overwritten locally. deletion can sync to other devices. see [the verdict line](guarantees-and-limits.md#the-verdict-line).
 
 rules for the log file:
 
@@ -516,7 +516,7 @@ progress goes to stderr. it never changes what is erased or the exit code.
 - every other line is printed after the bar is blanked, so the two never share a line; `-v` lines appear above it. no animation is drawn while a question is open.
 - when the run ends, the result takes the bar's place: `erased 1 directory (1,291 entries, 2.3 gib) in 11 s` (no time under a second), or for a fill `erased the free space of /home: 212.0 gib written in 23 min 18 s; temporary files removed`.
 - when `--exclude` kept directories because they hold excluded entries, not every target was removed, so the result counts entries instead: `erased 3 of 4 entries in 2 s; 1 directory kept because of --exclude`, or `nothing was erased: 1 directory kept because of --exclude` when every entry was excluded.
-- after the result, `still there:` names the copies the erase left (see [usage](usage.md#reading-the-screen)).
+- after the result, `still there:` lists copies to check (see [usage](usage.md#reading-the-screen)).
 - a run with failed entries prints one `error:` per entry, and then, instead of the result, `not finished: erased 1,286 of 1,291 entries; kept 1 file and the 4 directories that hold it`. the total counts every entry the run met, refused fifos, sockets and devices included, so the erased and kept counts add up to it. `help: the disk reported an i/o error; check its health first` follows when the disk reported one.
 - the first signal during the work blanks the bar for good and prints `stopping: the current file gets its name back but may be partly overwritten (ctrl+c again quits at once)` (for a fill: `the temporary files are removed`; for a device: `the device stays partly overwritten`). then come `interrupted: erased 412 of 1,291 entries; blobs/1c9e.pack may be partly overwritten and is kept; the rest is untouched` and `help: run the same command again to erase the rest`. between two targets it says `<path> and the paths after it are untouched`. a signal before the first change prints `nothing was erased` instead (exit code 3).
 - a second signal writes `quit at once: the file being written may stay partly overwritten under a hidden name in its directory` and exits with 130. on linux and macos, while a file is being written under its hidden name, the line ends with that path instead: `... partly overwritten as <dir>/.<hidden name>`.

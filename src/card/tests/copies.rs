@@ -2,6 +2,45 @@
 
 use super::*;
 
+#[test]
+fn warnings_do_not_promise_that_a_synced_copy_survives() {
+    let summary = Summary {
+        files: 1,
+        placeholders: 1,
+        ..Summary::default()
+    };
+    let copies = KnownCopies {
+        copies: vec![
+            KnownCopy::Sync {
+                root: PathBuf::from("Dropbox"),
+                provider: Provider::Dropbox,
+            },
+            KnownCopy::Cloud {
+                count: 1,
+                state: CloudState::NoLocalData,
+            },
+        ],
+        ..KnownCopies::default()
+    };
+    let card = card(vec![target(
+        Path::new("Dropbox/photo"),
+        &summary,
+        TargetKind::File,
+        TargetVolume::unread(Os::Macos),
+        copies,
+    )]);
+    let lines = text(&card, Mode::Question, Some(80));
+    assert!(lines.contains("may delete the file online"), "{lines}");
+    assert!(
+        lines.contains("deleted files and earlier versions"),
+        "{lines}"
+    );
+    assert_eq!(
+        card.still_there()[0].1,
+        ["possible dropbox copies", "possible cloud copies"]
+    );
+}
+
 fn windows_check<'a>(path: &'a Path, summary: &'a Summary, kind: TargetKind) -> Card<'a> {
     let facts = TargetFacts {
         kind,

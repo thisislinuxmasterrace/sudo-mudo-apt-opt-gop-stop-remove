@@ -271,10 +271,7 @@ fn an_opened_bind_mount_is_refused_even_with_the_same_inode() {
         .status()
         .is_ok_and(|status| status.success());
     if !mounted {
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "could not set up the bind mount"
-        );
+        crate::test_privileges::skip("could not set up the bind mount");
         return;
     }
     let _mounted = Mounted(path);

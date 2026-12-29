@@ -8,6 +8,7 @@ use common::*;
 
 #[test]
 fn exclude_keeps_matching_entries_and_their_directory() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir_all(tree.join("skip")).unwrap();
@@ -47,6 +48,7 @@ fn exclude_keeps_matching_entries_and_their_directory() {
 #[cfg(unix)]
 #[test]
 fn failed_tree_still_reports_its_excluded_entries() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir(&tree).unwrap();
@@ -73,6 +75,7 @@ fn failed_tree_still_reports_its_excluded_entries() {
 
 #[test]
 fn exclude_trailing_slash_means_the_name_at_any_depth() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir_all(tree.join("build")).unwrap();
@@ -92,6 +95,7 @@ fn exclude_trailing_slash_means_the_name_at_any_depth() {
 
 #[test]
 fn exclude_refuses_an_absolute_pattern() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir(&tree).unwrap();
@@ -108,6 +112,7 @@ fn exclude_refuses_an_absolute_pattern() {
 
 #[test]
 fn exclude_never_applies_to_the_argument() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir(&tree).unwrap();
@@ -121,6 +126,7 @@ fn exclude_never_applies_to_the_argument() {
 
 #[test]
 fn exclude_without_recursive_is_an_argument_error() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 

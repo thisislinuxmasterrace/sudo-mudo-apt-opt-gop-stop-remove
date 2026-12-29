@@ -37,6 +37,7 @@ fn copy_kinds(target: &Value) -> Vec<&str> {
 
 #[test]
 fn dry_run_and_completed_log_keep_the_same_file_facts() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let log = dir.path().join("erase.log");
@@ -77,6 +78,7 @@ fn dry_run_and_completed_log_keep_the_same_file_facts() {
 
 #[test]
 fn other_copies_are_reported_in_dry_run_and_log_and_never_change_the_verdict() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     git(dir.path(), &["init", "-q"]);
     let file = write_file(dir.path(), "data");
@@ -124,6 +126,7 @@ fn other_copies_are_reported_in_dry_run_and_log_and_never_change_the_verdict() {
 
 #[test]
 fn recursive_output_does_not_grow_with_successful_entries() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 1000);
     let out = run(&["-rf", path_str(&tree)], "");
@@ -145,6 +148,7 @@ fn recursive_output_does_not_grow_with_successful_entries() {
 #[cfg(unix)]
 #[test]
 fn dangling_link_removes_the_link_only_and_does_not_need_target_facts() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(dir.path().join("missing"), &link).unwrap();
@@ -167,6 +171,7 @@ fn dangling_link_removes_the_link_only_and_does_not_need_target_facts() {
 
 #[test]
 fn excluded_tree_has_explicitly_incomplete_coverage() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 2);
     let target = dry_run_target(&[

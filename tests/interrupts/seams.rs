@@ -224,8 +224,7 @@ fn interrupt_during_a_later_tree_inventory() {
 /// runs the inventory seam tests, each in a fresh process, when this one runs as root.
 #[test]
 fn inventory_interrupts_in_fresh_processes() {
-    if !nix::unistd::geteuid().is_root() {
-        eprintln!("skipped: the hard-link inventory runs under root only");
+    if !crate::test_privileges::running_as_root() {
         return;
     }
     for name in [

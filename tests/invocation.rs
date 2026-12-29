@@ -1,8 +1,15 @@
 use std::process::Command;
 
 #[cfg(unix)]
+mod common;
+#[cfg(unix)]
+#[path = "common/privilege_tests.rs"]
+mod privilege_tests;
+
+#[cfg(unix)]
 #[test]
 fn sudo_keeps_the_original_accounts_home_protected() {
+    crate::common::require_sudo!();
     use nix::unistd::{Uid, User};
 
     let uid = std::env::var("SUDO_UID")
@@ -26,6 +33,7 @@ fn sudo_keeps_the_original_accounts_home_protected() {
 #[cfg(unix)]
 #[test]
 fn sudo_requires_the_full_command_for_help_and_version() {
+    crate::common::require_sudo!();
     let bin = env!("CARGO_BIN_EXE_mudo");
     for flag in ["--help", "--version"] {
         let output = Command::new("sudo")

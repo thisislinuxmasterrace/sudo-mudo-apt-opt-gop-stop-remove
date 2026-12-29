@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           host=$(rustc -vV | sed -n 's/^host: //p')
-          cargo --config "target.$host.runner=['sudo','-n']" test --all-targets --locked
+          cargo --config "target.$host.runner=['sudo','-n','CI=1']" test --all-targets --locked
 
       - name: check macos golden output
         if: runner.os == 'macOS'

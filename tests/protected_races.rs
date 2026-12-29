@@ -36,6 +36,7 @@ fn confirm_after<'a>(mut command: Command, change: impl FnOnce() + 'a) -> std::p
 
 #[test]
 fn parent_symlink_change_cannot_redirect_confirmed_erase() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let ordinary = dir.path().join("ordinary");
     let protected = dir.path().join("protected");
@@ -60,6 +61,7 @@ fn parent_symlink_change_cannot_redirect_confirmed_erase() {
 
 #[test]
 fn replaced_leaf_is_kept_after_confirmation() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("selected");
     fs::write(&path, b"original").unwrap();
@@ -77,6 +79,7 @@ fn replaced_leaf_is_kept_after_confirmation() {
 
 #[test]
 fn recursive_ancestor_keeps_protected_home_unless_overridden() {
+    crate::common::require_sudo!();
     for allow in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let tree = dir.path().join("tree");
@@ -102,6 +105,7 @@ fn recursive_ancestor_keeps_protected_home_unless_overridden() {
 
 #[test]
 fn hard_link_into_a_protected_home_below_the_tree_is_external() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     let home = tree.join("home");
@@ -121,6 +125,7 @@ fn hard_link_into_a_protected_home_below_the_tree_is_external() {
 
 #[test]
 fn renamed_home_stays_protected_after_confirmation() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     let home = tree.join("home");
@@ -136,6 +141,7 @@ fn renamed_home_stays_protected_after_confirmation() {
 
 #[test]
 fn selection_descriptor_exhaustion_keeps_every_target() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let paths: Vec<_> = (0..40)
         .map(|index| {

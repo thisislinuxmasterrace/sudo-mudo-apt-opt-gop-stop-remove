@@ -8,6 +8,7 @@ use common::*;
 
 #[test]
 fn verbose_names_the_one_random_pass() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let dry = run(&["-n", path_str(&file)], "");
@@ -30,6 +31,7 @@ fn verbose_names_the_one_random_pass() {
 
 #[test]
 fn read_back_erases_the_file_and_claims_nothing_about_old_copies() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -44,6 +46,7 @@ fn read_back_erases_the_file_and_claims_nothing_about_old_copies() {
 
 #[test]
 fn read_back_erases_a_tree() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir_all(tree.join("nested")).unwrap();
@@ -58,6 +61,7 @@ fn read_back_erases_a_tree() {
 
 #[test]
 fn read_back_over_several_chunks_erases_the_file() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("big.bin");
     fs::write(&file, vec![0xAB; 2_500_000]).unwrap();
@@ -70,6 +74,7 @@ fn read_back_over_several_chunks_erases_the_file() {
 
 #[test]
 fn read_back_dry_run_prints_no_note_and_keeps_the_file() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -82,6 +87,7 @@ fn read_back_dry_run_prints_no_note_and_keeps_the_file() {
 
 #[test]
 fn read_back_with_free_space_is_an_argument_error() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
 
     let out = run(&["free-space", path_str(dir.path()), "--read-back"], "");
@@ -95,6 +101,7 @@ fn read_back_with_free_space_is_an_argument_error() {
 #[cfg(unix)]
 #[test]
 fn read_back_on_a_device_is_refused_before_anything_is_done() {
+    crate::common::require_sudo!();
     use std::path::Path;
 
     let out = run(&["--read-back", "-y", "/dev/null"], "");

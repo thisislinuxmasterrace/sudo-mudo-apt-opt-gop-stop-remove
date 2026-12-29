@@ -11,6 +11,7 @@ use common::*;
 #[cfg(unix)]
 #[test]
 fn protected_path_needs_the_override_flag() {
+    crate::common::require_sudo!();
     let refused = run(&["--dry-run", "/usr/bin/env"], "");
     assert_exit(&refused, 1);
     assert!(String::from_utf8_lossy(&refused.stderr).contains("protected system path"));
@@ -28,6 +29,7 @@ fn protected_path_needs_the_override_flag() {
 #[cfg(target_os = "linux")]
 #[test]
 fn user_data_directories_are_refused_as_erase_targets() {
+    crate::common::require_sudo!();
     for root in ["/home", "/root", "/srv", "/mnt", "/media", "/run"] {
         if !std::path::Path::new(root).is_dir() {
             continue;
@@ -44,6 +46,7 @@ fn user_data_directories_are_refused_as_erase_targets() {
 #[cfg(target_os = "linux")]
 #[test]
 fn mount_point_target_is_refused_before_anything_is_erased() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -81,7 +84,8 @@ fn mount_point_target_is_refused_before_anything_is_erased() {
 
 #[cfg(unix)]
 #[test]
-fn hard_linked_file_is_refused_only_under_root() {
+fn hard_linked_file_is_refused_under_sudo() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let other = dir.path().join("other.txt");
@@ -89,42 +93,34 @@ fn hard_linked_file_is_refused_only_under_root() {
 
     let out = run(&["-f", path_str(&file)], "");
 
-    if nix::unistd::geteuid().is_root() {
-        // refused before the confirmation, so nothing is erased and no question is asked.
-        assert_exit(&out, 1);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains(&format!(
-                "error: {} has 1 other name (hard links)\n",
-                file.display()
-            )),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains("  help: add --i-know-what-i-am-doing to erase it anyway\n"),
-            "{stderr}"
-        );
-        assert!(file.exists());
+    // the child runs as root even if the test process does not.
+    assert_exit(&out, 1);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "error: {} has 1 other name (hard links)\n",
+            file.display()
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("  help: add --i-know-what-i-am-doing to erase it anyway\n"),
+        "{stderr}"
+    );
+    assert!(file.exists());
 
-        let allowed = run(&["-f", "--i-know-what-i-am-doing", path_str(&file)], "");
-        assert_exit(&allowed, 0);
-        assert!(!file.exists());
-    } else {
-        assert_exit(&out, 0);
-        assert!(!file.exists());
-    }
+    let allowed = run(&["-f", "--i-know-what-i-am-doing", path_str(&file)], "");
+    assert_exit(&allowed, 0);
+    assert!(!file.exists());
     assert!(other.exists());
 }
 
 /// under root a hard-linked file found inside a tree is refused during the walk, not before it: the
-/// tree is kept and the run ends with exit code 4. skipped when not running as root.
+/// tree is kept and the run ends with exit code 4.
 #[cfg(unix)]
 #[test]
 fn hard_linked_file_inside_a_tree_under_root_exits_with_four() {
-    if !nix::unistd::geteuid().is_root() {
-        eprintln!("skipped: the hard link rule applies under root only");
-        return;
-    }
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 0);
     let file = write_file(&tree, "a.txt");
@@ -160,6 +156,7 @@ fn hard_linked_file_inside_a_tree_under_root_exits_with_four() {
 
 #[test]
 fn cargo_style_internal_hard_links_are_erased_recursively() {
+    crate::common::require_sudo!();
     use std::io::Read;
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "project", 0);
@@ -210,6 +207,7 @@ fn cargo_style_internal_hard_links_are_erased_recursively() {
 
 #[test]
 fn external_and_excluded_hard_links_keep_original_contents() {
+    crate::common::require_sudo!();
     for excluded in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let tree = make_tree(dir.path(), "project", 0);
@@ -240,6 +238,7 @@ fn external_and_excluded_hard_links_keep_original_contents() {
 #[cfg(target_os = "linux")]
 #[test]
 fn mount_point_inside_a_tree_is_skipped_and_its_content_kept() {
+    crate::common::require_sudo!(root);
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 2);
     let mount = tree.join("mnt");
@@ -272,6 +271,7 @@ fn mount_point_inside_a_tree_is_skipped_and_its_content_kept() {
 #[cfg(target_os = "linux")]
 #[test]
 fn nested_lower_overlay_tree_is_removed_from_the_merged_view() {
+    crate::common::require_sudo!(root);
     let dir = tempfile::tempdir().unwrap();
     let [lower, upper, work, merged] =
         ["lower", "upper", "work", "merged"].map(|name| dir.path().join(name));

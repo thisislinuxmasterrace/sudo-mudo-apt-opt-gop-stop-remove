@@ -57,6 +57,7 @@ fn cleared_before(text: &str, at: usize) -> bool {
 
 #[test]
 fn the_bar_is_drawn_then_replaced_by_the_result() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("big.bin");
     create_big_file(&file);
@@ -81,6 +82,7 @@ fn the_bar_is_drawn_then_replaced_by_the_result() {
 
 #[test]
 fn no_color_keeps_the_bar_without_escape_sequences() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("big.bin");
     create_big_file(&file);
@@ -98,6 +100,7 @@ fn no_color_keeps_the_bar_without_escape_sequences() {
 
 #[test]
 fn quiet_and_a_dumb_terminal_draw_nothing() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let quiet = dir.path().join("quiet.bin");
     let dumb = dir.path().join("dumb.bin");
@@ -133,6 +136,7 @@ fn at_line_start(text: &str, at: usize) -> bool {
 
 #[test]
 fn verbose_lines_go_above_the_bar() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     let sub = tree.join("sub");
@@ -178,6 +182,7 @@ fn verbose_lines_go_above_the_bar() {
 /// the first signal clears the bar before `stopping:`, and nothing is drawn after it.
 #[test]
 fn a_signal_clears_the_bar_for_good() {
+    crate::common::require_sudo!(root);
     use nix::sys::signal::{Signal, kill};
 
     let dir = tempfile::tempdir().unwrap();
@@ -221,6 +226,7 @@ fn a_signal_clears_the_bar_for_good() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_error_clears_the_bar_first() {
+    crate::common::require_sudo!(root);
     use std::path::PathBuf;
     use std::process::Stdio;
 

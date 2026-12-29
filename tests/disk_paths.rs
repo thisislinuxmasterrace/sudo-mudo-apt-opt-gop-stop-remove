@@ -39,6 +39,7 @@ const MIXED: &str = "error: devices cannot be mixed with files\n  help: erase th
 
 #[test]
 fn a_disk_beside_a_file_refuses_the_whole_run_with_the_advice() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     for flag in ["-n", "-y"] {
@@ -56,6 +57,7 @@ fn a_disk_beside_a_file_refuses_the_whole_run_with_the_advice() {
 
 #[test]
 fn a_mixed_run_in_json_keeps_only_the_error_on_stderr() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let out = run(&["-n", "--json", path_str(&file), "/dev/null"], "");
@@ -79,6 +81,7 @@ fn a_mixed_run_in_json_keeps_only_the_error_on_stderr() {
 
 #[test]
 fn a_link_to_a_special_node_is_not_followed() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let link = dir.path().join("disk");
     std::os::unix::fs::symlink("/dev/null", &link).unwrap();
@@ -108,6 +111,7 @@ fn a_link_to_a_special_node_is_not_followed() {
 #[cfg(target_os = "linux")]
 #[test]
 fn without_a_terminal_a_disk_path_is_not_sent_to_y() {
+    crate::common::require_sudo!();
     // stdin is a pipe: the usage check comes before the paths, and -y would not help a device.
     let out = run(&["/dev/null"], "");
     assert_exit(&out, 2);
@@ -119,6 +123,7 @@ fn without_a_terminal_a_disk_path_is_not_sent_to_y() {
 
 #[test]
 fn recursion_is_refused_for_a_disk_path() {
+    crate::common::require_sudo!();
     let out = run(&["-r", "-n", "/dev/null"], "");
     assert_exit(&out, 1);
     assert_eq!(
@@ -129,6 +134,7 @@ fn recursion_is_refused_for_a_disk_path() {
 
 #[test]
 fn a_missing_node_under_dev_is_a_missing_path() {
+    crate::common::require_sudo!();
     let out = run(&["-n", "--json", "/dev/mudo-no-such-node"], "");
     assert_exit(&out, 1);
     let document = document(&out);
@@ -139,6 +145,7 @@ fn a_missing_node_under_dev_is_a_missing_path() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_character_node_alone_is_not_a_block_device() {
+    crate::common::require_sudo!();
     let expected = "error: /dev/null is not a block device\n  note: only whole disks and partitions are erased as devices\nnothing was erased\n";
     for flag in ["-n", "-y"] {
         let out = run(&[flag, "/dev/null"], "");
@@ -165,6 +172,7 @@ fn a_character_node_alone_is_not_a_block_device() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_mac_disk_is_refused_by_its_name_with_the_advice() {
+    crate::common::require_sudo!();
     let note = "  note: only files, trees and free space are erased here\n";
     let out = run(&["-n", "/dev/null"], "");
     assert_exit(&out, 1);

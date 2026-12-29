@@ -34,6 +34,7 @@ fn read_sample(file: &File, offset: u64) -> [u8; 4096] {
 
 #[test]
 fn sparse_files_keep_holes_through_cli_verification() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     for populated in [true, false] {
         let path = dir.path().join(if populated { "sparse" } else { "empty" });

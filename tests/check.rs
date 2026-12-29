@@ -39,6 +39,7 @@ fn real_tempdir() -> (tempfile::TempDir, PathBuf) {
 
 #[test]
 fn a_file_with_no_copies_is_none_found_and_exit_0() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     let key = write_file(&root, "prod.key");
     let out = check(&root, &["prod.key"]);
@@ -62,6 +63,7 @@ fn a_file_with_no_copies_is_none_found_and_exit_0() {
 
 #[test]
 fn an_editor_backup_is_found_and_exit_5_and_nothing_is_erased() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     let env = write_file(&root, ".env");
     let backup = write_file(&root, ".env~");
@@ -120,6 +122,7 @@ fn an_editor_backup_is_found_and_exit_5_and_nothing_is_erased() {
 
 #[test]
 fn the_json_document_has_the_mode_the_outcome_and_what_counts() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     write_file(&root, ".env");
     write_file(&root, ".env~");
@@ -160,6 +163,7 @@ fn the_json_document_has_the_mode_the_outcome_and_what_counts() {
 
 #[test]
 fn a_missing_path_stops_before_anything_is_checked() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     write_file(&root, "here.txt");
     let out = check(&root, &["here.txt", "missing.txt"]);
@@ -179,6 +183,7 @@ fn a_missing_path_stops_before_anything_is_checked() {
 
 #[test]
 fn the_options_of_erasing_are_refused_so_a_sudoers_line_cannot_erase() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     let file = write_file(&root, "secret.txt");
     for (args, flag) in [
@@ -221,6 +226,7 @@ fn the_options_of_erasing_are_refused_so_a_sudoers_line_cannot_erase() {
 
 #[test]
 fn a_mode_word_run_together_with_more_words_is_refused() {
+    crate::common::require_sudo!();
     // sudoers joins the arguments with spaces and its `*` matches spaces, so `'check x'` passes a
     // rule for `... remove check *`; as a path it would start an erase.
     let (_dir, root) = real_tempdir();
@@ -245,6 +251,7 @@ fn a_mode_word_run_together_with_more_words_is_refused() {
 
 #[test]
 fn a_list_file_is_refused_since_it_would_be_read_as_root() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     let list = write_file(&root, "list");
     for args in [
@@ -268,6 +275,7 @@ fn a_list_file_is_refused_since_it_would_be_read_as_root() {
 
 #[test]
 fn an_unknown_kind_is_a_usage_error_with_the_help_of_check() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     write_file(&root, "a.txt");
     let out = check(&root, &["--fail-on", "git,trash", "a.txt"]);
@@ -285,6 +293,7 @@ fn an_unknown_kind_is_a_usage_error_with_the_help_of_check() {
 
 #[test]
 fn the_list_comes_from_stdin_without_a_terminal_and_trees_are_walked() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     let tree = root.join("private");
     fs::create_dir(&tree).unwrap();
@@ -313,6 +322,7 @@ fn the_list_comes_from_stdin_without_a_terminal_and_trees_are_walked() {
 
 #[test]
 fn editor_backups_inside_a_tree_are_found_from_its_listing() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     let tree = root.join("private");
     let sub = tree.join("sub");
@@ -363,6 +373,7 @@ fn editor_backups_inside_a_tree_are_found_from_its_listing() {
 
 #[test]
 fn a_file_named_check_gets_the_note() {
+    crate::common::require_sudo!();
     let (_dir, root) = real_tempdir();
     write_file(&root, "check");
     write_file(&root, "a.key");
@@ -391,6 +402,7 @@ mod git {
 
     #[test]
     fn a_file_in_the_history_counts_unless_git_is_left_out() {
+        crate::common::require_sudo!();
         let (_dir, root) = real_tempdir();
         let repo = repository(&root);
         write_file(&repo, "prod.key");
@@ -415,6 +427,7 @@ mod git {
 
     #[test]
     fn a_shallow_clone_is_not_fully_checked_unless_git_is_left_out() {
+        crate::common::require_sudo!();
         let (_dir, root) = real_tempdir();
         let repo = repository(&root);
         let url = format!("file://{}", repo.display());
@@ -456,6 +469,7 @@ mod git {
 
     #[test]
     fn a_tree_reports_its_tracked_files_and_the_work_tree_does_not_count() {
+        crate::common::require_sudo!();
         let (_dir, root) = real_tempdir();
         let repo = repository(&root);
         let private = repo.join("private");

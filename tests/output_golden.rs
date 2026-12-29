@@ -601,6 +601,7 @@ fn the_free_space_card_keeps_its_shape_without_the_machines_volume() {
 
 #[test]
 fn cli_output_matches_baseline() {
+    crate::common::require_sudo!(root);
     let bless = blessing();
     let scratch = std::env::temp_dir();
     let scratch = if nix::sys::statfs::statfs(&scratch)

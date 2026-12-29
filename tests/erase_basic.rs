@@ -8,6 +8,7 @@ use common::*;
 
 #[test]
 fn dry_run_lists_files_and_keeps_them() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -28,6 +29,7 @@ fn dry_run_lists_files_and_keeps_them() {
 
 #[test]
 fn force_erases_without_prompt() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -39,6 +41,7 @@ fn force_erases_without_prompt() {
 
 #[test]
 fn recursive_erases_directory_tree() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir_all(tree.join("nested")).unwrap();
@@ -54,6 +57,7 @@ fn recursive_erases_directory_tree() {
 #[cfg(unix)]
 #[test]
 fn symlink_argument_removes_only_the_link() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let target = write_file(dir.path(), "target.txt");
     let link = dir.path().join("link.txt");
@@ -68,6 +72,7 @@ fn symlink_argument_removes_only_the_link() {
 
 #[test]
 fn read_only_file_is_erased() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let mut perms = fs::metadata(&file).unwrap().permissions();
@@ -83,6 +88,7 @@ fn read_only_file_is_erased() {
 #[cfg(unix)]
 #[test]
 fn symlink_with_trailing_slash_is_not_followed() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("target");
     fs::create_dir(&target).unwrap();
@@ -100,6 +106,7 @@ fn symlink_with_trailing_slash_is_not_followed() {
 
 #[test]
 fn repeated_path_is_erased_once() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -126,6 +133,7 @@ fn repeated_path_is_erased_once() {
 
 #[test]
 fn yes_prints_the_card_once_and_no_general_note() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -146,6 +154,7 @@ fn yes_prints_the_card_once_and_no_general_note() {
 
 #[test]
 fn relative_path_sees_a_sync_folder_above_the_current_directory() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let sub = dir.path().join("Dropbox/work/sub");
     fs::create_dir_all(&sub).unwrap();

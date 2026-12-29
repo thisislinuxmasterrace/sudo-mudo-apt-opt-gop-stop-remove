@@ -17,6 +17,7 @@ fn types(records: &[Value]) -> Vec<&str> {
 
 #[test]
 fn log_has_start_target_one_entry_per_object_and_end() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 3);
     let log = dir.path().join("erase.log");
@@ -139,6 +140,7 @@ fn log_has_start_target_one_entry_per_object_and_end() {
 #[cfg(unix)]
 #[test]
 fn recovery_names_the_open_directory_even_after_its_alias_is_erased() {
+    crate::common::require_sudo!();
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("data");
     let alias = root.path().join("alias");
@@ -166,6 +168,7 @@ fn recovery_names_the_open_directory_even_after_its_alias_is_erased() {
 
 #[test]
 fn every_run_has_its_own_id() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let mut ids = Vec::new();
     for name in ["a", "b"] {
@@ -182,6 +185,7 @@ fn every_run_has_its_own_id() {
 
 #[test]
 fn read_back_is_recorded_in_start_and_in_each_erased_file() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let log = dir.path().join("erase.log");
@@ -207,6 +211,7 @@ fn read_back_is_recorded_in_start_and_in_each_erased_file() {
 
 #[test]
 fn every_target_record_comes_before_its_entries() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let first = write_file(dir.path(), "first.txt");
     let tree = make_tree(dir.path(), "tree", 1);
@@ -251,6 +256,7 @@ fn every_target_record_comes_before_its_entries() {
 
 #[test]
 fn log_records_excluded_entries_as_skipped_and_their_directory_as_kept() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir(&tree).unwrap();
@@ -295,6 +301,7 @@ fn log_records_excluded_entries_as_skipped_and_their_directory_as_kept() {
 #[cfg(unix)]
 #[test]
 fn a_special_file_is_refused_and_the_run_ends_incomplete() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 1);
     let fifo = tree.join("pipe");
@@ -328,6 +335,7 @@ fn a_special_file_is_refused_and_the_run_ends_incomplete() {
 #[cfg(unix)]
 #[test]
 fn log_is_created_with_mode_0600() {
+    crate::common::require_sudo!();
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     let dir = tempfile::tempdir().unwrap();
@@ -349,6 +357,7 @@ fn log_is_created_with_mode_0600() {
 #[cfg(unix)]
 #[test]
 fn log_escapes_quotes_and_backslashes_in_names() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), r#"a"b\c.txt"#);
     let log = dir.path().join("erase.log");
@@ -366,6 +375,7 @@ fn log_escapes_quotes_and_backslashes_in_names() {
 
 #[test]
 fn existing_log_is_never_overwritten() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let log = write_file(dir.path(), "erase.log");
@@ -379,6 +389,7 @@ fn existing_log_is_never_overwritten() {
 
 #[test]
 fn log_inside_the_erased_tree_is_refused_before_anything_is_erased() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 1);
     let log = tree.join("erase.log");
@@ -392,6 +403,7 @@ fn log_inside_the_erased_tree_is_refused_before_anything_is_erased() {
 
 #[test]
 fn log_inside_the_erased_tree_is_refused_for_other_spellings() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 1);
     let spellings = [
@@ -411,6 +423,7 @@ fn log_inside_the_erased_tree_is_refused_for_other_spellings() {
 #[cfg(unix)]
 #[test]
 fn log_write_failure_stops_the_erase_with_exit_four() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 40);
     let log = dir.path().join("erase.log");
@@ -437,6 +450,7 @@ fn log_write_failure_stops_the_erase_with_exit_four() {
 #[cfg(unix)]
 #[test]
 fn a_log_without_room_for_its_start_stops_with_nothing_erased() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("erase.log");
     // the start record lists every path: five long names make it longer than 1024 bytes, while
@@ -459,6 +473,7 @@ fn a_log_without_room_for_its_start_stops_with_nothing_erased() {
 
 #[test]
 fn dry_run_does_not_write_the_log() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let log = dir.path().join("erase.log");
@@ -477,6 +492,7 @@ fn dry_run_does_not_write_the_log() {
 
 #[test]
 fn free_space_takes_a_log_that_a_dry_run_or_a_refusal_does_not_create() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("erase.log");
 
@@ -507,6 +523,7 @@ fn free_space_takes_a_log_that_a_dry_run_or_a_refusal_does_not_create() {
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn non_utf8_paths_stay_distinct_in_dry_run_and_log() {
+    crate::common::require_sudo!();
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;

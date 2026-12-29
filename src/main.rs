@@ -52,6 +52,10 @@ mod run;
 mod safety;
 mod snapshots;
 mod storage;
+#[cfg(all(test, unix))]
+#[allow(dead_code, reason = "some checks are only used by integration tests")]
+#[path = "../tests/common/privileges.rs"]
+mod test_privileges;
 mod ui;
 mod verify;
 mod wipe;

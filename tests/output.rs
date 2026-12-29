@@ -18,6 +18,7 @@ fn file_card(file: &str) -> String {
 
 #[test]
 fn a_dry_run_prints_the_card_on_stdout_and_says_that_nothing_was_erased() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let out = run(&["--dry-run", path_str(&file)], "");
@@ -40,6 +41,7 @@ fn a_dry_run_prints_the_card_on_stdout_and_says_that_nothing_was_erased() {
 
 #[test]
 fn yes_prints_the_card_on_stderr_then_erases() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let out = run(&["-y", path_str(&file)], "");
@@ -55,6 +57,7 @@ fn yes_prints_the_card_on_stderr_then_erases() {
 
 #[test]
 fn quiet_yes_prints_only_what_was_not_checked() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let out = run(&["-yq", "--read-back", path_str(&file)], "");
@@ -74,6 +77,7 @@ fn quiet_yes_prints_only_what_was_not_checked() {
 #[cfg(unix)]
 #[test]
 fn the_question_follows_the_card_and_names_the_action_and_size() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let out = common::terminal::answer(&[path_str(&file)], &["n\n"]);
@@ -92,6 +96,7 @@ fn the_question_follows_the_card_and_names_the_action_and_size() {
 #[cfg(unix)]
 #[test]
 fn a_question_mark_prints_the_details_and_asks_again() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let out = common::terminal::answer(&[path_str(&file)], &["?\n", "y\n"]);
@@ -116,6 +121,7 @@ fn a_question_mark_prints_the_details_and_asks_again() {
 
 #[test]
 fn verbose_adds_the_details_to_the_dry_run() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let out = run(&["-n", "-v", path_str(&file)], "");
@@ -134,6 +140,7 @@ fn verbose_adds_the_details_to_the_dry_run() {
 
 #[test]
 fn a_backup_erased_in_the_same_run_is_not_offered_as_a_copy() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "notes.txt");
     let backup = write_file(dir.path(), "notes.txt~");
@@ -159,6 +166,7 @@ fn a_backup_erased_in_the_same_run_is_not_offered_as_a_copy() {
 
 #[test]
 fn excluded_entries_are_a_fact_and_a_place_not_checked() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 2);
     let out = run(
@@ -179,6 +187,7 @@ fn excluded_entries_are_a_fact_and_a_place_not_checked() {
 
 #[test]
 fn a_tree_whose_every_entry_is_excluded_has_nothing_to_erase() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 1);
     let out = run(
@@ -205,6 +214,7 @@ fn a_tree_whose_every_entry_is_excluded_has_nothing_to_erase() {
 
 #[test]
 fn result_distinguishes_erased_and_excluded_targets() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let erased = write_file(dir.path(), "erase");
     let tree = make_tree(dir.path(), "tree", 1);
@@ -237,6 +247,7 @@ fn result_distinguishes_erased_and_excluded_targets() {
 
 #[test]
 fn a_tree_kept_by_exclude_still_counts_what_was_erased_in_it() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir(&tree).unwrap();
@@ -262,6 +273,7 @@ fn a_tree_kept_by_exclude_still_counts_what_was_erased_in_it() {
 #[cfg(unix)]
 #[test]
 fn incomplete_tree_does_not_get_a_success_footer() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 1);
     nix::unistd::mkfifo(&tree.join("pipe"), nix::sys::stat::Mode::S_IRUSR).unwrap();
@@ -286,6 +298,7 @@ fn incomplete_tree_does_not_get_a_success_footer() {
 
 #[test]
 fn json_and_log_have_no_headings_or_ansi() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let dry = run(&["--dry-run", "--json", path_str(&file)], "");
@@ -307,6 +320,7 @@ fn json_and_log_have_no_headings_or_ansi() {
 
 #[test]
 fn color_always_paints_a_pipe_in_every_mode_and_json_stays_plain() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "data");
     let file = path_str(&file);
@@ -337,6 +351,7 @@ fn color_always_paints_a_pipe_in_every_mode_and_json_stays_plain() {
 #[cfg(unix)]
 #[test]
 fn control_characters_in_names_are_escaped_in_human_output() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a\x1b[2Kb\nfake line");
     let out = run(&["--dry-run", path_str(&file)], "");

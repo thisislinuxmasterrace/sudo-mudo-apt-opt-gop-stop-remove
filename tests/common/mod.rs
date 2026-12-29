@@ -8,9 +8,25 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 #[cfg(unix)]
+pub mod privileges;
+#[cfg(unix)]
 pub mod terminal;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_mudo");
+
+// return from this test before creating fixtures. other tests in the same binary may need no sudo.
+macro_rules! require_sudo {
+    () => {
+        $crate::common::require_sudo!(sudo);
+    };
+    ($need:ident) => {
+        #[cfg(unix)]
+        if !$crate::common::privileges::$need() {
+            return;
+        }
+    };
+}
+pub(crate) use require_sudo;
 
 pub fn command() -> Command {
     let mut command = Command::new("sudo");

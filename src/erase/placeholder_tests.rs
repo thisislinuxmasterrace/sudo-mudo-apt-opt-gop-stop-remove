@@ -99,7 +99,7 @@ const ERASED: &str =
 #[cfg(unix)]
 #[test]
 fn a_hard_linked_file_with_no_local_data_loses_only_its_name_under_the_override() {
-    if !super::running_as_root() {
+    if !crate::test_privileges::running_as_root() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -128,7 +128,7 @@ fn a_hard_linked_file_with_no_local_data_loses_only_its_name_under_the_override(
 #[cfg(unix)]
 #[test]
 fn a_hard_linked_file_erased_under_the_override_says_so() {
-    if !super::running_as_root() {
+    if !crate::test_privileges::running_as_root() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();

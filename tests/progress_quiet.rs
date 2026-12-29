@@ -9,6 +9,7 @@ use common::*;
 /// in the unit tests of `progress/screen.rs` and `progress/render.rs`.
 #[test]
 fn piped_stderr_erase_has_no_progress_line_smoke() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_bytes(dir.path(), "big.bin", &vec![0x5A; 8 * 1024 * 1024]);
 
@@ -25,6 +26,7 @@ fn piped_stderr_erase_has_no_progress_line_smoke() {
 /// there is no card, and stderr keeps notes, warnings about copies left and what was not checked.
 #[test]
 fn quiet_erase_prints_only_notes_warnings_and_what_was_not_checked() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_bytes(dir.path(), "big.bin", &vec![0x5A; 8 * 1024 * 1024]);
 

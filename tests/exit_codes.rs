@@ -6,6 +6,7 @@ use common::*;
 
 #[test]
 fn one_invalid_path_aborts_whole_run() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let valid = write_file(dir.path(), "a.txt");
     let missing = dir.path().join("missing.txt");
@@ -18,6 +19,7 @@ fn one_invalid_path_aborts_whole_run() {
 
 #[test]
 fn missing_path_exits_with_one() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing.txt");
 
@@ -28,6 +30,7 @@ fn missing_path_exits_with_one() {
 
 #[test]
 fn directory_is_rejected() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
 
     let out = run(&["-f", path_str(dir.path())], "");
@@ -38,6 +41,7 @@ fn directory_is_rejected() {
 
 #[test]
 fn empty_path_is_an_argument_error() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -51,6 +55,7 @@ fn empty_path_is_an_argument_error() {
 
 #[test]
 fn no_paths_is_an_argument_error() {
+    crate::common::require_sudo!();
     let out = run(&[], "");
 
     assert_exit(&out, 2);
@@ -58,6 +63,7 @@ fn no_paths_is_an_argument_error() {
 
 #[test]
 fn wipe_free_is_replaced_by_the_free_space_mode() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -73,6 +79,7 @@ fn wipe_free_is_replaced_by_the_free_space_mode() {
 
 #[test]
 fn unknown_flag_is_an_argument_error() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -84,12 +91,14 @@ fn unknown_flag_is_an_argument_error() {
 
 #[test]
 fn help_and_version_exit_with_zero() {
+    crate::common::require_sudo!();
     assert_exit(&run(&["--help"], ""), 0);
     assert_exit(&run(&["--version"], ""), 0);
 }
 
 #[test]
 fn incomplete_or_wrong_command_rejects_help_and_version() {
+    crate::common::require_sudo!();
     for args in [
         vec!["--help"],
         vec!["apt", "--version"],
@@ -114,6 +123,7 @@ fn incomplete_or_wrong_command_rejects_help_and_version() {
 
 #[test]
 fn argument_errors_use_the_full_lowercase_usage() {
+    crate::common::require_sudo!();
     let out = run(&["--no-such-flag"], "");
     assert_exit(&out, 2);
     let text = String::from_utf8_lossy(&out.stderr);
@@ -131,6 +141,7 @@ fn argument_errors_use_the_full_lowercase_usage() {
 
 #[test]
 fn help_lists_examples_and_exit_codes() {
+    crate::common::require_sudo!();
     let out = run(&["--help"], "");
 
     let text = String::from_utf8_lossy(&out.stdout);
@@ -152,6 +163,7 @@ fn help_lists_examples_and_exit_codes() {
 #[cfg(not(windows))]
 #[test]
 fn windows_only_flags_are_rejected_elsewhere() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -173,6 +185,7 @@ fn windows_only_flags_are_rejected_elsewhere() {
 #[cfg(target_os = "linux")]
 #[test]
 fn file_in_unwritable_directory_exits_with_four() {
+    crate::common::require_sudo!(root);
     use std::fs;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};

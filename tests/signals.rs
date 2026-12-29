@@ -1,5 +1,6 @@
 // ctrl+c and sigterm during an erase (unix).
 // run in the vm only (tests erase files): cargo test --locked --test signals
+#[cfg(unix)]
 mod common;
 
 /// signal tests during an erase: the tests wait for the first pass line before they send anything, so
@@ -120,6 +121,7 @@ mod interrupt {
 
     #[test]
     fn sigint_keeps_partly_erased_file_under_its_name() {
+        crate::common::require_sudo!(root);
         let run = erase_and_interrupt(&[Signal::SIGINT]);
 
         assert_eq!(run.code, Some(4), "stderr:\n{}", run.stderr);
@@ -141,6 +143,7 @@ mod interrupt {
 
     #[test]
     fn sigterm_keeps_partly_erased_file_under_its_name() {
+        crate::common::require_sudo!(root);
         let run = erase_and_interrupt(&[Signal::SIGTERM]);
 
         assert_eq!(run.code, Some(4), "stderr:\n{}", run.stderr);
@@ -150,6 +153,7 @@ mod interrupt {
 
     #[test]
     fn sighup_keeps_partly_erased_file_under_its_name() {
+        crate::common::require_sudo!(root);
         let run = erase_and_interrupt(&[Signal::SIGHUP]);
 
         assert_eq!(run.code, Some(4), "stderr:\n{}", run.stderr);
@@ -161,6 +165,7 @@ mod interrupt {
 
     #[test]
     fn second_interrupt_stops_the_erase_without_success() {
+        crate::common::require_sudo!(root);
         // the second signal usually arrives before the write loop has seen the first one, and the process
         // exits with 130. under load the first signal is handled alone and the run ends with 4. both are
         // interrupts, so the test accepts either; the file is not erased in both cases.
@@ -194,6 +199,7 @@ mod interrupt {
 
     #[test]
     fn interrupt_inside_a_tree_keeps_the_tree_and_the_big_file() {
+        crate::common::require_sudo!(root);
         let dir = tempfile::tempdir().unwrap();
         let tree = dir.path().join("tree");
         fs::create_dir_all(tree.join("sub")).unwrap();

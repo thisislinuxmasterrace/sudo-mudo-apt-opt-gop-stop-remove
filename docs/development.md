@@ -41,15 +41,12 @@ cargo build --release   # target/release/mudo
 
 ## checks
 
-ci runs these same commands:
+formatting and lint checks do not run the erase tests.
 
 ```sh
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo --config "target.$(rustc -vV | sed -n 's/^host: //p').runner=['sudo','-n']" test --all-targets --locked
 ```
-
-the first two only read the code and are safe anywhere. the third runs the tests (see the warning at the top). the tool refuses to run without sudo, so the unix integration tests need real sudo: the `--config` part sets a cargo runner for your host target that starts every test binary through `sudo -n`. `-n` makes sudo fail instead of asking for a password, so run `sudo -v` first, or use a vm where sudo needs no password.
 
 the windows and macos code only compiles on those systems or with their targets. to check that it still builds from another os, add the targets once with `rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin`, then run the commands below. they compile the code; they do not run it.
 
@@ -60,11 +57,21 @@ cargo clippy --all-targets --target aarch64-apple-darwin -- -D warnings
 
 ## tests
 
-run the tests only in a throwaway container or vm. the unix integration tests use genuine sudo through the runner in [checks](#checks). some tests need unix or linux. the hard-link refusal applies only under root, so its tests need root. to check that an overwrite really happens in place, run the tests on an ext4 image, for example mounted through `fuse2fs`: a copy-on-write filesystem writes new data elsewhere, so it cannot prove an in-place overwrite.
+**use a disposable vm or container with no access to real data.** the tests erase files and mount filesystems. on unix, ci runs each test binary as root through `sudo -n`. use a vm with passwordless sudo or run `sudo -v` first.
+
+```sh
+cargo --config "target.$(rustc -vV | sed -n 's/^host: //p').runner=['sudo','-n','CI=1']" test --all-targets --locked
+```
+
+to test an overwrite in place, pick an ext4 directory on the disposable vm. for example, if `findmnt -T /var/tmp` reports ext4, insert `'TMPDIR=/var/tmp',` before `'CI=1'` above. a copy-on-write filesystem writes new data elsewhere.
 
 the tool asks its confirmation question only when stdin and stderr are both terminals. a test that answers the question therefore runs the binary on a pseudo-terminal: `tests/common/terminal.rs` (unix) types each answer once its question appears and returns what the terminal showed, the echo included.
 
 hosted windows ci runs the unit tests and the invocation tests, which check that a run without native sudo is refused. the positive cli integration tests need native sudo, which hosted runners lack: run them in a [windows vm](#windows-vm). no test erases a real block device: ci tests the device functions and the refusals only.
+
+### for packagers
+
+for a partial run in an isolated unix build environment without sudo, leave `CI` unset and run `cargo test --locked`. tests requiring sudo return early even if the build already runs as root. each affected test binary writes `skipped privileged tests` and a reason directly to stderr, even when cargo captures test output. cargo counts early returns as passes. other tests still run. any value of `CI` in the test process makes missing privileges a failure.
 
 ### fast linux vm checks
 
@@ -78,7 +85,7 @@ cargo nextest run --all-targets --locked --profile vm \
   --config "target.$host.runner=['sudo','-n','TMPDIR=/var/tmp','CI=1']"
 ```
 
-the runner sets the temp directory after sudo, so the tests run on ext4, and `CI=1` makes a test fail instead of skipping itself when a setup step such as a mount fails. the `vm` profile in `.config/nextest.toml` skips tests whose names contain `device` and starts the slowest tests first. each erased file costs an fsync, so large test trees that only need many objects use empty directories.
+the runner sets the temp directory after sudo, so the tests run on ext4, and `CI=1` makes a test fail instead of skipping itself when a setup step such as a mount fails. the `vm` profile in `.config/nextest.toml` skips tests whose names contain `device` and starts the slowest tests first.
 
 ### golden output
 
@@ -149,7 +156,7 @@ these run by hand or in a ci job, outside `cargo test`:
 | `npm/tests.mjs` | offline release archive, package and launcher checks (needs node, python 3, tar and unzip) | `node --test npm/tests.mjs` |
 | `tests/windows/locks.ps1` | locked-file scenarios on windows, including unicode paths, json logging, a holder that shares delete and read-only files (needs pwsh 7+ and native sudo; touches only a fresh temp directory) | `tests/windows/vm/run.sh`, the `windows locks` workflow when the runner has native sudo, or `pwsh -File tests/windows/locks.ps1 -Binary <path>` |
 | `tests/windows/fat32.ps1` | free-space wipe on disposable 128 mib and 5 gib fat32 virtual disks (administrator, vm only) | `tests/windows/vm/run.sh` |
-| `tests/windows/placeholders.ps1` | in-sync, pinned and dehydrated placeholders of a sync root registered for the test are refused and keep their bytes, and a plain file there is erased (administrator, vm only) | `tests/windows/vm/run.sh` |
+| `tests/windows/placeholders.ps1` | in-sync and pinned placeholders keep their bytes, the dehydrated placeholder stays offline and a plain file in the same sync root is erased (administrator, vm only) | `tests/windows/vm/run.sh` |
 | `tests/windows/bitlocker.ps1` | the json `facts.protection` of a file on a disposable 2 gib bitlocker virtual disk: off, used space only, suspended, converting and on (administrator, vm only; skipped where windows has no bitlocker) | `tests/windows/vm/run.sh` |
 | `tests/output_golden/macos.py capture\|check [--actual <path>] <binary> <corpus>` | exact macos pipe output through sudo, with and without `-q`, and the questions on a terminal | the macos ci job |
 | `tests/output_golden/windows.ps1` | exact windows pipe output through native sudo, with and without `-q` (vm only) | `tests/windows/vm/run.sh` |

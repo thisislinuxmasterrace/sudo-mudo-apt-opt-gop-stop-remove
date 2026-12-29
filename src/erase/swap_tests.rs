@@ -137,7 +137,7 @@ fn directory_swapped_for_a_symlink_is_not_entered() {
 
 #[test]
 fn hard_link_added_before_open_is_refused_without_overwriting() {
-    if !super::running_as_root() {
+    if !crate::test_privileges::running_as_root() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();

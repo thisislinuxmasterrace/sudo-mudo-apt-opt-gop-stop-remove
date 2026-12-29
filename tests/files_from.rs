@@ -8,6 +8,7 @@ use common::*;
 
 #[test]
 fn files_from_reads_one_path_per_line_and_adds_the_positional_ones() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let lists = tempfile::tempdir().unwrap();
     let spaced = write_file(dir.path(), "a b.txt");
@@ -33,6 +34,7 @@ fn files_from_reads_one_path_per_line_and_adds_the_positional_ones() {
 
 #[test]
 fn files_from_dash_reads_the_list_from_stdin() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -48,6 +50,7 @@ fn files_from_dash_reads_the_list_from_stdin() {
 
 #[test]
 fn null_separated_list_erases_each_path() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let lists = tempfile::tempdir().unwrap();
     let spaced = write_file(dir.path(), "a b.txt");
@@ -67,6 +70,7 @@ fn null_separated_list_erases_each_path() {
 
 #[test]
 fn crlf_list_erases_each_path_and_skips_blank_lines() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let lists = tempfile::tempdir().unwrap();
     let first = write_file(dir.path(), "a.txt");
@@ -87,6 +91,7 @@ fn crlf_list_erases_each_path_and_skips_blank_lines() {
 
 #[test]
 fn list_without_a_final_line_break_still_loses_a_trailing_cr() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let lists = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
@@ -107,6 +112,7 @@ fn list_without_a_final_line_break_still_loses_a_trailing_cr() {
 #[cfg(unix)]
 #[test]
 fn newline_list_selects_the_name_without_its_final_cr() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let lists = tempfile::tempdir().unwrap();
     let plain = write_file(dir.path(), "report");
@@ -144,6 +150,7 @@ fn newline_list_selects_the_name_without_its_final_cr() {
 #[cfg(unix)]
 #[test]
 fn null_separated_list_keeps_a_cr_at_the_end_of_a_name() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let lists = tempfile::tempdir().unwrap();
     let plain = write_file(dir.path(), "x.txt");
@@ -163,6 +170,7 @@ fn null_separated_list_keeps_a_cr_at_the_end_of_a_name() {
 
 #[test]
 fn empty_files_from_erases_nothing_and_exits_with_one() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let lists = tempfile::tempdir().unwrap();
     let keep = write_file(dir.path(), "keep.txt");
@@ -180,6 +188,7 @@ fn empty_files_from_erases_nothing_and_exits_with_one() {
 
 #[test]
 fn unreadable_files_from_is_an_error_before_anything_is_erased() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let keep = write_file(dir.path(), "keep.txt");
     let missing = dir.path().join("no-such-list.txt");
@@ -196,6 +205,7 @@ fn unreadable_files_from_is_an_error_before_anything_is_erased() {
 
 #[test]
 fn null_without_files_from_is_an_argument_error() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -207,6 +217,7 @@ fn null_without_files_from_is_an_argument_error() {
 
 #[test]
 fn files_from_with_free_space_is_an_argument_error() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
 
     let out = run(
@@ -221,6 +232,7 @@ fn files_from_with_free_space_is_an_argument_error() {
 #[cfg(unix)]
 #[test]
 fn null_separated_list_keeps_a_newline_inside_a_name() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let lists = tempfile::tempdir().unwrap();
     let odd = write_file(dir.path(), "x\ny.txt");
@@ -241,6 +253,7 @@ fn null_separated_list_keeps_a_newline_inside_a_name() {
 #[cfg(unix)]
 #[test]
 fn a_find_list_erases_the_entries_with_their_directory() {
+    crate::common::require_sudo!();
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("dir");
     fs::create_dir_all(dir.join("sub")).unwrap();
@@ -272,6 +285,7 @@ fn a_find_list_erases_the_entries_with_their_directory() {
 
 #[test]
 fn files_from_dash_without_force_is_an_argument_error() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -285,6 +299,7 @@ fn files_from_dash_without_force_is_an_argument_error() {
 #[cfg(unix)]
 #[test]
 fn a_find_list_keeps_explicit_targets_excluded_from_the_outer_walk() {
+    crate::common::require_sudo!();
     for reversed in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("dir");

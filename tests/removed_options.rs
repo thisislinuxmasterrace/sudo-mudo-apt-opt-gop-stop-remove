@@ -26,6 +26,7 @@ fn stdout(out: &Output) -> String {
 
 #[test]
 fn each_removed_option_is_a_usage_error_with_its_message() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let file = path_str(&file);
@@ -52,6 +53,7 @@ fn each_removed_option_is_a_usage_error_with_its_message() {
 
 #[test]
 fn a_removed_option_comes_before_missing_paths_and_other_usage_errors() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing");
     for (args, expected) in [
@@ -76,6 +78,7 @@ fn a_removed_option_comes_before_missing_paths_and_other_usage_errors() {
 
 #[test]
 fn after_the_end_of_the_options_a_removed_name_is_a_path() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let out = run_in(Some(dir.path()), &["-y", "--", "--zero"], "");
     assert_exit(&out, 1);
@@ -89,6 +92,7 @@ fn after_the_end_of_the_options_a_removed_name_is_a_path() {
 
 #[test]
 fn the_json_document_names_the_removed_option() {
+    crate::common::require_sudo!();
     for (flag, message, help) in [
         ("--passes", "--passes was removed in 0.5", Value::Null),
         ("--zero", "--zero was removed in 0.5", Value::Null),
@@ -122,6 +126,7 @@ fn the_json_document_names_the_removed_option() {
 
 #[test]
 fn n_is_the_dry_run_and_wins_over_y() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     for args in [
@@ -148,6 +153,7 @@ fn n_is_the_dry_run_and_wins_over_y() {
 
 #[test]
 fn a_missing_number_after_n_says_what_n_means_now() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     for args in [
@@ -191,6 +197,7 @@ fn a_missing_number_after_n_says_what_n_means_now() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_missing_number_after_n_beside_a_disk_says_what_n_means_now() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let out = run_in(Some(dir.path()), &["-n", "3", "/dev/null"], "");
     assert_exit(&out, 1);
@@ -211,6 +218,7 @@ fn a_missing_number_after_n_beside_a_disk_says_what_n_means_now() {
 
 #[test]
 fn a_number_after_n_in_free_space_says_what_n_means_now() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     // the number takes the place of the directory, which is then one argument too many.
     let out = run_in(
@@ -240,6 +248,7 @@ fn a_number_after_n_in_free_space_says_what_n_means_now() {
 
 #[test]
 fn the_old_compact_pass_count_is_a_usage_error() {
+    crate::common::require_sudo!();
     // `-n3` is `-n` and an unknown `-3`: nothing is looked at.
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
@@ -250,6 +259,7 @@ fn the_old_compact_pass_count_is_a_usage_error() {
 
 #[test]
 fn a_free_space_dry_run_with_y_writes_nothing() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let out = run(&["free-space", path_str(dir.path()), "-n", "-y"], "");
     assert_exit(&out, 0);
@@ -263,6 +273,7 @@ fn a_free_space_dry_run_with_y_writes_nothing() {
 
 #[test]
 fn y_yes_f_and_force_erase_without_the_question() {
+    crate::common::require_sudo!();
     for flag in ["-y", "--yes", "-f", "--force"] {
         let dir = tempfile::tempdir().unwrap();
         let file = write_file(dir.path(), "a.txt");
@@ -275,6 +286,7 @@ fn y_yes_f_and_force_erase_without_the_question() {
 
 #[test]
 fn read_back_checks_the_written_file() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let out = run(&["-y", "--read-back", path_str(&file)], "");
@@ -297,6 +309,7 @@ fn read_back_checks_the_written_file() {
 
 #[test]
 fn help_shows_the_new_names_and_hides_the_removed_ones() {
+    crate::common::require_sudo!();
     for flag in ["-h", "--help"] {
         let out = run(&[flag], "");
         assert_exit(&out, 0);
@@ -316,6 +329,7 @@ fn help_shows_the_new_names_and_hides_the_removed_ones() {
 
 #[test]
 fn the_messages_about_a_missing_terminal_name_y_and_n() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let out = run(&[path_str(&file)], "");

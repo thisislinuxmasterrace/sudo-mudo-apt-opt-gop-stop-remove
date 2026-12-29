@@ -8,6 +8,7 @@ use common::*;
 
 #[test]
 fn wipe_free_rejects_a_file() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -22,6 +23,7 @@ fn wipe_free_rejects_a_file() {
 
 #[test]
 fn free_space_takes_only_its_own_options() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let out = run(&["free-space", "--read-back", path_str(dir.path())], "");
     assert_exit(&out, 2);
@@ -49,6 +51,7 @@ fn free_space_takes_only_its_own_options() {
 
 #[test]
 fn a_mode_word_after_other_arguments_is_a_path() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "free-space");
     let out = run_in(Some(dir.path()), &["-n", "--", "free-space"], "");
@@ -70,6 +73,7 @@ fn a_mode_word_after_other_arguments_is_a_path() {
 
 #[test]
 fn vault_is_reserved() {
+    crate::common::require_sudo!();
     let out = run(&["vault", "create"], "");
     assert_exit(&out, 2);
     assert_eq!(
@@ -80,6 +84,7 @@ fn vault_is_reserved() {
 
 #[test]
 fn the_details_of_wipe_free_keep_the_refusals() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -97,6 +102,7 @@ fn the_details_of_wipe_free_keep_the_refusals() {
 
 #[test]
 fn wipe_free_dry_run_writes_nothing() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
 
     let out = run(&["free-space", path_str(dir.path()), "--dry-run"], "");
@@ -122,6 +128,7 @@ fn wipe_free_dry_run_writes_nothing() {
 #[cfg(unix)]
 #[test]
 fn wipe_free_dry_run_follows_a_link_to_a_directory() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("target");
     fs::create_dir(&target).unwrap();
@@ -143,6 +150,7 @@ fn wipe_free_dry_run_follows_a_link_to_a_directory() {
 #[cfg(unix)]
 #[test]
 fn wipe_free_declined_exits_with_three() {
+    crate::common::require_sudo!();
     use common::terminal::answer;
 
     let dir = tempfile::tempdir().unwrap();
@@ -182,6 +190,7 @@ fn wipe_free_declined_exits_with_three() {
 #[cfg(target_os = "linux")]
 #[test]
 fn wipe_free_refuses_a_memory_filesystem() {
+    crate::common::require_sudo!(root);
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 

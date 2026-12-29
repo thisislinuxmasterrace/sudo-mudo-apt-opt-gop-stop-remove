@@ -326,10 +326,7 @@ fn bind_mount_inside_a_tree_is_skipped_by_the_mount_table() {
         .status()
         .is_ok_and(|status| status.success());
     if !mounted {
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "could not set up the bind mount"
-        );
+        crate::test_privileges::skip("could not set up the bind mount");
         return;
     }
     let _mounted = Mounted(mount.clone());

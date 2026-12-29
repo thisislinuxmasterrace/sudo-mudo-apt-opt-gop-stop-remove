@@ -18,6 +18,7 @@ fn details(args: &[&str]) -> String {
 
 #[test]
 fn verbose_names_every_copy_with_its_command_and_erases_nothing() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "secret.txt");
     let backup = dir.path().join("secret.txt~");
@@ -42,6 +43,7 @@ fn verbose_names_every_copy_with_its_command_and_erases_nothing() {
 #[cfg(any(target_os = "macos", windows))]
 #[test]
 fn verbose_uses_the_platform_tools() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let text = details(&[path_str(&file)]);
@@ -62,6 +64,7 @@ fn verbose_uses_the_platform_tools() {
 
 #[test]
 fn a_tree_that_holds_its_repository_says_the_history_goes_with_it_once() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 3);
     fs::create_dir(tree.join(".git")).unwrap();
@@ -79,6 +82,7 @@ fn a_tree_that_holds_its_repository_says_the_history_goes_with_it_once() {
 
 #[test]
 fn a_repository_kept_by_exclude_is_not_erased_with_the_tree() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 1);
     fs::create_dir(tree.join(".git")).unwrap();
@@ -94,6 +98,7 @@ fn a_repository_kept_by_exclude_is_not_erased_with_the_tree() {
 #[cfg(unix)]
 #[test]
 fn a_link_is_not_its_target() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let target = write_file(dir.path(), "target");
     let link = dir.path().join("link");
@@ -118,6 +123,7 @@ fn a_link_is_not_its_target() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_file_in_memory_gets_the_swap_verdict() {
+    crate::common::require_sudo!(root);
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
@@ -178,6 +184,7 @@ fn a_file_in_memory_gets_the_swap_verdict() {
 
 #[test]
 fn wipe_free_with_n_and_v_describes_the_volume_and_writes_nothing() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     // a question would read this answer and start the fill.
     let out = run(&["free-space", "-n", "-v", path_str(dir.path())], "y\n");
@@ -208,6 +215,7 @@ fn wipe_free_with_n_and_v_describes_the_volume_and_writes_nothing() {
 
 #[test]
 fn wipe_free_with_n_v_and_y_still_writes_nothing() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let out = run(&["free-space", "-n", "-v", "-y", path_str(dir.path())], "");
     assert_exit(&out, 0);

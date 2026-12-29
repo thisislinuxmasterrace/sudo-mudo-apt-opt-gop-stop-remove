@@ -9,6 +9,7 @@ const NO_TERMINAL: &str = "error: cannot ask the question: stdin or stderr is no
 
 #[test]
 fn without_a_terminal_the_run_stops_before_looking_at_the_paths() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
     let missing = dir.path().join("missing.txt");
@@ -31,6 +32,7 @@ fn without_a_terminal_the_run_stops_before_looking_at_the_paths() {
 
 #[test]
 fn force_and_dry_run_need_no_terminal() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -55,6 +57,7 @@ mod on_a_terminal {
 
     #[test]
     fn accepted_prompt_erases_file() {
+        crate::common::require_sudo!();
         let dir = tempfile::tempdir().unwrap();
         let file = write_file(dir.path(), "a.txt");
 
@@ -69,6 +72,7 @@ mod on_a_terminal {
 
     #[test]
     fn declined_prompt_keeps_file() {
+        crate::common::require_sudo!();
         let dir = tempfile::tempdir().unwrap();
         let file = write_file(dir.path(), "a.txt");
 
@@ -86,6 +90,7 @@ mod on_a_terminal {
 
     #[test]
     fn empty_answer_keeps_file() {
+        crate::common::require_sudo!();
         let dir = tempfile::tempdir().unwrap();
         let file = write_file(dir.path(), "a.txt");
 
@@ -98,6 +103,7 @@ mod on_a_terminal {
 
     #[test]
     fn end_of_input_at_the_question_keeps_file() {
+        crate::common::require_sudo!();
         let dir = tempfile::tempdir().unwrap();
         let file = write_file(dir.path(), "a.txt");
 
@@ -146,6 +152,7 @@ mod on_a_terminal {
 
     #[test]
     fn a_signal_at_the_question_erases_nothing() {
+        crate::common::require_sudo!(root);
         for signal in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP] {
             let (out, kept) = signal_at_question(signal, "");
 
@@ -161,6 +168,7 @@ mod on_a_terminal {
 
     #[test]
     fn a_signal_before_the_answer_is_read_wins_over_yes() {
+        crate::common::require_sudo!(root);
         let (out, kept) = signal_at_question(Signal::SIGINT, "y\n");
 
         assert_exit(&out, 3);
@@ -174,6 +182,7 @@ mod on_a_terminal {
 
     #[test]
     fn a_terminal_on_stdin_alone_is_not_enough() {
+        crate::common::require_sudo!();
         let dir = tempfile::tempdir().unwrap();
         let file = write_file(dir.path(), "a.txt");
         let terminal = Terminal::new();

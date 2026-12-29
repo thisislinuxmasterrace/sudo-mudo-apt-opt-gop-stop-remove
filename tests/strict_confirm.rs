@@ -25,6 +25,7 @@ fn make_light_tree(root: &Path, name: &str, entries: usize) -> PathBuf {
 
 #[test]
 fn large_recursive_erase_needs_the_directory_name() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir(&tree).unwrap();
@@ -52,6 +53,7 @@ fn large_recursive_erase_needs_the_directory_name() {
 
 #[test]
 fn the_card_names_three_targets_and_the_details_list_them_all() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let files: Vec<_> = (0..23)
         .map(|index| write_file(dir.path(), &format!("f{index:02}.txt")))
@@ -88,6 +90,7 @@ fn the_card_names_three_targets_and_the_details_list_them_all() {
 
 #[test]
 fn one_thousand_objects_take_yes() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_light_tree(dir.path(), "tree", 999);
 
@@ -102,6 +105,7 @@ fn one_thousand_objects_take_yes() {
 
 #[test]
 fn one_thousand_one_objects_need_the_name() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_light_tree(dir.path(), "tree", 1000);
 
@@ -122,6 +126,7 @@ fn one_thousand_one_objects_need_the_name() {
 
 #[test]
 fn several_targets_are_confirmed_by_the_entry_count_of_the_whole_run() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     // each path is under the limit (602 and 501 entries), the run is over it (1103).
     let big = make_light_tree(dir.path(), "big", 601);
@@ -152,6 +157,7 @@ fn several_targets_are_confirmed_by_the_entry_count_of_the_whole_run() {
 
 #[test]
 fn the_size_limit_holds_for_a_file_without_r() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     // sparse: the size is counted, nothing is written before the question.
     let file = dir.path().join("disk.img");
@@ -186,6 +192,7 @@ fn the_size_limit_holds_for_a_file_without_r() {
 
 #[test]
 fn a_question_mark_at_the_typed_question_shows_the_details_and_asks_again() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_light_tree(dir.path(), "tree", 1000);
 
@@ -206,6 +213,7 @@ fn a_question_mark_at_the_typed_question_shows_the_details_and_asks_again() {
 
 #[test]
 fn small_recursive_erase_still_takes_yes() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");
     fs::create_dir(&tree).unwrap();

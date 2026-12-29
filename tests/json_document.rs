@@ -38,6 +38,7 @@ fn error_codes(document: &Value) -> Vec<String> {
 
 #[test]
 fn a_dry_run_describes_each_target_and_changes_nothing() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 2);
     let file = write_file(dir.path(), "a.txt");
@@ -89,6 +90,7 @@ fn a_dry_run_describes_each_target_and_changes_nothing() {
 
 #[test]
 fn a_real_run_adds_what_happened_to_each_target() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 2);
     write_file(&tree, "keep.txt");
@@ -130,6 +132,7 @@ fn a_real_run_adds_what_happened_to_each_target() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_refused_path_is_a_document_with_its_error_and_no_targets() {
+    crate::common::require_sudo!();
     let out = run(&["--dry-run", "--json", "/etc/passwd"], "");
 
     assert_exit(&out, 1);
@@ -158,6 +161,7 @@ fn a_refused_path_is_a_document_with_its_error_and_no_targets() {
 
 #[test]
 fn every_refused_path_is_listed() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing");
     let out = run(
@@ -178,6 +182,7 @@ fn every_refused_path_is_listed() {
 
 #[test]
 fn a_usage_error_is_a_document_before_the_mode_is_known() {
+    crate::common::require_sudo!();
     let out = run(&["--json", "--no-such-flag", "x"], "");
 
     assert_exit(&out, 2);
@@ -194,6 +199,7 @@ fn a_usage_error_is_a_document_before_the_mode_is_known() {
 
 #[test]
 fn wrong_words_and_a_question_without_a_terminal_are_documents_too() {
+    crate::common::require_sudo!();
     let words = Command::new("sudo")
         .args(["-n", BIN, "apt", "opt", "remove", "--json", "x"])
         .output()
@@ -236,6 +242,7 @@ fn without_sudo_the_refusal_is_a_document() {
 
 #[test]
 fn version_is_a_document_and_help_stays_text() {
+    crate::common::require_sudo!();
     let version = run(&["--json", "--version"], "");
     assert_exit(&version, 0);
     let document = parsed(&version);
@@ -251,6 +258,7 @@ fn version_is_a_document_and_help_stays_text() {
 #[cfg(unix)]
 #[test]
 fn a_declined_question_is_shown_on_the_terminal_and_the_document_follows() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -273,6 +281,7 @@ fn a_declined_question_is_shown_on_the_terminal_and_the_document_follows() {
 #[cfg(unix)]
 #[test]
 fn an_answered_question_erases_and_the_document_comes_after_the_work() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -289,6 +298,7 @@ fn an_answered_question_erases_and_the_document_comes_after_the_work() {
 #[cfg(unix)]
 #[test]
 fn an_entry_that_is_kept_makes_the_run_incomplete() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 1);
     let pipe = tree.join("pipe");
@@ -315,6 +325,7 @@ fn an_entry_that_is_kept_makes_the_run_incomplete() {
 #[cfg(unix)]
 #[test]
 fn a_log_that_cannot_be_written_is_an_error_of_the_document() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let tree = make_tree(dir.path(), "tree", 40);
     let log = dir.path().join("erase.log");
@@ -338,6 +349,7 @@ fn a_log_that_cannot_be_written_is_an_error_of_the_document() {
 #[cfg(unix)]
 #[test]
 fn a_log_that_cannot_take_the_first_target_stops_with_nothing_changed() {
+    crate::common::require_sudo!();
     use std::fs;
 
     let dir = tempfile::tempdir().unwrap();
@@ -373,6 +385,7 @@ fn a_log_that_cannot_take_the_first_target_stops_with_nothing_changed() {
 
 #[test]
 fn a_log_in_a_missing_directory_is_refused_without_the_os_error_number() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("a.txt");
     std::fs::write(&file, b"secret").unwrap();
@@ -396,6 +409,7 @@ fn a_log_in_a_missing_directory_is_refused_without_the_os_error_number() {
 
 #[test]
 fn the_free_space_dry_run_names_its_directory() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
 
     let out = run(
@@ -414,6 +428,7 @@ fn the_free_space_dry_run_names_its_directory() {
 
 #[test]
 fn a_free_space_refusal_has_its_code() {
+    crate::common::require_sudo!();
     let dir = tempfile::tempdir().unwrap();
     let file = write_file(dir.path(), "a.txt");
 
@@ -429,6 +444,7 @@ fn a_free_space_refusal_has_its_code() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_disk_path_gets_the_disk_mode_and_its_refusal_codes() {
+    crate::common::require_sudo!();
     let out = run(&["--dry-run", "--json", "/dev/null"], "");
 
     assert_exit(&out, 1);

@@ -91,6 +91,7 @@ fn repositories() -> Repositories {
 
 #[test]
 fn a_file_on_a_fetched_remote_is_seen_and_a_local_commit_is_not() {
+    crate::common::require_sudo!();
     let repos = repositories();
     let clone = &repos.clone;
     let root = path_str(clone);
@@ -136,6 +137,7 @@ fn a_file_on_a_fetched_remote_is_seen_and_a_local_commit_is_not() {
 
 #[test]
 fn a_file_only_in_the_index_is_staged_and_an_untracked_file_is_no_copy() {
+    crate::common::require_sudo!();
     let repos = repositories();
     let clone = &repos.clone;
     write_file(clone, "staged.txt");
@@ -165,6 +167,7 @@ fn a_file_only_in_the_index_is_staged_and_an_untracked_file_is_no_copy() {
 
 #[test]
 fn a_tree_counts_its_distinct_paths_in_the_index_or_the_history() {
+    crate::common::require_sudo!();
     let repos = repositories();
     let clone = &repos.clone;
     let conf = clone.join("conf");
@@ -201,6 +204,7 @@ fn a_tree_counts_its_distinct_paths_in_the_index_or_the_history() {
 
 #[test]
 fn the_work_tree_root_is_erased_with_its_history_unless_its_git_is_kept() {
+    crate::common::require_sudo!();
     let repos = repositories();
     let clone = &repos.clone;
     let root = path_str(clone);
@@ -231,6 +235,7 @@ fn the_work_tree_root_is_erased_with_its_history_unless_its_git_is_kept() {
 
 #[test]
 fn a_file_added_and_removed_on_a_merged_branch_is_in_the_history() {
+    crate::common::require_sudo!();
     let repos = repositories();
     let clone = &repos.clone;
     git(clone, &["checkout", "-q", "-b", "side"]);
@@ -263,6 +268,7 @@ fn a_file_added_and_removed_on_a_merged_branch_is_in_the_history() {
 
 #[test]
 fn an_amended_commit_and_an_older_stash_entry_are_in_the_history() {
+    crate::common::require_sudo!();
     let repos = repositories();
     let clone = &repos.clone;
     // committed, then taken out by an amend: only the reflog of main still reaches it.
@@ -295,6 +301,7 @@ fn an_amended_commit_and_an_older_stash_entry_are_in_the_history() {
 
 #[test]
 fn a_linked_work_tree_inside_the_tree_goes_with_its_repository() {
+    crate::common::require_sudo!();
     let repos = repositories();
     let clone = &repos.clone;
     fs::write(clone.join(".git/info/exclude"), b"wt\n").unwrap();
@@ -322,9 +329,7 @@ fn a_linked_work_tree_inside_the_tree_goes_with_its_repository() {
 
 #[test]
 fn a_repository_git_may_not_read_is_a_check_that_could_not_run() {
-    if !nix::unistd::geteuid().is_root() {
-        return;
-    }
+    crate::common::require_sudo!(root);
     let repos = repositories();
     let clone = &repos.clone;
     // git refuses a repository that another user owns; the document must not read as none found.
@@ -346,6 +351,7 @@ fn chown_tree(path: &Path, uid: u32) {
 
 #[test]
 fn a_file_reached_through_a_linked_directory_is_found_in_its_work_tree() {
+    crate::common::require_sudo!();
     let repos = repositories();
     let clone = &repos.clone;
     let link = clone.with_file_name("link");
@@ -361,6 +367,7 @@ fn a_file_reached_through_a_linked_directory_is_found_in_its_work_tree() {
 
 #[test]
 fn a_repository_inside_a_tree_goes_with_it() {
+    crate::common::require_sudo!();
     let (_dir, base) = real_tempdir();
     let project = base.join("projects/tool");
     fs::create_dir_all(&project).unwrap();
@@ -381,6 +388,7 @@ fn a_repository_inside_a_tree_goes_with_it() {
 
 #[test]
 fn a_shallow_clone_cannot_check_the_whole_history() {
+    crate::common::require_sudo!();
     let repos = repositories();
     let shallow = repos.clone.with_file_name("shallow");
     let url = format!("file://{}", path_str(&repos.remote));

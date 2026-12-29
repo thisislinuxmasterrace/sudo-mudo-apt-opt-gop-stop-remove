@@ -38,6 +38,7 @@ fn limited(args: &[&str], descriptors: u64) -> std::process::Output {
 
 #[test]
 fn deep_tree_with_small_stack_is_kept_instead_of_aborting() {
+    crate::common::require_sudo!(runner);
     let root = tempfile::tempdir().unwrap();
     let tree = root.path().join("tree");
     let mut deepest = tree.clone();
@@ -66,6 +67,7 @@ fn deep_tree_with_small_stack_is_kept_instead_of_aborting() {
 /// limit are still erased and only the deep part is kept.
 #[test]
 fn deep_tree_under_root_erases_the_entries_above_the_limit() {
+    crate::common::require_sudo!();
     let root = tempfile::tempdir().unwrap();
     let tree = root.path().join("tree");
     let mut deepest = tree.clone();
@@ -96,6 +98,7 @@ fn deep_tree_under_root_erases_the_entries_above_the_limit() {
 
 #[test]
 fn descriptor_exhaustion_preserves_deeper_contents() {
+    crate::common::require_sudo!(runner);
     let root = tempfile::tempdir().unwrap();
     let tree = root.path().join("tree");
     let mut deepest = tree.clone();

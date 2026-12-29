@@ -27,8 +27,23 @@ function Get-Protection([string]$File) {
 
 function Wait-Status([string]$Mount, [string[]]$Wanted) {
     $deadline = (Get-Date).AddMinutes(5)
+    $retried = $false
     while ((Get-Date) -lt $deadline) {
-        $status = [string](Get-BitLockerVolume -MountPoint $Mount).VolumeStatus
+        try {
+            $status = [string](Get-BitLockerVolume -MountPoint $Mount).VolumeStatus
+        } catch {
+            # the last protector can disappear during the query. require a fresh
+            # successful read of the final state even when that happens.
+            $message = "$($_.Exception.Message) $($_.ErrorDetails.Message)"
+            if ($Wanted -notcontains 'FullyDecrypted' -or
+                ($_.Exception.HResult -ne 0x80310008 -and $message -notmatch '\b0x80310008\b')) { throw }
+            if (-not $retried) {
+                Write-Host 'Get-BitLockerVolume returned 0x80310008 during decryption, checking again'
+                $retried = $true
+            }
+            Start-Sleep -Seconds 1
+            continue
+        }
         if ($Wanted -contains $status) { return $status }
         Start-Sleep -Seconds 1
     }
@@ -79,7 +94,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "manage-bde could not resume: $LASTEXITCODE" }
     Assert-Protection $file 'bitlocker_used_space_only'
 
-    Disable-BitLocker -MountPoint $mount | Out-Null
+    # request decryption separately so a status query never repeats the command.
+    $current = Get-Partition -DriveLetter $partition.DriveLetter
+    if ($current.DiskNumber -ne $disks[0].Number -or
+        $current.PartitionNumber -ne $partition.PartitionNumber) {
+        throw 'the test volume changed before decryption'
+    }
+    Write-Output 'requesting decryption of the test image'
+    & manage-bde.exe -off $mount | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "manage-bde could not start decryption: $LASTEXITCODE" }
+    Write-Output 'waiting for FullyDecrypted'
     Wait-Status $mount 'FullyDecrypted' | Out-Null
     Assert-Protection $file 'bitlocker_off'
 

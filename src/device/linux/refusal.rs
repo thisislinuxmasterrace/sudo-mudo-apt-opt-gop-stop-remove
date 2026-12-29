@@ -1,7 +1,5 @@
 //! the refusals of a linux device in the `error:`/`note:`/`help:` shape: what is in use, what the
-//! kernel reports about the medium, and the names that are not a disk or partition. each refusal
-//! that `--i-know-what-i-am-doing` lifts ends with the one bypass hint, except a mounted target,
-//! whose files or free space are what can be erased instead.
+//! kernel reports about the medium, and the names that are not a disk or partition.
 
 use std::path::Path;
 
@@ -50,10 +48,20 @@ fn what(target: &Target, problem: &Problem) -> Message {
         Problem::Untrusted(reason) => start.and_text(format!(
             " is not known to be a hard disk ({reason}; the reported type cannot be trusted)"
         )),
-        Problem::RemovableFlash(text) => start.and_text(format!(
-            " is a usb stick, memory card or other removable flash drive (queue/rotational is {})",
-            crate::ui::shown_str(text)
-        )),
+        Problem::RemovableFlash(text) => {
+            let drive = if target.partition {
+                start
+                    .and_text(" is a partition of ")
+                    .and_path(&Path::new("/dev").join(target.disk_name()))
+                    .and_text(",")
+            } else {
+                start.and_text(" is")
+            };
+            drive.and_text(format!(
+                " a usb stick, memory card or other removable flash drive (queue/rotational is {})",
+                crate::ui::shown_str(text)
+            ))
+        }
         Problem::NotRotational(text) => start.and_text(format!(
             " is not known to be a hard disk (queue/rotational is {})",
             crate::ui::shown_str(text)
@@ -61,8 +69,22 @@ fn what(target: &Target, problem: &Problem) -> Message {
     }
 }
 
-/// the refusal of `target` for `problem`.
-pub(super) fn problem(target: &Target, problem: &Problem) -> Error {
+/// a second reason to refuse the same flash drive must not suggest bypassing the first.
+pub(super) fn errors(target: &Target, problems: &[Problem]) -> impl Iterator<Item = Error> {
+    let removable_flash = problems
+        .iter()
+        .any(|problem| matches!(problem, Problem::RemovableFlash(_)));
+    problems.iter().map(move |reason| {
+        let error = problem(target, reason);
+        if removable_flash || error.help.is_some() {
+            error
+        } else {
+            error.with_help(Help::fix(Message::text(BYPASS)))
+        }
+    })
+}
+
+fn problem(target: &Target, problem: &Problem) -> Error {
     let error = Error::new(EXIT_STOPPED, what(target, problem));
     match problem {
         // the device itself is mounted: its files or its free space can be erased instead.
@@ -87,18 +109,16 @@ pub(super) fn problem(target: &Target, problem: &Problem) -> Error {
                 "zfs" => "; zpool status lists the devices of every pool".to_owned(),
                 _ => String::new(),
             };
-            error
-                .with_note(Message::text(format!(
-                    "a filesystem of several devices may use this one, and the mount table does not show all of them{lists}"
-                )))
-                .with_help(Help::fix(Message::text(BYPASS)))
+            error.with_note(Message::text(format!(
+                "a filesystem of several devices may use this one, and the mount table does not show all of them{lists}"
+            )))
         }
-        // no drive-level erase to point to, and an overwrite misses the spare blocks: what is left
-        // is the medium itself, so there is no bypass hint either.
         Problem::RemovableFlash(_) => error
-            .with_note(Message::text(
-                "an overwrite does not reach its spare blocks, and such drives rarely have an erase of their own",
-            ))
+            .with_note(Message::text(if target.partition {
+                "an overwrite does not reach its spare blocks. physical destruction and firmware erases affect the whole drive, including other partitions"
+            } else {
+                "an overwrite does not reach its spare blocks, and such drives rarely have an erase of their own"
+            }))
             .with_help(Help::fix(Message::text(
                 "if the data is sensitive, destroy the drive, and encrypt the next one before use",
             ))),
@@ -108,11 +128,8 @@ pub(super) fn problem(target: &Target, problem: &Problem) -> Error {
                 "an overwrite does not reach the spare blocks of a flash drive; the drive's own erase can, but it erases the whole drive, including other partitions"
             } else {
                 "an overwrite does not reach the spare blocks of a flash drive; the drive's own erase can"
-            }))
-            .with_help(Help::fix(Message::text(BYPASS))),
-        Problem::Mounted(..) | Problem::Swap(_) | Problem::Holder(..) => {
-            error.with_help(Help::fix(Message::text(BYPASS)))
-        }
+            })),
+        Problem::Mounted(..) | Problem::Swap(_) | Problem::Holder(..) => error,
     }
 }
 
@@ -148,6 +165,7 @@ pub(super) fn virtual_device(path: &Path) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use super::super::facts::{Facts, Rotational};
     use super::*;
     use crate::cli::NAME;
     use crate::ui::stream::{ColorChoice, Env, Output};
@@ -156,6 +174,12 @@ mod tests {
     fn lines(error: &Error) -> String {
         let output = Output::decide(ColorChoice::Never, &Env::default(), false, None);
         error.render(&output)
+    }
+
+    fn refusals(target: &Target, problems: &[Problem]) -> String {
+        errors(target, problems)
+            .map(|error| lines(&error))
+            .collect()
     }
 
     fn target(shown: &str, name: &str, partition: bool) -> Target {
@@ -180,14 +204,14 @@ mod tests {
         let part = target("/dev/sdb1", "sdb1", true);
         let mounted = Problem::Mounted("sdb1".to_owned(), PathBuf::from("/mnt/usb"));
         assert_eq!(
-            lines(&problem(&part, &mounted)),
+            refusals(&part, &[mounted]),
             format!(
                 "error: /dev/sdb1 is a partition of /dev/sdb, mounted at /mnt/usb\n  note: {PARTITION_NOTE}\n  help: erase its files, or its free space:\n    {NAME} free-space /mnt/usb\n"
             )
         );
         let disk = target("/dev/sdb", "sdb", false);
         let raw = Problem::Mounted("sdb".to_owned(), PathBuf::from("/mnt/raw"));
-        assert!(lines(&problem(&disk, &raw)).starts_with(
+        assert!(refusals(&disk, &[raw]).starts_with(
             "error: /dev/sdb is mounted at /mnt/raw\n  help: erase its files, or its free space:\n"
         ));
     }
@@ -209,9 +233,9 @@ mod tests {
                 "error: /dev/disk/by-id/ata-x is in use by dm-0\n",
             ),
         ];
-        for (problem_, first) in cases {
+        for (reason, first) in cases {
             assert_eq!(
-                lines(&problem(&disk, &problem_)),
+                refusals(&disk, &[reason]),
                 format!("{first}  help: {BYPASS}\n")
             );
         }
@@ -220,21 +244,21 @@ mod tests {
     #[test]
     fn the_medium_and_shared_filesystems_say_why_with_the_bypass() {
         let disk = target("/dev/sdb", "sdb", false);
-        let flash = lines(&problem(&disk, &Problem::NotRotational("0".to_owned())));
+        let flash = refusals(&disk, &[Problem::NotRotational("0".to_owned())]);
         assert_eq!(
             flash,
             format!(
                 "error: /dev/sdb is not known to be a hard disk (queue/rotational is 0)\n  note: an overwrite does not reach the spare blocks of a flash drive; the drive's own erase can\n  help: {BYPASS}\n"
             )
         );
-        let usb = lines(&problem(&disk, &Problem::Untrusted("usb transport")));
+        let usb = refusals(&disk, &[Problem::Untrusted("usb transport")]);
         assert!(usb.starts_with(
             "error: /dev/sdb is not known to be a hard disk (usb transport; the reported type cannot be trusted)\n"
         ));
-        let shared = lines(&problem(
+        let shared = refusals(
             &disk,
-            &Problem::MultiDeviceFs("btrfs".to_owned(), PathBuf::from("/home")),
-        ));
+            &[Problem::MultiDeviceFs("btrfs".to_owned(), "/home".into())],
+        );
         assert!(shared.starts_with(
             "error: /dev/sdb: btrfs is mounted at /home, and btrfs can span several devices\n  note: "
         ));
@@ -243,10 +267,10 @@ mod tests {
             "{shared}"
         );
         assert!(shared.ends_with(&format!("  help: {BYPASS}\n")));
-        let pool = lines(&problem(
+        let pool = refusals(
             &disk,
-            &Problem::MultiDeviceFs("zfs".to_owned(), PathBuf::from("/tank")),
-        ));
+            &[Problem::MultiDeviceFs("zfs".to_owned(), "/tank".into())],
+        );
         assert!(
             pool.contains("; zpool status lists the devices of every pool\n"),
             "{pool}"
@@ -257,16 +281,54 @@ mod tests {
     fn a_usb_stick_is_told_what_works_and_gets_no_bypass_hint() {
         let disk = target("/dev/sdc", "sdc", false);
         assert_eq!(
-            lines(&problem(&disk, &Problem::RemovableFlash("0".to_owned()))),
+            refusals(&disk, &[Problem::RemovableFlash("0".to_owned())]),
             "error: /dev/sdc is a usb stick, memory card or other removable flash drive (queue/rotational is 0)\n  note: an overwrite does not reach its spare blocks, and such drives rarely have an erase of their own\n  help: if the data is sensitive, destroy the drive, and encrypt the next one before use\n"
         );
+    }
+
+    #[test]
+    fn every_refusal_of_the_same_removable_drive_omits_the_bypass() {
+        let disk = target("/dev/sdb", "sdb", false);
+        let mut busy = Facts::fixture();
+        busy.mounts.push(("sdb1".to_owned(), "/mnt/usb".into()));
+        busy.swap.push("sdb2".to_owned());
+        busy.holders.push(("sdb3".to_owned(), "dm-0".to_owned()));
+        busy.multi_device_fs = Some(("btrfs".to_owned(), "/home".into()));
+        busy.rotational = Rotational::No;
+        busy.untrusted = Some("usb transport");
+        let text = refusals(&disk, &busy.problems());
+        assert!(!text.contains("--i-know-what-i-am-doing"), "{text}");
+        assert!(text.contains("/dev/sdb1 is mounted at /mnt/usb"));
+        assert!(text.contains("/dev/sdb2 is in use as swap"));
+        assert!(text.contains("/dev/sdb3 is in use by dm-0"));
+        assert!(text.contains("sudo btrfs filesystem show /home lists its devices"));
+        assert!(text.contains("destroy the drive"));
+
+        busy.untrusted = None;
+        assert!(refusals(&disk, &busy.problems()).contains(BYPASS));
+    }
+
+    #[test]
+    fn a_removable_partition_names_its_drive_and_warns_about_the_other_partitions() {
+        let part = target("/dev/sdb1", "sdb1", true);
+        let flash = Problem::RemovableFlash("0".to_owned());
+        let text = refusals(&part, std::slice::from_ref(&flash));
+        assert!(text.starts_with("error: /dev/sdb1 is a partition of /dev/sdb, a usb stick"));
+        assert!(text.contains("the whole drive, including other partitions"));
+        assert!(text.contains("destroy the drive"));
+        assert!(!text.contains("--i-know-what-i-am-doing"));
+
+        let mounted = Problem::Mounted("sdb1".to_owned(), "/mnt/usb".into());
+        let text = refusals(&part, &[flash, mounted]);
+        assert!(text.contains("free-space /mnt/usb"));
+        assert!(!text.contains("--i-know-what-i-am-doing"));
     }
 
     #[test]
     fn a_flash_partition_is_told_that_the_drives_own_erase_takes_the_whole_drive() {
         let part = target("/dev/sdb1", "sdb1", true);
         assert_eq!(
-            lines(&problem(&part, &Problem::NotRotational("0".to_owned()))),
+            refusals(&part, &[Problem::NotRotational("0".to_owned())]),
             format!(
                 "error: /dev/sdb1 is not known to be a hard disk (queue/rotational is 0)\n  note: an overwrite does not reach the spare blocks of a flash drive; the drive's own erase can, but it erases the whole drive, including other partitions\n  help: {BYPASS}\n"
             )

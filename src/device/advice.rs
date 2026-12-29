@@ -149,8 +149,7 @@ fn platform_way(platform: Platform) -> Option<(Vec<Span>, &'static [&'static str
             &["older macs: disk utility in macos recovery; external disks: disk utility"],
         )),
         // microsoft's own words on the reset: its erasure is for consumers, and an encrypted
-        // drive may ask for its bitlocker recovery key on the way. the reset erases only the drive
-        // windows runs from; another drive is zeroed by diskpart's clean all.
+        // drive may ask for its bitlocker recovery key. the reset can include other volumes.
         Platform::Windows => Some((
             menu(&[
                 "this pc: settings",
@@ -160,6 +159,7 @@ fn platform_way(platform: Platform) -> Option<(Vec<Span>, &'static [&'static str
                 "remove everything, with clean data",
             ]),
             &[
+                "check which drives the reset will erase before you confirm",
                 "keep the bitlocker recovery key at hand if the drive is encrypted",
                 "microsoft says this does not meet government and industry data erasure standards",
                 "a disk windows does not run from: diskpart, list disk, select disk <n>, clean all; it writes zeros over every sector",
@@ -329,6 +329,7 @@ mod tests {
         let windows = lines(Platform::Windows, &[], 0);
         assert!(text(&windows, true, false).contains(
             "  → this pc: settings › system › recovery › reset this pc › remove everything, with clean data\n\
+             \x20   check which drives the reset will erase before you confirm\n\
              \x20   keep the bitlocker recovery key at hand if the drive is encrypted\n\
              \x20   microsoft says this does not meet government and industry data erasure standards\n\
              \x20   a disk windows does not run from: diskpart, list disk, select disk <n>, clean all; it writes zeros over every sector\n\

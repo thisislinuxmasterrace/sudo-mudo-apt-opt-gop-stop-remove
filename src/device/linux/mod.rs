@@ -89,15 +89,14 @@ fn inspect_all(targets: &[Target], allow: bool) -> Result<Vec<Facts>, ExitCode> 
             return Err(unreadable(text));
         }
         let problems = facts.problems();
-        for problem in &problems {
-            if allow {
+        if allow {
+            for problem in &problems {
                 crate::ui::warning(&refusal::lifted(target, problem), true);
-            } else {
-                let error = refusal::problem(target, problem);
+            }
+        } else if !problems.is_empty() {
+            for error in refusal::errors(target, &problems) {
                 crate::ui::refusal(Code::Device, Some(&target.shown), &error);
             }
-        }
-        if !allow && !problems.is_empty() {
             refused = true;
             advised.extend(card::refusal_hints(target, &facts));
         }

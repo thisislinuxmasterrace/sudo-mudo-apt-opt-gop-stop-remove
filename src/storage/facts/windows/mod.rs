@@ -3,7 +3,7 @@ mod management;
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
@@ -49,27 +49,12 @@ pub(super) fn file_backed_at(path: &Path) -> Option<bool> {
 
 /// one job that reads the shadow copies and the bitlocker state of every volume under `paths` in one
 /// powershell process. a volume is claimed once however many targets it holds, and a volume already
-/// known or being read is left out. the handle is opened the way the erase opens it, so a placeholder
-/// or a junction above the target still finds the volume the erase will use; a target that cannot be
-/// opened falls back to its parent directory. a link is erased as a link, so its target's volume is
-/// not read.
+/// known or being read is left out. a reparse point itself is removed as a link or refused.
+/// an unreadable target cannot establish its volume from its parent.
 pub(super) fn detail_jobs(paths: &[PathBuf]) -> Vec<super::Job> {
     let mut claims = Vec::new();
     for path in paths {
-        if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            continue;
-        }
-        let parent = path.parent().map(|parent| {
-            if parent.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                parent
-            }
-        });
-        let guid = open_handle(path)
-            .and_then(|file| guid_of(&file))
-            .or_else(|| open_handle(parent?).and_then(|file| guid_of(&file)));
-        if let Some(guid) = guid
+        if let Some(guid) = detail_guid(path)
             && let Some(claim) = CACHE.claim_details(guid.clone())
         {
             claims.push((guid, claim));
@@ -84,6 +69,14 @@ pub(super) fn detail_jobs(paths: &[PathBuf]) -> Vec<super::Job> {
             claim.fill(details);
         }
     })]
+}
+
+fn detail_guid(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return None;
+    }
+    guid_of(&open_handle(path)?)
 }
 
 /// an attribute-only handle that recalls nothing and stops at placeholders and reparse points.
@@ -109,6 +102,10 @@ fn open_handle(path: &Path) -> Option<File> {
 }
 
 fn guid_of(file: &File) -> Option<String> {
+    // a reparse point can replace the entry after the path check.
+    if file.metadata().ok()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return None;
+    }
     volume_guid(&windows::volume_path_of(file).ok()?)
 }
 

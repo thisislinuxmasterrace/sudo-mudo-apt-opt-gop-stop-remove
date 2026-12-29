@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use super::not_checked::{CouldNotCheck, Found};
-use super::target::{TargetFacts, TargetKind};
+use super::target::{Os, TargetFacts, TargetKind};
 use crate::copies::git::Remote;
 use crate::copies::sync::Provider;
 use crate::preview::Summary;
@@ -262,6 +262,42 @@ impl KnownCopies {
         }
     }
 
+    /// the walk still saw the placeholder flags. the snapshot count stays unknown without
+    /// opening the entry or borrowing its parent's volume.
+    fn unprobed(summary: &Summary, volume_details: bool) -> Self {
+        let mut known = Self::default();
+        known.could_not(CouldNotCheck::PathCopies);
+        known.add_placeholders(summary);
+        if volume_details {
+            known.could_not(CouldNotCheck::ShadowCopies);
+        }
+        known
+    }
+
+    fn add_placeholders(&mut self, summary: &Summary) {
+        if summary.placeholders > 0 {
+            self.copies.push(KnownCopy::Cloud {
+                count: summary.placeholders,
+                state: match crate::storage::placeholder_kind() {
+                    PlaceholderKind::NoLocalData => CloudState::NoLocalData,
+                    PlaceholderKind::MayRecall => CloudState::MayRecall,
+                },
+            });
+        }
+        if summary.refused_placeholders > 0 {
+            self.copies.push(KnownCopy::Cloud {
+                count: summary.refused_placeholders,
+                state: CloudState::Refused,
+            });
+        }
+        #[cfg(windows)]
+        self.placeholder_check(crate::platform::windows::expose_placeholders());
+        #[cfg(target_os = "macos")]
+        {
+            self.ran.placeholders = true;
+        }
+    }
+
     #[cfg(any(windows, test))]
     fn placeholder_check(&mut self, visible: bool) {
         self.ran.placeholders = visible;
@@ -292,10 +328,20 @@ impl Pass {
         summary: &Summary,
     ) -> KnownCopies {
         let kind = facts.kind;
-        let mut known = KnownCopies::default();
-        if !matches!(kind, TargetKind::File | TargetKind::Dir) {
-            return known;
+        if facts.volume.os == Os::Windows
+            && kind != TargetKind::Link
+            && (kind == TargetKind::Other || !can_probe(path, summary))
+        {
+            #[cfg(windows)]
+            let details = crate::storage::facts::volume_details();
+            #[cfg(not(windows))]
+            let details = false;
+            return KnownCopies::unprobed(summary, details);
         }
+        if !matches!(kind, TargetKind::File | TargetKind::Dir) {
+            return KnownCopies::default();
+        }
+        let mut known = KnownCopies::default();
         let target = absolute(path);
         let dir = if kind == TargetKind::Dir {
             Some(target.as_path())
@@ -333,27 +379,7 @@ impl Pass {
             known.open_in_editor = files.locks;
             known.ran.editor_backups = true;
         }
-        if summary.placeholders > 0 {
-            known.copies.push(KnownCopy::Cloud {
-                count: summary.placeholders,
-                state: match crate::storage::placeholder_kind() {
-                    PlaceholderKind::NoLocalData => CloudState::NoLocalData,
-                    PlaceholderKind::MayRecall => CloudState::MayRecall,
-                },
-            });
-        }
-        if summary.refused_placeholders > 0 {
-            known.copies.push(KnownCopy::Cloud {
-                count: summary.refused_placeholders,
-                state: CloudState::Refused,
-            });
-        }
-        #[cfg(windows)]
-        known.placeholder_check(crate::platform::windows::expose_placeholders());
-        #[cfg(target_os = "macos")]
-        {
-            known.ran.placeholders = true;
-        }
+        known.add_placeholders(summary);
         if summary.shared > 0 {
             known.copies.push(KnownCopy::SharedBlocks {
                 count: summary.shared,
@@ -366,6 +392,18 @@ impl Pass {
         snapshots::add(path, facts, &mut known);
         known
     }
+}
+
+/// a refused reparse point keeps its file or directory kind in the report. if the refusal was
+/// inside a directory, the walk counted at least that directory.
+fn can_probe(path: &Path, summary: &Summary) -> bool {
+    if summary.other > 0 && summary.objects() == 0 {
+        return false;
+    }
+    // the entry can have changed since the walk. stop at the final component again.
+    std::fs::symlink_metadata(path).is_ok_and(|meta| {
+        !meta.file_type().is_symlink() && !crate::entry::is_unsupported_reparse(&meta)
+    })
 }
 
 /// the sync folder above the target, and the syncthing folders inside a tree.

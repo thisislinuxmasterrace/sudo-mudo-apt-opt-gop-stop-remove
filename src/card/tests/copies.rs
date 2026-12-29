@@ -1,6 +1,94 @@
-//! the copies block when git could not check, and the editor backups that this run erases too.
+//! incomplete copy checks and the editor backups that this run erases too.
 
 use super::*;
+
+fn windows_check<'a>(path: &'a Path, summary: &'a Summary, kind: TargetKind) -> Card<'a> {
+    let facts = TargetFacts {
+        kind,
+        link: None,
+        volume: TargetVolume::unread(Os::Windows),
+    };
+    let copies = known_copies::Pass::default().find(path, &facts, summary);
+    card(vec![target(path, summary, kind, facts.volume, copies)]).for_check()
+}
+
+#[test]
+fn a_missing_windows_directory_does_not_restore_backups_from_the_walk() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("gone");
+    let summary = Summary {
+        dirs: 1,
+        files: 2,
+        backups: vec![path.join("notes~")],
+        ..Summary::default()
+    };
+    let card = windows_check(&path, &summary, TargetKind::Dir);
+    let target = &card.targets[0];
+    assert!(target.copies.copies.is_empty());
+    assert!(!target.copies.ran.editor_backups);
+    let gaps = target.report.could_not_check_codes();
+    assert!(gaps.contains(&"path_copies"));
+    let gap = Ending::NotFullyChecked(vec![
+        "git, editor backups and sync folders (path could not be checked)".to_owned(),
+    ]);
+    for kind in ["git", "editor_backup", "sync"] {
+        assert_eq!(card.check(&[kind]).ending(), gap);
+    }
+    assert_eq!(card.check(&["git", "sync"]).ending(), gap);
+    assert_eq!(card.check(&["shared_blocks"]).ending(), Ending::NoneFound);
+}
+
+#[test]
+fn a_refused_windows_placeholder_counts_even_when_path_checks_were_skipped() {
+    let summary = Summary {
+        other: 1,
+        refused_placeholders: 1,
+        ..Summary::default()
+    };
+    let card = windows_check(Path::new("notes"), &summary, TargetKind::File);
+    assert!(matches!(
+        card.check(&["git"]).ending(),
+        Ending::NotFullyChecked(_)
+    ));
+    assert_eq!(card.check(&["git", "cloud"]).ending(), Ending::Found(1));
+}
+
+#[test]
+fn path_checks_do_not_change_the_cloud_or_snapshot_results() {
+    let summary = Summary {
+        other: 1,
+        ..Summary::default()
+    };
+    let check = |could_not_check| {
+        card(vec![target(
+            Path::new("notes"),
+            &summary,
+            TargetKind::File,
+            TargetVolume::unread(Os::Windows),
+            KnownCopies {
+                could_not_check,
+                ..KnownCopies::default()
+            },
+        )])
+        .for_check()
+    };
+    let path_only = check(vec![CouldNotCheck::PathCopies]);
+    let all = check(vec![
+        CouldNotCheck::PathCopies,
+        CouldNotCheck::Cloud,
+        CouldNotCheck::ShadowCopies,
+    ]);
+    for (kind, gap) in [
+        ("cloud", CouldNotCheck::Cloud),
+        ("snapshots", CouldNotCheck::ShadowCopies),
+    ] {
+        assert_eq!(path_only.check(&[kind]).ending(), Ending::NoneFound);
+        assert_eq!(
+            all.check(&[kind]).ending(),
+            Ending::NotFullyChecked(vec![gap.text().to_owned()])
+        );
+    }
+}
 
 #[test]
 fn a_failed_placeholder_probe_only_affects_checks_for_cloud_copies() {

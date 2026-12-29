@@ -118,6 +118,27 @@ fn native_offline_attribute_is_observed_without_reading_file_contents() {
 }
 
 #[test]
+fn detail_guids_require_a_named_entry_and_an_ordinary_open_handle() {
+    let temp = tempfile::tempdir().unwrap();
+    let guid = detail_guid(temp.path()).unwrap();
+    let path = temp.path().join("regular");
+    std::fs::write(&path, b"test").unwrap();
+    assert_eq!(detail_guid(&path), Some(guid));
+    assert_eq!(detail_guid(&temp.path().join("missing")), None);
+
+    for (name, directory) in [("file", false), ("directory", true)] {
+        let path = temp.path().join(name);
+        let Some(_fixture) = crate::entry::ReparseFixture::new(&path, directory).unwrap() else {
+            return;
+        };
+        assert_eq!(detail_guid(&path), None);
+        // a reparse point can replace an ordinary entry between the path check and the open.
+        let handle = open_handle(&path).unwrap();
+        assert_eq!(guid_of(&handle), None);
+    }
+}
+
+#[test]
 fn native_queries_use_the_temporary_files_volume() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("query");
@@ -132,9 +153,8 @@ fn native_queries_use_the_temporary_files_volume() {
     assert_eq!(facts.solid_state, disk.solid_state);
     assert_eq!(file_backed_at(&file), Some(disk.file_backed));
     assert_eq!(volume_at(&file), Some(facts.clone()));
-    // a volume whose details are known starts no job, also for a missing target that falls back to
-    // its directory; every read after the first came from the cache, so each tier ran once.
-    assert!(detail_jobs(&[dir.path().join("missing"), file]).is_empty());
+    // a volume whose details are known starts no job. each tier ran once.
+    assert!(detail_jobs(&[file]).is_empty());
     assert_eq!(CACHE.probes(&guid), (1, 1));
     println!("{facts:?}");
 }

@@ -379,6 +379,7 @@ a `CloudStorage` or `Mobile Documents` folder counts only inside a folder named 
 | `git` | `git (timed out)` | git ran out of its time or printed more than its limits |
 | `git_unavailable` | `git (no answer)` | a work tree is there, but git is missing or failed, or the invoking user may not read its repository |
 | `git_history_shallow` | `git history (shallow clone)` | a shallow clone, whose older history is not there to look in |
+| `path_copies` | `git, editor backups and sync folders (path could not be checked)` | windows could not read the target metadata or the target is a reparse point that mudo cannot safely follow |
 | `cloud` | `cloud placeholders (windows may hide their attributes)` | windows could not make the attributes visible. file erasure stops before writing |
 | `shared_blocks` | `shared blocks (could not read)` | the block map of some files on xfs or ocfs2 could not be read |
 

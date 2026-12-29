@@ -7,7 +7,7 @@ use super::target::Os;
 use super::verdict::TargetVerdict;
 use crate::ui::count;
 
-/// a check that ran and gave no answer. these come first in the line: the run meant to look there.
+/// a check that could not run or gave no answer. these come first in the line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CouldNotCheck {
     #[cfg_attr(
@@ -30,6 +30,8 @@ pub(crate) enum CouldNotCheck {
         allow(dead_code, reason = "counted on linux only")
     )]
     ZfsSnapshots,
+    /// windows could not establish that the target was safe to probe by path.
+    PathCopies,
     /// git did not answer in time, or its answer was over the limits.
     Git,
     /// a work tree is there, but git is missing, failed or may not read its repository as the
@@ -55,6 +57,7 @@ impl CouldNotCheck {
             Self::ShadowCopies => "shadow_copies",
             Self::BtrfsSnapshots => "btrfs_snapshots",
             Self::ZfsSnapshots => "zfs_snapshots",
+            Self::PathCopies => "path_copies",
             Self::Git => "git",
             Self::GitUnavailable => "git_unavailable",
             Self::GitHistoryShallow => "git_history_shallow",
@@ -69,6 +72,7 @@ impl CouldNotCheck {
             Self::ShadowCopies => "shadow copies (could not count)",
             Self::BtrfsSnapshots => "btrfs snapshots (could not count)",
             Self::ZfsSnapshots => "zfs snapshots (could not count)",
+            Self::PathCopies => "git, editor backups and sync folders (path could not be checked)",
             Self::Git => "git (timed out)",
             Self::GitUnavailable => "git (no answer)",
             Self::GitHistoryShallow => "git history (shallow clone)",
@@ -88,7 +92,7 @@ pub(crate) enum NotChecked {
     OtherFilesystems(u64),
     /// a git repository was found: clones and forks elsewhere keep their own history.
     GitClonesAndForks,
-    /// a sync folder was found: the account's other devices keep their own copies.
+    /// a sync folder was found. other devices may keep copies or receive the deletion.
     SyncOtherDevices,
     /// the overwrite may reach the current blocks, so the older versions in free space are what
     /// is left.

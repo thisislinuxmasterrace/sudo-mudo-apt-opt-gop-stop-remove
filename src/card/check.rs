@@ -36,7 +36,11 @@ impl<'a> Card<'a> {
     pub(crate) fn for_check(mut self) -> Self {
         for target in &mut self.targets {
             target.erased_here.clear();
-            if target.kind() == TargetKind::Dir {
+            let gaps = &target.report.could_not_check;
+            if target.kind() == TargetKind::Dir
+                && target.summary.dirs > 0
+                && !gaps.contains(&CouldNotCheck::PathCopies)
+            {
                 // the walk meets entries in the order the filesystem lists them.
                 let mut backups: Vec<_> = target
                     .summary
@@ -89,18 +93,19 @@ impl Check<'_, '_> {
         let mut unreadable = 0;
         for target in &self.card.targets {
             for item in &target.report.could_not_check {
-                let kind = match item {
+                let kinds: &[&str] = match item {
+                    CouldNotCheck::PathCopies => &["git", "editor_backup", "sync"],
                     CouldNotCheck::Git
                     | CouldNotCheck::GitUnavailable
-                    | CouldNotCheck::GitHistoryShallow => "git",
+                    | CouldNotCheck::GitHistoryShallow => &["git"],
                     CouldNotCheck::LocalSnapshots
                     | CouldNotCheck::ShadowCopies
                     | CouldNotCheck::BtrfsSnapshots
-                    | CouldNotCheck::ZfsSnapshots => "snapshots",
-                    CouldNotCheck::SharedBlocks => "shared_blocks",
-                    CouldNotCheck::Cloud => "cloud",
+                    | CouldNotCheck::ZfsSnapshots => &["snapshots"],
+                    CouldNotCheck::SharedBlocks => &["shared_blocks"],
+                    CouldNotCheck::Cloud => &["cloud"],
                 };
-                if self.fail_on.contains(&kind) && !could.contains(item) {
+                if kinds.iter().any(|kind| self.fail_on.contains(kind)) && !could.contains(item) {
                     could.push(*item);
                 }
             }

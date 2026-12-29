@@ -6,6 +6,9 @@ use std::path::Path;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(all(test, windows))]
+pub(crate) use tests::Fixture as ReparseFixture;
+
 /// windows uses file attributes from a handle opened without recalling offline data.
 pub(crate) fn counted_metadata(path: &Path) -> std::io::Result<Metadata> {
     let meta = std::fs::symlink_metadata(path)?;

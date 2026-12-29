@@ -1,6 +1,8 @@
 use super::*;
 use crate::preview::NestedRepository;
 
+mod reparse;
+
 #[test]
 fn hidden_placeholder_attributes_never_count_as_a_successful_check() {
     let mut known = KnownCopies::default();

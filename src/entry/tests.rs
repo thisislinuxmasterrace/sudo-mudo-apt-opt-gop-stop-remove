@@ -11,7 +11,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
-use crate::assessment::target::{self, Os, TargetVolume};
+use crate::assessment::target::{self, Os, TargetKind, TargetVolume};
+use crate::card::{Card, Ending};
 use crate::{erase, preview};
 
 const SET_REPARSE: u32 = 0x0009_00a4;
@@ -36,7 +37,7 @@ impl ReparseBuffer {
     }
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     file: File,
     path: PathBuf,
     permissions: fs::Permissions,
@@ -67,7 +68,7 @@ fn control(file: &File, code: u32) -> io::Result<()> {
 }
 
 impl Fixture {
-    fn new(path: &Path, directory: bool) -> io::Result<Option<Self>> {
+    pub(crate) fn new(path: &Path, directory: bool) -> io::Result<Option<Self>> {
         if directory {
             fs::create_dir(path)?;
         } else {
@@ -175,6 +176,72 @@ fn unsupported_reparse_points_are_refused_without_mutation() {
     dir_fixture.cleanup().unwrap();
     file_fixture.cleanup().unwrap();
     assert_eq!(fs::read(file).unwrap(), b"preserve contents");
+}
+
+#[test]
+fn named_reparse_points_keep_their_kind_without_copy_or_volume_probes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Dropbox");
+    fs::create_dir_all(root.join(".git")).unwrap();
+    let paths = [root.join("file"), root.join("directory")];
+    fs::write(root.join("file~"), b"backup").unwrap();
+    let Some(_file) = Fixture::new(&paths[0], false).unwrap() else {
+        return;
+    };
+    let Some(_directory) = Fixture::new(&paths[1], true).unwrap() else {
+        return;
+    };
+    let parts = preview::summarize_for_check(&paths, &[]);
+    let card = Card::build(&paths, &parts, &[], false).for_check();
+    assert!(matches!(
+        card.check(&["git", "editor_backup", "sync"]).ending(),
+        Ending::NotFullyChecked(_)
+    ));
+    for (target, kind) in card.targets.iter().zip([TargetKind::File, TargetKind::Dir]) {
+        assert_eq!(target.report.facts.kind, kind);
+        assert_eq!(
+            target.report.facts.volume,
+            TargetVolume::unread(Os::Windows)
+        );
+        assert_eq!(target.report.key, Default::default());
+        assert_eq!(target.summary.other, 1);
+        assert!(target.summary.incomplete());
+        assert!(target.copies.copies.is_empty());
+        let gaps = target.report.could_not_check_codes();
+        assert!(gaps.contains(&"path_copies"));
+        let ran = target.copies.ran;
+        assert!(!ran.git && !ran.sync && !ran.editor_backups);
+        // the entry can become a reparse point after the walk.
+        let stale = preview::Summary::default();
+        let mut pass = crate::assessment::known_copies::Pass::default();
+        assert_eq!(
+            pass.find(target.path, &target.report.facts, &stale),
+            target.copies
+        );
+    }
+}
+
+#[test]
+fn a_reparse_point_in_place_of_a_walked_directory_hides_its_old_backups() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = [temp.path().join("tree")];
+    let dir = &paths[0];
+    fs::create_dir(dir).unwrap();
+    fs::write(dir.join("notes"), b"notes").unwrap();
+    fs::write(dir.join("notes~"), b"backup").unwrap();
+    let parts = preview::summarize_for_check(&paths, &[]);
+    assert_eq!(parts[0].backups, [dir.join("notes~")]);
+    fs::rename(dir, temp.path().join("before")).unwrap();
+    let Some(_replacement) = Fixture::new(dir, true).unwrap() else {
+        return;
+    };
+    let card = Card::build(&paths, &parts, &[], false).for_check();
+    assert!(card.targets[0].copies.copies.is_empty());
+    assert!(!card.targets[0].copies.ran.editor_backups);
+    assert!(matches!(
+        card.check(&["editor_backup"]).ending(),
+        Ending::NotFullyChecked(_)
+    ));
 }
 
 #[test]

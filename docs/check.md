@@ -135,6 +135,7 @@ a check gives no full answer, and the result is 6, when:
 - git is missing, timed out, printed too much or could not read the repository. this counts only when `git` is in `--fail-on`.
 - the repository is a shallow clone, so its older history is missing. this also counts only with `git`.
 - some entries could not be read. this counts whatever `--fail-on` names, since an unreadable entry may hide a copy of any kind.
+- windows could not inspect the target path safely. `path_copies` counts when you select `git`, `editor_backup` or `sync`.
 - windows could not show cloud placeholder attributes. this counts only when `cloud` is in `--fail-on`.
 - a snapshot tool failed or gave no answer. this counts only when `snapshots` is in `--fail-on`.
 - the block map of some files could not be read. this counts only when `shared_blocks` is in `--fail-on`.

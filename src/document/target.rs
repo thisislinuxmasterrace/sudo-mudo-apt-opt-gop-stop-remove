@@ -195,7 +195,9 @@ impl RunResult {
             Some((matched, mismatched)) => {
                 out.push('{');
                 push_counts(out, &[("match", matched), ("mismatch", mismatched)]);
-                out.push_str(if crate::verify::DROPS_CACHE {
+                let requested =
+                    crate::verify::REQUESTS_CACHE_DROP && (matched > 0 || mismatched > 0);
+                out.push_str(if requested {
                     ",\"cache_dropped\":true}"
                 } else {
                     ",\"cache_dropped\":false}"

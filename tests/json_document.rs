@@ -36,6 +36,24 @@ fn error_codes(document: &Value) -> Vec<String> {
         .collect()
 }
 
+#[cfg(unix)]
+#[test]
+fn removing_only_a_symlink_makes_no_cache_request() {
+    crate::common::require_sudo!();
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_file(dir.path(), "kept");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let out = run(&["-y", "--read-back", "--json", path_str(&link)], "");
+    assert_exit(&out, 0);
+    assert_eq!(
+        parsed(&out)["targets"][0]["result"]["read_back"],
+        json!({"match": 0, "mismatch": 0, "cache_dropped": false})
+    );
+    assert!(link.symlink_metadata().is_err());
+    assert_eq!(std::fs::read(file).unwrap(), b"sensitive data");
+}
+
 #[test]
 fn a_dry_run_describes_each_target_and_changes_nothing() {
     crate::common::require_sudo!();

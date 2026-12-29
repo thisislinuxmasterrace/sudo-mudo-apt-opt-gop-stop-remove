@@ -310,7 +310,7 @@ fn conclude(card: &Card<'_>, outcome: &Outcome, elapsed: Duration, cli: &Cli) ->
                 if cli.read_back && outcome.tally.erased > 0 {
                     lines.push(summary::read_back(
                         outcome.tally.erased,
-                        crate::verify::DROPS_CACHE,
+                        crate::verify::REQUESTS_CACHE_DROP,
                     ));
                 }
                 print_lines(Stream::Stderr, &lines);

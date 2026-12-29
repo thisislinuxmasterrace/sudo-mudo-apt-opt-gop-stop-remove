@@ -1,7 +1,7 @@
 name: release
 
 # builds the release archives. runs on a `v*` tag push, which also creates a github release, or
-# manually. a manual run only builds and packages; it never creates a release.
+# manually. a manual run builds and checks the files without signing or publishing them.
 # on a tag push the tag must equal the version in Cargo.toml, and CHANGELOG.md must have a section
 # for it: that section becomes the release notes.
 on:
@@ -16,6 +16,8 @@ jobs:
     name: tag matches cargo version
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      version: ${{ steps.cargo.outputs.version }}
     permissions:
       contents: read
     steps:
@@ -37,31 +39,30 @@ jobs:
             exit 1
           fi
 
-      - name: compare the tag with the cargo version
-        if: github.event_name == 'push'
-        shell: bash
-        env:
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          cargo_version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "sudo-mudo-apt-opt-gop-stop-remove") | .version')"
-          tag_version="${REF_NAME#v}"
-          if [ -z "$cargo_version" ] || [ "$tag_version" != "$cargo_version" ]; then
-            echo "::error::tag '$REF_NAME' does not match the cargo version '$cargo_version'"
-            exit 1
-          fi
-          echo "tag $REF_NAME matches cargo version $cargo_version"
-
-      - name: check the release notes
+      - name: read the cargo version and check the tag on push
+        id: cargo
         shell: bash
         env:
           REF_NAME: ${{ github.ref_name }}
           IS_TAG: ${{ github.event_name == 'push' }}
         run: |
+          cargo_version="$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "sudo-mudo-apt-opt-gop-stop-remove") | .version')"
+          if [[ "$IS_TAG" == true && "$REF_NAME" != "v$cargo_version" ]]; then
+            echo "::error::tag '$REF_NAME' does not match the cargo version '$cargo_version'"
+            exit 1
+          fi
+          echo "version=$cargo_version" >> "$GITHUB_OUTPUT"
+
+      - name: check the release notes
+        shell: bash
+        env:
+          VERSION: ${{ steps.cargo.outputs.version }}
+          IS_TAG: ${{ github.event_name == 'push' }}
+        run: |
+          tag="v$VERSION"
           if [ "$IS_TAG" = "true" ]; then
-            tag="$REF_NAME"
             .github/scripts/release-notes.sh "$tag" > release-notes.md
           else
-            tag="v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "sudo-mudo-apt-opt-gop-stop-remove") | .version')"
             .github/scripts/release-notes.sh --unreleased CHANGELOG.md "$tag" > release-notes.md
           fi
           echo "notes for $tag:"
@@ -90,7 +91,7 @@ jobs:
         shell: bash
         run: |
           host=$(rustc -vV | sed -n 's/^host: //p')
-          cargo --config "target.$host.runner=['sudo','-n']" test --all-targets --locked
+          cargo --config "target.$host.runner=['sudo','-n','CI=1']" test --all-targets --locked
 
   # the man page and the completions come from the clap definition; one run serves every target.
   docs:
@@ -128,15 +129,11 @@ jobs:
           path: generated
           if-no-files-found: error
 
-  # an internal cyclonedx record of the dependencies per target, kept as a workflow artifact only.
-  # the name has no dash, so the packaging and release jobs do not download it; a failure here
-  # does not block a release.
   sbom:
     name: sbom
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     permissions:
       contents: read
     steps:
@@ -160,7 +157,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
-          path: ${{ runner.temp }}/sbom
+          path: ${{ runner.temp }}/sbom/*.cdx.json
           if-no-files-found: error
 
   build:
@@ -231,50 +228,27 @@ jobs:
           if ($LASTEXITCODE -ne 1) { throw "expected direct invocation to be refused, exit $LASTEXITCODE" }
           exit 0
 
-      - name: package (unix)
-        if: runner.os != 'Windows'
+      - name: package archive and checksum
         shell: bash
         env:
           REF_NAME: ${{ github.ref_name }}
           TARGET: ${{ matrix.target }}
         run: |
-          # branch names of manual runs may contain "/"; tags cannot.
-          name="sudo-mudo-apt-opt-gop-stop-remove-${REF_NAME//\//-}-${TARGET}"
-          mkdir "$name"
-          cp "target/${TARGET}/release/mudo" LICENSE README.md "$name/"
-          cp -R generated/man generated/completions "$name/"
-          tar -czf "$name.tar.gz" "$name"
-          if command -v sha256sum >/dev/null; then sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"; else shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"; fi
-          echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
-
-      - name: package (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          REF_NAME: ${{ github.ref_name }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          $name = "sudo-mudo-apt-opt-gop-stop-remove-$($env:REF_NAME -replace '/', '-')-$($env:TARGET)"
-          New-Item -ItemType Directory $name | Out-Null
-          Copy-Item "target/$($env:TARGET)/release/mudo.exe", LICENSE, README.md $name
-          Copy-Item generated/man, generated/completions "$name" -Recurse
-          Compress-Archive -Path $name -DestinationPath "$name.zip"
-          $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
-          "ASSET=$name.zip" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" -c 'import platform, zlib; print("python", platform.python_version(), "zlib", zlib.ZLIB_RUNTIME_VERSION)'
+          "$python" -B .github/scripts/release-archive.py "$TARGET" "$REF_NAME" "$(git log -1 --format=%ct)" dist
 
       - name: upload archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
-          path: |
-            ${{ env.ASSET }}
-            ${{ env.ASSET }}.sha256
+          path: dist
           if-no-files-found: error
 
   packaging:
-    name: verify archives and render packaging
-    needs: build
+    name: verify release files and render packaging
+    needs: [version, build, sbom]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -289,9 +263,16 @@ jobs:
           pattern: '*-*'
           merge-multiple: true
 
-      - name: verify checksums and render packaging
+      - name: download sboms
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: dist
+
+      - name: verify release files and render packaging
         shell: bash
         env:
+          VERSION: ${{ needs.version.outputs.version }}
           REF_NAME: ${{ github.ref_name }}
           IS_TAG: ${{ github.event_name == 'push' }}
         run: |
@@ -307,7 +288,24 @@ jobs:
           if [ "$IS_TAG" != "true" ]; then
             tag=v0.0.0-validation
           fi
+          # exactly one archive, checksum and sbom per target before adding any fixtures.
+          assets=(dist/*)
+          expected=$((3 * ${#targets[@]}))
+          if [[ ${#assets[@]} -ne $expected ]]; then
+            echo "::error::expected $expected files in dist, found ${#assets[@]}"
+            exit 1
+          fi
           for target in "${targets[@]}"; do
+            sbom="dist/${name}_${target}.cdx.json"
+            if ! jq -e --arg name "$name" --arg version "$VERSION" --arg target "$target" '
+              .bomFormat == "CycloneDX" and .specVersion == "1.5" and
+              .metadata.component.name == $name and .metadata.component.version == $version and
+              ([.metadata.properties[] | select(.name == "cdx:rustc:sbom:target:triple") | .value] == [$target]) and
+              (.components | type == "array" and length > 0)
+            ' "$sbom" >/dev/null; then
+              echo "::error::expected a cyclonedx 1.5 dependency list for $name $VERSION ($target) in $sbom"
+              exit 1
+            fi
             ext=tar.gz
             if [[ "$target" == *-windows-* ]]; then ext=zip; fi
             checksum="${name}-${ref}-${target}.${ext}.sha256"
@@ -340,6 +338,15 @@ jobs:
           python3 -B .github/scripts/render-winget.py "$tag" dist "$RUNNER_TEMP/packaging/winget"
           python3 -B .github/scripts/render-aur.py "$tag" dist "$RUNNER_TEMP/packaging/aur"
 
+      - name: stage verified files for attestation
+        if: github.event_name == 'push' && !github.event.deleted
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist
+          compression-level: 0
+          if-no-files-found: error
+
       - name: upload packaging files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -350,29 +357,56 @@ jobs:
 
   release:
     name: github release
-    needs: [build, packaging]
-    # only a real tag push creates a release.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: packaging
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    concurrency: release-${{ github.ref }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # the release is created through the api; git itself needs no write token.
           persist-credentials: false
 
-      - name: download archives
+      - name: download verified files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: release
           path: dist
-          # the target artifacts only: their names contain a dash. the docs are inside the archives.
-          pattern: '*-*'
-          merge-multiple: true
 
-      - name: create release
+      - name: check the tag and refuse existing releases or drafts
+        shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)
+          if [[ "$commit" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::$GITHUB_REF moved after the build started"
+            exit 1
+          fi
+          # a failed upload can leave a draft. never overwrite it or publish it on a rerun.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$GITHUB_REF_NAME" '
+              if any(.[][]; .tag_name == $tag) then
+                error("a release or draft already exists for \($tag). review it before retrying")
+              else true end
+            ' >/dev/null
+
+      - name: attest the archives, checksums and sboms
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'dist/*'
+
+      - name: upload assets to a new draft
+        id: draft
+        shell: bash
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
@@ -381,6 +415,45 @@ jobs:
           case "$REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           # the notes come from CHANGELOG.md; the file stays out of dist/ so it is not an asset.
           .github/scripts/release-notes.sh "$REF_NAME" > "$RUNNER_TEMP/release-notes.md"
-          gh release create "$REF_NAME" dist/* \
+          cp "$BUNDLE" dist/provenance.sigstore.json
+          url=$(gh release create "$REF_NAME" dist/* --draft --verify-tag \
             --repo "$REPO" \
-            --title "$REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" "${flags[@]}"
+            --title "$REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" "${flags[@]}")
+          # the tag endpoint only returns published releases. match the url printed by gh.
+          id=$(gh api --paginate --slurp "repos/$REPO/releases?per_page=100" |
+            jq -er --arg tag "$REF_NAME" --arg url "$url" '
+              [.[][] | select(.tag_name == $tag)] |
+              if length == 1 and .[0].draft == true and .[0].html_url == $url then
+                .[0].id | numbers
+              else error("cannot identify the new draft for \($tag)") end
+            ')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: verify uploaded files and publish that draft
+        shell: bash
+        env:
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export LC_ALL=C
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          (cd dist && sha256sum -- *) > "$RUNNER_TEMP/expected"
+          gh api "$endpoint" |
+            jq -er --arg tag "$GITHUB_REF_NAME" --argjson id "$RELEASE_ID" '
+              if .id != $id or .tag_name != $tag or .draft != true then
+                error("expected draft \($id) for \($tag)")
+              else .assets end |
+              sort_by(.name)[] |
+              if .state == "uploaded" and (.digest | startswith("sha256:")) then
+                "\(.digest[7:])  \(.name)"
+              else error("incomplete upload for \(.name)") end
+            ' > "$RUNNER_TEMP/uploaded"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/uploaded"
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)
+          if [[ "$commit" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::$GITHUB_REF moved during the upload"
+            exit 1
+          fi
+          gh api --method PATCH "$endpoint" -F draft=false |
+            jq -er --arg tag "$GITHUB_REF_NAME" --argjson id "$RELEASE_ID" '
+              select(.id == $id and .tag_name == $tag and .draft == false) | .html_url'

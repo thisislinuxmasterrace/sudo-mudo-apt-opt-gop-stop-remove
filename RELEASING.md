@@ -7,7 +7,7 @@ run the tag and publishing commands from a machine authenticated with github, cr
 ## 0. prerequisites
 
 - crates.io publishing access and npm login as `archhaze24`; npm may request a one-time password.
-- node 18 or newer, python 3.11 or newer and `tar`; `gh` is optional for prereleases.
+- node 18 or newer, python 3.11 or newer, `tar` and the [github cli](https://cli.github.com/) with `gh attestation verify`.
 - access to `archhaze24/homebrew-tap` and `archhaze24/scoop-bucket`.
 - for stable versions: an aur account with an ssh key, and a fork of `microsoft/winget-pkgs` (`gh repo fork microsoft/winget-pkgs --clone=false`, once).
 
@@ -16,9 +16,9 @@ run the tag and publishing commands from a machine authenticated with github, cr
 1. bump `version` in `Cargo.toml` and run `cargo check --locked --all-targets` after `cargo update -w` so `Cargo.lock` follows. on linux, re-bless `tests/output_golden/linux.json` ([golden output](docs/development.md#golden-output)); only the version line changes.
 2. finish `CHANGELOG.md`: the section `## [X.Y.Z] - <date>` must exist with the notes (they become the github release text). keep an empty `## [Unreleased]` above it and update the link references at the bottom. preview with `.github/scripts/release-notes.sh vX.Y.Z`.
 3. check the install section of `README.md`: it lists only channels that work after the release.
-4. run the checks: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, the non-device tests in an isolated machine using the [sudo test runner](docs/development.md#checks), the msrv check (`cargo +1.88.0 check --all-targets --locked`) and `cargo package --locked`.
-5. commit as `release: X.Y.Z`, push `main`, and wait until `ci` and `windows locks` are green. hosted windows runners have no native sudo, so `windows locks` skips its lock scenarios with a warning; run them with `tests/windows/vm/run.sh` (see [development](docs/development.md#windows-vm)) and expect `all windows checks passed`.
-6. optionally run `gh workflow run release.yml --ref main` to validate seven target archives and packaging without a release. inspect the artifacts; `packaging-validation` uses fixture versions and urls. manual runs check `Unreleased`, or the cargo version's notes if it is empty.
+4. run the checks: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, the non-device tests in an isolated machine using the [sudo test runner](docs/development.md#checks), and a check on the oldest supported rust version (`cargo +1.88.0 check --all-targets --locked`).
+5. commit as `release: X.Y.Z`. run `cargo package --locked` in the clean checkout. if it passes, push `main` and wait until `ci` and `windows locks` are green. hosted windows runners have no native sudo, so `windows locks` skips its lock scenarios with a warning; run them with `tests/windows/vm/run.sh` (see [development](docs/development.md#windows-vm)) and expect `all windows checks passed`.
+6. optionally run `gh workflow run release.yml --ref main` to validate seven target archives and packaging without a release. check that the `sbom` artifact has seven cyclonedx dependency lists (`.cdx.json`). `packaging-validation` uses fixture versions and urls. a manual run does not sign files, create a draft or publish anything. manual runs check `Unreleased`, or the cargo version's notes if it is empty.
 
 ## 2. github release
 
@@ -27,7 +27,13 @@ git tag -s vX.Y.Z -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-the workflow checks the tag and changelog, runs checks and builds seven targets. tags containing `-` create prereleases. wait for success and check the 14 assets: seven archives and checksums. each archive contains the binary, `LICENSE`, `README.md`, `man/man1/` and `completions/`. if a build fails, resolve it before publishing packages.
+the workflow checks the tag and changelog, runs the tests and builds seven targets. tags containing `-` create prereleases. for each target, check the archive, its `.sha256` file and its cyclonedx dependency list (`sudo-mudo-apt-opt-gop-stop-remove_<target>.cdx.json`, no version). each archive contains the binary, `LICENSE`, `README.md`, `man/man1/` and `completions/`.
+
+github signs a build attestation covering those 21 files. the workflow uploads them and the attestation bundle `provenance.sigstore.json` to a new draft. it compares all 22 uploaded file digests with the local files and checks the tag again before publishing that draft.
+
+wait for success. a missing attestation stops package publication even for a prerelease. check all 22 asset names and [verify the archive for your platform](docs/distribution.md#verify-a-release-archive) before publishing packages.
+
+if an upload or check fails, inspect the release and the workflow log. a rerun stops if a release or draft already exists for the tag. if the failed run left an incomplete draft, confirm its tag and commit, [delete only that draft](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository#deleting-a-release) and keep the tag. [rerun the failed jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) on the original tag push. if a release is already public or the tag moved, stop and investigate.
 
 ## 3. crates.io
 
@@ -41,21 +47,24 @@ a published version cannot be overwritten. use `cargo yank --version X.Y.Z sudo-
 
 ```
 node npm/build.mjs vX.Y.Z            # downloads the release assets, checks their checksums, writes npm/dist/*
-cd npm/dist
 for p in sudo-mudo-apt-opt-gop-stop-remove-linux-x64 sudo-mudo-apt-opt-gop-stop-remove-linux-x64-musl sudo-mudo-apt-opt-gop-stop-remove-linux-arm64 sudo-mudo-apt-opt-gop-stop-remove-linux-arm64-musl sudo-mudo-apt-opt-gop-stop-remove-darwin-x64 sudo-mudo-apt-opt-gop-stop-remove-darwin-arm64 sudo-mudo-apt-opt-gop-stop-remove-win32-x64; do
-  (cd "$p" && npm publish --dry-run --access public)   # look at the file list, then repeat without --dry-run
+  (cd "npm/dist/$p" && npm publish --dry-run --access public)   # look at the file list, then repeat without --dry-run
 done
-(cd sudo-mudo-apt-opt-gop-stop-remove && npm publish --dry-run)
+(cd npm/dist/sudo-mudo-apt-opt-gop-stop-remove && npm publish --dry-run)
 ```
 
 publish the seven scoped platform packages with `--access public` first, then the unscoped launcher. add `--tag next` to every prerelease publication. `build.mjs` replaces its output directory and refuses unsafe or unmarked non-empty destinations. after 72 hours use `npm deprecate` instead of unpublishing.
 
 ## 5. verify
 
+run in a clean, trusted directory. check that both version lines end in `X.Y.Z`, then remove the temporary cargo installation at `$root`.
+
 ```
 sudo npx --package=sudo-mudo-apt-opt-gop-stop-remove@X.Y.Z mudo apt opt gop stop remove --version
-cargo install sudo-mudo-apt-opt-gop-stop-remove --version X.Y.Z --force
-sudo mudo apt opt gop stop remove --version
+if root=$(mktemp -d); then
+  cargo install --locked --root "$root" sudo-mudo-apt-opt-gop-stop-remove --version "=X.Y.Z" &&
+    sudo "$root/bin/mudo" apt opt gop stop remove --version
+fi
 ```
 
 ## 6. homebrew and scoop
@@ -86,7 +95,7 @@ git -C /tmp/aur commit -S -m "X.Y.Z"
 git -C /tmp/aur push origin HEAD:master
 ```
 
-winget:
+for winget, replace `archhaze24` in the commands below with the account that owns your fork.
 
 ```
 gh repo sync archhaze24/winget-pkgs
@@ -107,6 +116,5 @@ the first submission uses `New package:` instead of `New version:` in both messa
 
 ## notes
 
-- the macos binaries are not signed or notarized: a downloaded archive may need `xattr -d com.apple.quarantine mudo`. installing through npm, cargo or homebrew does not trigger gatekeeper.
-- the checksum files only detect corruption, not tampering with the release itself.
+- see [distribution](docs/distribution.md#verify-a-release-archive) if macos blocks a verified download.
 - the musl platform packages carry a fully static binary; the launcher also detects musl at runtime and falls back to it when the glibc package is missing.

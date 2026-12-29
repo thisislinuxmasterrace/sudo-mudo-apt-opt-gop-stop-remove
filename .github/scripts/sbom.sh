@@ -3,9 +3,9 @@
 #
 #   sbom.sh [OUT_DIR]
 #
-# needs cargo-cyclonedx (`cargo install --locked cargo-cyclonedx`). writes
+# needs jq and cargo-cyclonedx (`cargo install --locked cargo-cyclonedx`). writes
 # <name>_<target>.cdx.json into OUT_DIR (default: ./sbom-out). the timestamp is the commit time
-# unless SOURCE_DATE_EPOCH is set, so the same commit gives the same files.
+# unless SOURCE_DATE_EPOCH is set.
 set -euo pipefail
 
 out="${1:-sbom-out}"
@@ -29,10 +29,27 @@ if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
 fi
 
 mkdir -p "$out"
+work="$(mktemp -d "$out/.sbom.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
 for target in "${targets[@]}"; do
   # cargo-cyclonedx writes next to Cargo.toml; move each file out at once.
   cargo cyclonedx --manifest-path "$root/Cargo.toml" --format json --spec-version 1.5 \
     --target "$target" --target-in-filename -q
-  mv "$root/${name}_${target}.cdx.json" "$out/"
+  file="${name}_${target}.cdx.json"
+  mv "$root/$file" "$work/input"
+  # cargo embeds the checkout path in the package id. keep references to the crate and
+  # its binary targets consistent throughout the dependency graph.
+  jq -e '
+    .metadata.component as $crate
+    | $crate["bom-ref"] as $source
+    | if ($source | startswith("path+file:///")) then
+        walk(if type == "string" and startswith($source)
+          then "\($crate.name)@\($crate.version)" + .[($source | length):] else . end)
+      else . end
+    | if any(.. | strings; contains("file:///")) then
+        error("unexpected absolute file reference in the sbom")
+      else . end
+  ' "$work/input" > "$work/normalized"
+  mv "$work/normalized" "$out/$file"
 done
 ls -l "$out"

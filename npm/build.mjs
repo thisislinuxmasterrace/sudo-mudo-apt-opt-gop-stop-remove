@@ -76,8 +76,7 @@ function assetName(tag, platform) {
   return `${NAME}-${tag}-${platform.target}.${platform.ext}`;
 }
 
-// checks `file` against the text of its `.sha256` asset ("<hex>  <name>", as written by
-// sha256sum, shasum or Get-FileHash in release.yml).
+// release-archive.py writes each .sha256 asset as "<hex>  <name>".
 function verifyChecksum(file, checksumText, label) {
   const expected = /^\s*([0-9a-fA-F]{64})(?:\s|$)/.exec(checksumText)?.[1]?.toLowerCase();
   if (!expected) throw new Error(`${label}: no sha-256 found in the checksum file`);

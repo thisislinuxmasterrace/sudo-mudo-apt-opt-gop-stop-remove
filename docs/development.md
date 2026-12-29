@@ -1,6 +1,6 @@
 # development
 
-this page is for working on the code: building it, running the checks and tests, and the scripts and workflows around them. the code map is in [architecture](architecture.md), and the release procedure is in [releasing](../RELEASING.md).
+see [architecture](architecture.md) for the code map and [releasing](../RELEASING.md) for the release procedure.
 
 **the tests erase and mount things.** run `cargo test` and the other test commands below only in a throwaway container or vm, never on a machine with data you care about.
 
@@ -12,9 +12,12 @@ cd sudo-mudo-apt-opt-gop-stop-remove
 cargo build --locked --bin mudo
 
 # a dry run on a scratch file: it prints the preview and erases nothing
-d=$(mktemp -d /var/tmp/mudo.XXXXXX) && echo secret > "$d/notes.txt"
-sudo ./target/debug/mudo apt opt gop stop remove -n "$d/notes.txt"
-rm -r "$d"
+if d=$(mktemp -d /var/tmp/mudo.XXXXXX); then
+    echo secret > "$d/notes.txt"
+    sudo ./target/debug/mudo apt opt gop stop remove -n "$d/notes.txt"
+    cat "$d/notes.txt"
+    rm -- "$d/notes.txt" && rmdir "$d"
+fi
 ```
 
 the lines depend on the storage. on a vm disk that does not report its type, the dry run prints:
@@ -87,6 +90,69 @@ cargo nextest run --all-targets --locked --profile vm \
 
 the runner sets the temp directory after sudo, so the tests run on ext4, and `CI=1` makes a test fail instead of skipping itself when a setup step such as a mount fails. the `vm` profile in `.config/nextest.toml` skips tests whose names contain `device` and starts the slowest tests first.
 
+### check it yourself
+
+**finding no trace of the test string in this image proves nothing about erasure on a real disk.** run this only in a disposable linux vm with no access to real data. the test puts a unique string in a file inside a 16 mib ext4 image. `-y` erases that file without asking. never substitute a device or use a loop mount.
+
+build the debug binary as in [first steps](#first-steps). run the block from the repository root with `mkfs.ext4`, [`fuse2fs`](https://manpages.ubuntu.com/manpages/noble/man1/fuse2fs.1.html), `umount`, `mountpoint` and gnu grep installed. sudo runs both the mount and mudo because [fuse limits access to the mounting user](https://docs.kernel.org/filesystems/fuse/fuse.html#mount-options) by default.
+
+```bash
+sudo -n bash -eu -c '
+dir=$(mktemp -d /var/tmp/mudo-canary.XXXXXXXX)
+img=$dir/ext4.img
+mnt=$dir/mnt
+canary="erase-check-${dir##*/}"
+cleanup() {
+    if mountpoint -q "$mnt"; then
+        umount -- "$mnt" || exit 1
+        wait
+    fi
+    rmdir "$mnt" || exit 1
+    rm -f -- "$img"
+    rmdir "$dir"
+}
+trap cleanup EXIT
+trap "exit 1" HUP INT TERM
+mkdir "$mnt"
+mkfs.ext4 -q "$img" 16M
+
+mount_image() {
+    fuse2fs "$img" "$mnt" -o rw -f &
+    pid=$!
+    for _ in {1..100}; do
+        if mountpoint -q "$mnt"; then return; fi
+        kill -0 "$pid"
+        sleep 0.05
+    done
+    echo "mount timed out" >&2
+    exit 1
+}
+unmount_image() {
+    umount -- "$mnt"
+    wait "$pid"
+}
+
+mount_image
+printf "%s\n" "$canary" > "$mnt/sample"
+unmount_image
+echo "before erase"
+LC_ALL=C grep -aFob "$canary" "$img" || { echo "cannot confirm the canary" >&2; exit 1; }
+
+mount_image
+./target/debug/mudo apt opt gop stop remove -y "$mnt/sample"
+unmount_image
+echo "after erase"
+if LC_ALL=C grep -aFob "$canary" "$img"; then
+    echo "canary still present"
+else
+    [ "$?" -eq 1 ] || exit 2
+    echo "no match in the image"
+fi
+'
+```
+
+both searches read the raw bytes of the unmounted image. the first must print the canary and its byte offset or the test stops. a match after erasure means those bytes survived. a miss means grep found no intact copy of that string in the image. mudo sees a fuse mount and cannot tell how the host stores the image. the search cannot see old host blocks, snapshots or [spare flash cells](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-88r2.pdf#page=18).
+
 ### golden output
 
 `tests/output_golden/` holds the exact cli output for each platform, so any change to what users see shows up as a diff:
@@ -117,16 +183,11 @@ the tape creates `/home/ann` with sudo and removes it at the end. it uses the je
 
 ## windows vm
 
-hosted windows runners have no native sudo, so the windows checks that need it run in a local windows 11 vm. `tests/windows/vm/run.sh` runs, under native sudo:
+hosted windows runners have no native sudo. use a disposable windows 11 vm for `tests/windows/vm/run.sh`. the first use of efs [may create a certificate](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpef/2e5ee226-893b-4d67-881c-d9e80c960b4b) for the vm user. the script removes the test files and leaves the certificate in place.
 
-- the unit and invocation tests that windows ci runs,
-- the locked-file scenarios (`tests/windows/locks.ps1`),
-- the fat32 volume checks (`tests/windows/fat32.ps1`),
-- the cloud placeholders of a sync root registered with the cloud filter api (`tests/windows/placeholders.ps1`),
-- the bitlocker states on a virtual disk (`tests/windows/bitlocker.ps1`),
-- the [golden output](#golden-output) corpus (`tests/output_golden/windows.ps1`).
+the default run repeats the unit and invocation tests from windows ci. it then checks native sudo, [golden output](#golden-output) and refusal to wipe free space on the shared folder. the [scripts](#scripts) below test locked files, fat32 volumes, cloud placeholders in a local sync root, efs details and bitlocker states.
 
-it cross-builds with the `x86_64-pc-windows-gnu` target (needs mingw-w64 and `jq`), copies the binaries into the vm's shared folder and prints the vm's output. it exits with 0 when every check passed. results are kept in `<shared>/results/`.
+`run.sh` cross-builds for `x86_64-pc-windows-gnu` with mingw-w64 and `jq`, copies the binaries into the vm's shared folder and prints the vm's output. check `<shared>/results/` for skips even on exit 0. `tests/windows/vm/run.sh interrupts` runs only the console interrupt tests.
 
 the vm is a [dockurr/windows](https://github.com/dockur/windows) container on a linux host with `/dev/kvm`. set it up once:
 
@@ -156,15 +217,18 @@ these run by hand or in a ci job, outside `cargo test`:
 | `npm/tests.mjs` | offline release archive, package and launcher checks (needs node, python 3, tar and unzip) | `node --test npm/tests.mjs` |
 | `tests/windows/locks.ps1` | locked-file scenarios on windows, including unicode paths, json logging, a holder that shares delete and read-only files (needs pwsh 7+ and native sudo; touches only a fresh temp directory) | `tests/windows/vm/run.sh`, the `windows locks` workflow when the runner has native sudo, or `pwsh -File tests/windows/locks.ps1 -Binary <path>` |
 | `tests/windows/fat32.ps1` | free-space wipe on disposable 128 mib and 5 gib fat32 virtual disks (administrator, vm only) | `tests/windows/vm/run.sh` |
-| `tests/windows/placeholders.ps1` | in-sync and pinned placeholders keep their bytes, the dehydrated placeholder stays offline and a plain file in the same sync root is erased (administrator, vm only) | `tests/windows/vm/run.sh` |
+| `tests/windows/placeholders.ps1` | registers a sync root with the cloud filter api. mudo refuses all three placeholders. the in-sync and pinned files keep their bytes and the offline file stays offline, including on a dry run. mudo erases a plain file in the same root. no cloud account is involved | `tests/windows/vm/run.sh` |
+| `tests/windows/efs.ps1` | checks dry runs. only `-v` shows the encrypted file count, which omits excluded files. skips if the temp volume is not ntfs or efs is unavailable | `tests/windows/vm/run.sh` |
 | `tests/windows/bitlocker.ps1` | the json `facts.protection` of a file on a disposable 2 gib bitlocker virtual disk: off, used space only, suspended, converting and on (administrator, vm only; skipped where windows has no bitlocker) | `tests/windows/vm/run.sh` |
 | `tests/output_golden/macos.py capture\|check [--actual <path>] <binary> <corpus>` | exact macos pipe output through sudo, with and without `-q`, and the questions on a terminal | the macos ci job |
 | `tests/output_golden/windows.ps1` | exact windows pipe output through native sudo, with and without `-q` (vm only) | `tests/windows/vm/run.sh` |
-| `tests/windows/vm/run.sh` | every windows check above plus the windows unit tests, in a local windows vm; `MUDO_GOLDEN_BLESS=1` rewrites `windows.json` | see [windows vm](#windows-vm) |
+| `tests/windows/vm/run.sh` | runs the windows checks above in a disposable vm. `MUDO_GOLDEN_BLESS=1` rewrites `windows.json` | see [windows vm](#windows-vm) |
 | `tests/network/network_fs.sh <binary> <mount dir> <nfs\|cifs>` | a file on a network mount gets the warning and is still erased; `free-space` there is refused | the manual `network filesystems` workflow (linux, root) |
 | `.github/scripts/release-build.sh <target>` | the release build: remaps the `CARGO_HOME` and local rust-src paths that rustc embeds, so the binary does not depend on the build user, directory or rust-src. checked on linux gnu and musl: the same rustc and, for gnu, the same system c toolchain give the same bytes; macos and windows are not checked | the release workflow, or by hand |
 | `tests/repro/run.sh [target...]` | builds the linux gnu and musl release binaries twice from two clean copies of `HEAD` (different directories, target dirs and `CARGO_HOME`) and compares their sha256 (needs network for the second registry) | by hand |
-| `.github/scripts/sbom.sh [out dir]` | a cyclonedx json sbom per release target, timestamped with the commit time (needs `cargo install --locked cargo-cyclonedx`) | the release workflow's `sbom` artifact, never a release asset |
+| `.github/scripts/release-archive.py <target> <ref> <epoch> <out dir>` | packs the release binary, license, readme, generated man page and completions in a fixed order with fixed modes and the commit timestamp. writes the archive and its `.sha256` in a new directory. the format is zip for windows targets and tar.gz for unix targets | the release workflow uses python 3 and `git log -1 --format=%ct` for the epoch |
+| `.github/scripts/tests/` | offline packaging tests. `test_release_archive.py` compares archive bytes across directories, file modes, timestamps and time zones, then checks the entries and checksums. a missing completion must leave no archive | `python3 -B -m unittest discover -s .github/scripts/tests` as in ci, with python 3.11 or later |
+| `.github/scripts/sbom.sh [out dir]` | writes one cyclonedx 1.5 dependency list per target as `<name>_<target>.cdx.json`. replaces checkout paths in crate references and uses the commit time unless `SOURCE_DATE_EPOCH` is set | the release workflow uses `jq` and `cargo install --locked cargo-cyclonedx@0.5.10`. the `sbom` artifact also ships as individual release assets on a tag push |
 | `tests/manual/macos_bind_mount.sh [binary]` | a `-r` walk on macos does not enter a bind mount (`mount_nullfs`) or touch its source | by hand, macos only, needs `sudo` |
 
 the homebrew, scoop, winget and aur package files are rendered from templates during a release; [releasing](../RELEASING.md) has the commands.
@@ -186,12 +250,14 @@ harnesses are measurements and test campaigns, run by hand outside `cargo test`.
 | workflow | trigger | content |
 | --- | --- | --- |
 | `ci.yml` | push to main and `dev-*`, pull request to main | fmt (ubuntu only), clippy and tests on ubuntu, macos and windows, the macos golden output and the packaging scripts; a `msrv` job on 1.88 (host, `x86_64-pc-windows-gnu` and `aarch64-apple-darwin` check); a `cargo audit` job on the committed `Cargo.lock` |
-| `windows-locks.yml` | push to main and `dev-*`, pull request to main, manual | builds release and runs `tests/windows/locks.ps1` on windows-latest |
+| `windows-locks.yml` | push to main and `dev-*`, pull request to main, manual | builds the release binary on windows-latest. runs `tests/windows/locks.ps1` only if native sudo works, otherwise prints a warning |
 | `parser-campaigns.yml` | push to main and `dev-*` touching the parsers, manual | ten-minute generated-input runs of the macos plist and windows stream parsers on hosted runners |
 | `network-fs.yml` | manual | mounts nfs and samba on localhost and runs `tests/network/network_fs.sh` |
-| `release.yml` | `v*` tags, manual | checks that the tagged commit is on main and that the tag matches `Cargo.toml` and `CHANGELOG.md`, runs clippy and tests, generates the man page and completions, builds archives for seven targets with a `.sha256` each, and renders the homebrew, scoop, winget and aur files. a tag push also creates a github release; a manual run builds but does not release. see [releasing](../RELEASING.md) |
+| `release.yml` | `v*` tags, manual | checks the release notes, runs clippy and tests, generates the man page and completions, builds and checks an archive, checksum and sbom for each of seven targets, and renders the homebrew, scoop, winget and aur files. a manual run stops here |
 
-every action is pinned to a full commit sha with a version comment, and dependabot updates both for tagged actions. `dtolnay/rust-toolchain` is pinned to a commit on its master branch, which dependabot does not follow, so refresh it by hand. the toolchain versions (`stable`, the 1.88 msrv) are `toolchain:` inputs, also changed by hand. check node versions before bumping actions.
+on a tag push, `release.yml` first checks that the commit is on main and the tag matches `Cargo.toml` and `CHANGELOG.md`. it refuses an existing release or draft for that tag. it attests the 21 files and uploads them with `provenance.sigstore.json` to a new draft. before publishing the draft, it compares the uploaded names and sha256 digests with the local files and checks that the tag still points to the built commit. see [releasing](../RELEASING.md).
+
+every action is pinned to a full commit sha with a version comment, and dependabot updates both for tagged actions. it also proposes new commits from `dtolnay/rust-toolchain` master. the toolchain versions (`stable`, the 1.88 msrv) are `toolchain:` inputs. update these by hand. check node versions before bumping actions.
 
 dependabot ignores major and minor updates of `rand`. rand is still 0.x, so a minor bump can break the api (0.9 to 0.10 renamed `RngCore` to `Rng`), and the code stays on 0.10 until it is ported to a later minor.
 

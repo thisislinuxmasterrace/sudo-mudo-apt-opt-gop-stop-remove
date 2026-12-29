@@ -136,8 +136,8 @@ pub struct Check {
     /// what makes check exit 5, comma-separated: git, editor_backup, sync, cloud, shared_blocks,
     /// snapshots
     ///
-    /// snapshots belong to a whole volume or subvolume, not to one file, so they count only when
-    /// named. a probe for a kind that is not named does not make check exit 6 either.
+    /// this list replaces the defaults. --fail-on snapshots counts only snapshots, which cover
+    /// a volume or subvolume. a failed probe for an unlisted kind does not cause exit 6.
     #[arg(
         long,
         value_name = "KINDS",

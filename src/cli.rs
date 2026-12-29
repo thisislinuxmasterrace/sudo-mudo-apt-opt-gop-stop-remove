@@ -122,15 +122,16 @@ pub struct Cli {
 
     /// record every erased object in FILE as json lines; FILE must not exist
     ///
-    /// a start record, one target record per target with its verdict and copies, one entry per
-    /// object (path, kind, size, result, overwritten, read_back, detail) and an end record with the
-    /// exit code. no file contents. a record, not proof of erasure.
+    /// records the targets, verdicts, copies, actions and exit code. on linux and macos,
+    /// a started record gives the name mudo moves the file to before overwriting it.
+    /// the log includes sensitive paths but no file contents. it cannot prove erasure.
     #[arg(long, value_name = "FILE", help_heading = "how")]
     pub log: Option<PathBuf>,
 
-    /// erase without the question; refusals still apply
+    /// skip confirmation except for the device path
     ///
-    /// on windows it also answers the questions about lock holders and names removed at reboot.
+    /// refusals still apply. on windows, -y never schedules deletion at reboot. with
+    /// --kill-holders it closes the listed programs without asking.
     #[arg(short = 'y', long, help_heading = "safety")]
     pub yes: bool,
 

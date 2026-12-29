@@ -315,7 +315,7 @@ fn help_shows_the_new_names_and_hides_the_removed_ones() {
         assert_exit(&out, 0);
         let text = stdout(&out);
         assert!(text.contains("-y, --yes"), "{text}");
-        assert!(text.contains("erase without the question; refusals still apply"));
+        assert!(text.contains("skip confirmation except for the device path"));
         assert!(text.contains("-f, --force"), "{text}");
         assert!(text.contains("same as -y"), "{text}");
         assert!(text.contains("-n, --dry-run"), "{text}");

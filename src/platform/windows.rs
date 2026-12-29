@@ -112,7 +112,7 @@ pub fn posix_delete(file: &File) -> io::Result<()> {
 /// filesystems without posix delete (fat, exfat) and old windows. the file must have been opened
 /// with delete access.
 pub fn delete_on_close(file: &File) -> io::Result<()> {
-    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     set_info(file, FileDispositionInfo, &info)
 }
 

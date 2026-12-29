@@ -63,7 +63,7 @@ impl FreeSpace {
             reserved,
             source: selected.source(),
             verdict: verdict::decide_fill(&facts),
-            snapshots: known_copies::volume_snapshots(filled),
+            snapshots: known_copies::volume_snapshots(filled, &facts),
             not_checked: not_checked::for_free_space(facts.volume.os),
             trim: target::trim(filled, &facts),
             facts,

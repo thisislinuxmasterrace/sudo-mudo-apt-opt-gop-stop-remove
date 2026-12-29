@@ -135,8 +135,9 @@ fn git_depth(git: &GitCopy, target: &Target<'_>) -> Entry {
 fn snapshots_depth(target: &Target<'_>, tool: &str, n: usize) -> Entry {
     let volume = &target.report.facts.volume;
     let at = volume
-        .mount
+        .lower
         .as_deref()
+        .or(volume.mount.as_deref())
         .map(|mount| format!(" at {}", shown(mount)))
         .unwrap_or_default();
     let n64 = n as u64;
@@ -166,8 +167,9 @@ fn snapshots_depth(target: &Target<'_>, tool: &str, n: usize) -> Entry {
 pub(in crate::card) fn snapshot_listing(tool: &str, volume: &TargetVolume) -> String {
     let mount = || {
         volume
-            .mount
-            .as_deref()
+            .lower
+            .as_ref()
+            .or(volume.mount.as_ref())
             .map_or_else(|| "<mount>".to_owned(), |mount| shell_word(&shown(mount)))
     };
     match tool {

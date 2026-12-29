@@ -231,7 +231,7 @@ impl<'a> Card<'a> {
             .zip(parts)
             .map(|(path, summary)| {
                 let facts = target::observe(path);
-                let copies = pass.find(path, facts.kind, summary);
+                let copies = pass.find(path, &facts, summary);
                 let report = TargetReport::from_facts(
                     path,
                     facts,

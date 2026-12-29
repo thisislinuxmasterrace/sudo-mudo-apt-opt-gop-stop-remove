@@ -63,6 +63,8 @@ pub(crate) struct TargetVolume {
     pub(crate) filesystem: Option<String>,
     /// the mount point on unix.
     pub(crate) mount: Option<PathBuf>,
+    /// the directory holding the encrypted files below an ecryptfs mount, when identified.
+    pub(crate) lower: Option<PathBuf>,
     /// the drive letter on windows.
     pub(crate) drive: Option<char>,
     /// windows reports the drive as remote.
@@ -85,6 +87,7 @@ impl TargetVolume {
             os,
             filesystem: None,
             mount: None,
+            lower: None,
             drive: None,
             remote: false,
             medium: Medium::Unknown,
@@ -98,6 +101,10 @@ impl TargetVolume {
 
     pub(crate) fn kind(&self) -> Option<storage::Kind> {
         self.filesystem.as_deref().map(storage::classify)
+    }
+
+    pub(crate) fn snapshot_path<'a>(&'a self, path: &'a Path) -> &'a Path {
+        self.lower.as_deref().unwrap_or(path)
     }
 
     /// the encryption that is on for the volume, as the verdict names it in `(<x> encrypts them)`.
@@ -261,6 +268,19 @@ pub(crate) fn observe(path: &Path) -> TargetFacts {
 /// lend another object's filesystem.
 #[cfg(target_os = "linux")]
 fn volume_of(path: &Path, meta: &Metadata) -> TargetVolume {
+    let (volume, lower) = read_volume(path, meta);
+    match lower {
+        Some(lower) if volume.filesystem.as_deref() == Some("ecryptfs") => {
+            below_ecryptfs(volume, &lower)
+        }
+        _ => volume,
+    }
+}
+
+/// read exactly one layer. an ecryptfs source can resolve to its own mount or to another
+/// ecryptfs, so looking through mounts recursively could revisit the same one forever.
+#[cfg(target_os = "linux")]
+fn read_volume(path: &Path, meta: &Metadata) -> (TargetVolume, Option<PathBuf>) {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
 
@@ -272,14 +292,14 @@ fn volume_of(path: &Path, meta: &Metadata) -> TargetVolume {
         OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
         Mode::empty(),
     ) else {
-        return TargetVolume::unread(Os::Linux);
+        return (TargetVolume::unread(Os::Linux), None);
     };
     let file = std::fs::File::from(fd);
     let Ok(opened) = file.metadata() else {
-        return TargetVolume::unread(Os::Linux);
+        return (TargetVolume::unread(Os::Linux), None);
     };
     if opened.dev() != meta.dev() || opened.ino() != meta.ino() || opened.file_type().is_symlink() {
-        return TargetVolume::unread(Os::Linux);
+        return (TargetVolume::unread(Os::Linux), None);
     }
     let descriptor = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
     let mount = storage::mountinfo::read_table()
@@ -311,12 +331,7 @@ fn volume_of(path: &Path, meta: &Metadata) -> TargetVolume {
         filesystem,
         ..TargetVolume::unread(Os::Linux)
     };
-    match lower {
-        Some(lower) if volume.filesystem.as_deref() == Some("ecryptfs") => {
-            below_ecryptfs(volume, &lower)
-        }
-        _ => volume,
-    }
+    (volume, lower)
 }
 
 /// ecryptfs keeps each file encrypted in a file of the filesystem below it, the source of its
@@ -325,19 +340,23 @@ fn volume_of(path: &Path, meta: &Metadata) -> TargetVolume {
 /// ecryptfs, leaves the ecryptfs facts, which cannot tell.
 #[cfg(target_os = "linux")]
 fn below_ecryptfs(upper: TargetVolume, lower: &Path) -> TargetVolume {
+    if upper.mount.as_deref() == Some(lower) {
+        return upper;
+    }
     let Ok(meta) = std::fs::symlink_metadata(lower) else {
         return upper;
     };
     if !meta.is_dir() {
         return upper;
     }
-    let below = volume_of(lower, &meta);
+    let (below, _) = read_volume(lower, &meta);
     if matches!(below.filesystem.as_deref(), None | Some("ecryptfs")) {
         return upper;
     }
     TargetVolume {
         encryption: Encryption::Ecryptfs,
         mount: upper.mount,
+        lower: Some(lower.to_path_buf()),
         ..below
     }
 }

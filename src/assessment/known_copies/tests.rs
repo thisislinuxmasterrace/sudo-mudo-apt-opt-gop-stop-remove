@@ -1,6 +1,20 @@
 use super::*;
 use crate::preview::NestedRepository;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_nested_ecryptfs_file_cannot_use_the_lower_roots_btrfs_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut facts = crate::assessment::target::observe(dir.path());
+    facts.volume.lower = Some(dir.path().to_path_buf());
+    facts.volume.filesystem = Some("btrfs".into());
+    facts.kind = TargetKind::File;
+    let mut known = KnownCopies::default();
+    snapshots::add(&dir.path().join("child/file"), &facts, &mut known);
+    assert_eq!(known.could_not_check, [CouldNotCheck::BtrfsSnapshots]);
+    assert!(known.copies.is_empty());
+}
+
 /// the copies next to the target: the volume's own snapshots are left out, since a time machine
 /// snapshot or a shadow copy can appear on the test volume at any time.
 fn nearby(known: &KnownCopies) -> Vec<&KnownCopy> {

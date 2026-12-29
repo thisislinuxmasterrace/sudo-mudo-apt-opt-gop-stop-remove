@@ -216,14 +216,26 @@ fn ecryptfs_takes_the_facts_of_the_filesystem_below_it() {
         ..TargetVolume::unread(Os::Linux)
     };
     let below = observe(lower.path()).volume;
+    let observed = below_ecryptfs(upper.clone(), lower.path());
     assert_eq!(
-        below_ecryptfs(upper.clone(), lower.path()),
+        observed.snapshot_path(Path::new("/home/user")),
+        lower.path()
+    );
+    assert_eq!(
+        observed,
         TargetVolume {
             encryption: Encryption::Ecryptfs,
             mount: Some(PathBuf::from("/home/user")),
+            lower: Some(lower.path().to_path_buf()),
             ..below
         }
     );
+    // a source hidden by its own mount does not identify a lower filesystem.
+    let same = TargetVolume {
+        mount: Some(lower.path().to_path_buf()),
+        ..upper.clone()
+    };
+    assert_eq!(below_ecryptfs(same.clone(), lower.path()), same);
     // a lower directory that cannot be read leaves the ecryptfs facts.
     let missing = lower.path().join("missing");
     assert_eq!(below_ecryptfs(upper.clone(), &missing), upper);

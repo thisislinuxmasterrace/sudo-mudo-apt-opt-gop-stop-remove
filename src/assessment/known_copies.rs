@@ -8,13 +8,18 @@
 use std::path::{Path, PathBuf};
 
 use super::not_checked::{CouldNotCheck, Found};
-use super::target::TargetKind;
+use super::target::{TargetFacts, TargetKind};
 use crate::copies::git::Remote;
 use crate::copies::sync::Provider;
 use crate::preview::Summary;
 use crate::storage::PlaceholderKind;
 
 mod git;
+mod snapshots;
+
+#[cfg(all(test, target_os = "linux"))]
+use snapshots::add_tool_snapshots;
+pub(crate) use snapshots::volume_snapshots;
 
 pub(crate) use git::Pass;
 
@@ -262,13 +267,23 @@ impl KnownCopies {
 /// with one `Pass`, so each repository has one time budget.
 #[cfg(test)]
 pub(crate) fn find(path: &Path, kind: TargetKind, summary: &Summary) -> KnownCopies {
-    Pass::default().find(path, kind, summary)
+    let facts = TargetFacts {
+        kind,
+        ..super::target::observe(path)
+    };
+    Pass::default().find(path, &facts, summary)
 }
 
 impl Pass {
     /// looks for the copies of a validated target. a link is erased as a link: nothing is looked
     /// for behind it, and the volume it lives on is not probed.
-    pub(crate) fn find(&mut self, path: &Path, kind: TargetKind, summary: &Summary) -> KnownCopies {
+    pub(crate) fn find(
+        &mut self,
+        path: &Path,
+        facts: &TargetFacts,
+        summary: &Summary,
+    ) -> KnownCopies {
+        let kind = facts.kind;
         let mut known = KnownCopies::default();
         if !matches!(kind, TargetKind::File | TargetKind::Dir) {
             return known;
@@ -335,7 +350,7 @@ impl Pass {
             known.could_not(CouldNotCheck::SharedBlocks);
         }
         known.ran.shared_blocks = summary.shared_checked && summary.shared_unknown == 0;
-        add_volume_snapshots(path, &mut known);
+        snapshots::add(path, facts, &mut known);
         known
     }
 }
@@ -421,88 +436,6 @@ fn real_dir(dir: &Path) -> PathBuf {
 #[cfg(not(unix))]
 fn real_dir(dir: &Path) -> PathBuf {
     dir.to_path_buf()
-}
-
-/// the snapshots of the volume, subvolume or dataset that holds `dir`, for the free-space card:
-/// the blocks they hold are not free space. the volume probes must have been joined.
-pub(crate) fn volume_snapshots(dir: &Path) -> KnownCopies {
-    let mut known = KnownCopies::default();
-    add_volume_snapshots(dir, &mut known);
-    known
-}
-
-/// the volume's snapshot count, read with the volume details that every erase run turns on. an
-/// answer of none adds nothing; no answer, whether the probe failed, timed out or printed too much,
-/// is a check that could not run.
-#[cfg(any(target_os = "macos", windows))]
-fn add_volume_snapshots(path: &Path, known: &mut KnownCopies) {
-    if !crate::storage::facts::volume_details() {
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    let (tool, unanswered) = ("tmutil", CouldNotCheck::LocalSnapshots);
-    #[cfg(windows)]
-    let (tool, unanswered) = ("vss", CouldNotCheck::ShadowCopies);
-    match crate::storage::facts::volume_at(path).view().snapshots {
-        Some(0) => {}
-        Some(count) => known.copies.push(KnownCopy::Snapshots {
-            tool,
-            scope: SnapshotScope::Volume,
-            count,
-        }),
-        None => known.could_not(unanswered),
-    }
-}
-
-/// the btrfs or zfs snapshot count of the target's subvolume or dataset, from the run's probe.
-#[cfg(target_os = "linux")]
-fn add_volume_snapshots(path: &Path, known: &mut KnownCopies) {
-    use crate::snapshots::tools::Tool;
-
-    if !crate::storage::facts::volume_details() {
-        return;
-    }
-    let Some(tool) = crate::storage::filesystem_name(path)
-        .as_deref()
-        .and_then(Tool::of)
-    else {
-        return;
-    };
-    add_tool_snapshots(
-        tool,
-        &crate::storage::facts::tool_snapshots(path, tool),
-        known,
-    );
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn add_volume_snapshots(_path: &Path, _known: &mut KnownCopies) {}
-
-/// a count of none adds nothing. a probe without a count, because the tool is missing, failed,
-/// timed out or printed more than its cap, is a check that could not run.
-#[cfg(target_os = "linux")]
-fn add_tool_snapshots(
-    tool: crate::snapshots::tools::Tool,
-    probe: &crate::snapshots::tools::Probe,
-    known: &mut KnownCopies,
-) {
-    use crate::snapshots::tools::{Count, Tool};
-
-    match probe {
-        Ok(count) if count.count() == 0 => {}
-        Ok(count) => known.copies.push(KnownCopy::Snapshots {
-            tool: count.tool(),
-            scope: match count {
-                Count::Btrfs(_) => SnapshotScope::Subvolume,
-                Count::Zfs { .. } => SnapshotScope::Dataset,
-            },
-            count: count.count(),
-        }),
-        Err(_) => known.could_not(match tool {
-            Tool::Btrfs => CouldNotCheck::BtrfsSnapshots,
-            Tool::Zfs => CouldNotCheck::ZfsSnapshots,
-        }),
-    }
 }
 
 #[cfg(test)]

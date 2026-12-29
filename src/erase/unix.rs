@@ -235,7 +235,7 @@ fn erase_entry(
         crate::safety::unix::check_walk_entry(st, opts.allow_protected)?;
     }
     if kind == SFlag::S_IFLNK {
-        remove_checked(parent, name, st, shown).map(|()| Handled::Erased)
+        remove_checked(parent, name, st, real).map(|()| Handled::Erased)
     } else if kind == SFlag::S_IFDIR {
         erase_dir_at(parent, name, st, shown, real, walk, opts).map(Handled::kept)
     } else if kind == SFlag::S_IFREG {
@@ -245,11 +245,11 @@ fn erase_entry(
             && walk.tree_links.contains_all(st)
         {
             // remove redundant names without writing shared data; overwrite only the last name.
-            remove_checked(parent, name, st, shown)?;
+            remove_checked(parent, name, st, real)?;
             walk.tree_links.removed(st);
             return Ok(Handled::Erased);
         }
-        erase_file_at(parent, name, st, shown, opts, walk.log)
+        erase_file_at(parent, name, st, shown, real, opts, walk.log)
     } else {
         Err(super::special_file())
     }
@@ -277,7 +277,7 @@ fn erase_dir_at(
         return Ok(true);
     }
     check_interrupted()?;
-    remove_checked(parent, name, st, shown).map(|()| false)
+    remove_checked(parent, name, st, real).map(|()| false)
 }
 
 /// erases every entry of the open directory `dir`, whose stat is `dir_st`. a failing entry is

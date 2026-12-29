@@ -211,6 +211,31 @@ fn put_back_does_not_replace_a_name_taken_meanwhile() {
     assert_eq!(fs::read(dir.path().join(&hidden[0])).unwrap(), b"swapped");
 }
 
+#[test]
+fn a_failed_restore_names_the_file_even_when_a_parent_alias_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap();
+    let alias = real.join("alias");
+    symlink(&real, &alias).unwrap();
+    let file = write_file(&real, "a.txt", b"secret");
+    let shown = alias.join("a.txt");
+    let selected = super::Selected::open(&shown).unwrap();
+    fs::remove_file(alias).unwrap();
+    let taken = file.clone();
+    seam::set(Stage::PutBack, Some("a.txt"), move |_| {
+        fs::write(taken, b"late").unwrap();
+    });
+    let err = crate::fault::with_failure("write", 1, libc::EIO, || {
+        super::erase_selected(&shown, &selected, &options(), &[], None)
+    })
+    .unwrap_err();
+    let text = err.to_string();
+    let (_, hidden) = text.split_once("the entry is left as ").unwrap();
+    assert_eq!(Path::new(hidden).parent(), Some(real.as_path()));
+    assert_eq!(fs::read(hidden).unwrap(), b"secret");
+    assert_eq!(fs::read(file).unwrap(), b"late");
+}
+
 /// linux uses RENAME_NOREPLACE; the planted entry must survive a hidden-name collision.
 #[cfg(target_os = "linux")]
 #[test]

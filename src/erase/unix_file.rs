@@ -34,6 +34,7 @@ pub(super) fn erase_file_at(
     name: &CStr,
     st: &FileStat,
     shown: &Path,
+    real: &Path,
     opts: &Options,
     log: Option<&Log>,
 ) -> io::Result<Handled> {
@@ -45,17 +46,18 @@ pub(super) fn erase_file_at(
     } else {
         Mode::S_IWUSR
     };
-    let hidden = hide_entry(parent, name, st, shown)?;
+    let hidden = hide_entry(parent, name, st, real)?;
     // a second signal or a kill from here on leaves the file under this name, so the quit line and
     // the log name it, the line until the file has its name back or is gone.
-    let hidden_path = shown.with_file_name(OsStr::from_bytes(hidden.to_bytes()));
+    // an earlier target may have removed a symlink in the original spelling of the parent.
+    let hidden_path = real.with_file_name(OsStr::from_bytes(hidden.to_bytes()));
     let _named = crate::progress::hidden_name(&crate::ui::shown(&hidden_path));
     if let Some(log) = log {
         log.started(shown, &hidden_path);
     }
     // nothing is overwritten without its record: a log that failed gets the file its name back.
     if let Err(err) = log_stopped(log) {
-        return Err(keep_partly_overwritten(parent, name, &hidden, shown, err));
+        return Err(keep_partly_overwritten(parent, name, &hidden, real, err));
     }
     let access = if opts.read_back {
         OFlag::O_RDWR
@@ -90,8 +92,8 @@ pub(super) fn erase_file_at(
         }
         handled => handled,
     }
-    .map_err(|err| keep_partly_overwritten(parent, name, &hidden, shown, err))?;
-    remove_hidden(parent, name, &hidden, st, shown)?;
+    .map_err(|err| keep_partly_overwritten(parent, name, &hidden, real, err))?;
+    remove_hidden(parent, name, &hidden, st, real)?;
     if handled == Handled::NameOnly {
         super::note_placeholder();
     }

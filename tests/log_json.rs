@@ -49,7 +49,9 @@ fn log_has_start_target_one_entry_per_object_and_end() {
         assert_eq!(started["path"], entry["path"], "{text}");
         let hidden = PathBuf::from(started["hidden"].as_str().unwrap());
         let path = PathBuf::from(entry["path"].as_str().unwrap());
-        assert_eq!(hidden.parent(), path.parent(), "{text}");
+        let parent = fs::canonicalize(dir.path()).unwrap().join("tree");
+        assert_eq!(hidden.parent(), Some(parent.as_path()), "{text}");
+        assert_eq!(path.parent(), Some(tree.as_path()), "{text}");
         assert!(
             hidden
                 .file_name()
@@ -132,6 +134,34 @@ fn log_has_start_target_one_entry_per_object_and_end() {
             .collect();
         assert_eq!(shape, "0000-00-00T00:00:00Z");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn recovery_names_the_open_directory_even_after_its_alias_is_erased() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("data");
+    let alias = root.path().join("alias");
+    let log = root.path().join("log");
+    fs::create_dir(&dir).unwrap();
+    std::os::unix::fs::symlink(&dir, &alias).unwrap();
+    let file = write_file(&alias, "file");
+    let out = run(
+        &[
+            "-y",
+            "--log",
+            path_str(&log),
+            path_str(&alias),
+            path_str(&file),
+        ],
+        "",
+    );
+    assert_exit(&out, 0);
+    let records = log_records_of(&log, "started");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["path"], path_str(&file));
+    let hidden = PathBuf::from(records[0]["hidden"].as_str().unwrap());
+    assert_eq!(hidden.parent().unwrap(), fs::canonicalize(dir).unwrap());
 }
 
 #[test]

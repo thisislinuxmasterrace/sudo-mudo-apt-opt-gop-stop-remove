@@ -86,7 +86,7 @@ class OfflinePackaging(unittest.TestCase):
                 self.assertIn(f"\t{key} = {value}\n", srcinfo)
                 self.assertIn(f"{key}=({value})\n", pkgbuild)
 
-    def test_aur_package_keeps_the_hyphenated_name(self):
+    def test_aur_package_name_and_runtime_dependency(self):
         tag = "v9.8.7"
         for arch in ("x86_64", "aarch64"):
             self.sidecar(tag, f"{arch}-unknown-linux-musl", "tar.gz")
@@ -97,9 +97,11 @@ class OfflinePackaging(unittest.TestCase):
         srcinfo = (output / ".SRCINFO").read_text(encoding="utf-8")
         self.assertTrue(srcinfo.startswith(f"pkgbase = {name}-bin\n"))
         self.assertTrue(srcinfo.endswith(f"\npkgname = {name}-bin\n"))
+        self.assertIn("\tdepends = sudo\n", srcinfo)
         self.assertIn(f"\tprovides = {name}\n\tconflicts = {name}\n", srcinfo)
         pkgbuild = (output / "PKGBUILD").read_text(encoding="utf-8")
         self.assertTrue(pkgbuild.startswith(f"pkgname={name}-bin\n"))
+        self.assertIn("\ndepends=(sudo)\n", pkgbuild)
         self.assertIn(f"provides=({name})\nconflicts=({name})\n", pkgbuild)
         self.assertIn(f'"$pkgdir/usr/share/licenses/{name}-bin/LICENSE"', pkgbuild)
         self.assertIn('install -Dm755 mudo "$pkgdir/usr/bin/mudo"', pkgbuild)

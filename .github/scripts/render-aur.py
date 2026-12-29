@@ -28,6 +28,7 @@ def renderer(release: Release) -> dict[str, str]:
     arrays = {
         "arch": arches,
         "license": (release.license,),
+        "depends": ("sudo",),
         "provides": (release.name,),
         "conflicts": (release.name,),
     }

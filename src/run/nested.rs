@@ -52,9 +52,14 @@ pub(super) fn fold(paths: Vec<PathBuf>, selected: Vec<Selected>, excludes: &[Str
             directories.entry(identity).or_insert(index);
         }
     }
+    // a folded directory no longer has a walk of its own. decide on each parent first, since
+    // an exclusion relative to the retained ancestor can differ from one relative to the parent.
+    let mut order: Vec<_> = (0..selected.len()).collect();
+    order.sort_unstable_by_key(|&index| selected[index].real().as_os_str().len());
     // entries of one directory share the directory targets above them, farthest first.
     let mut by_parent: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
-    for (index, entry) in selected.iter().enumerate() {
+    for index in order {
+        let entry = &selected[index];
         if into[index].is_some() || directories.is_empty() {
             continue;
         }
@@ -72,7 +77,7 @@ pub(super) fn fold(paths: Vec<PathBuf>, selected: Vec<Selected>, excludes: &[Str
         into[index] = above
             .iter()
             .copied()
-            .find(|&dir| dir != index && reaches(&selected[dir], entry, excludes))
+            .find(|&dir| into[dir].is_none() && reaches(&selected[dir], entry, excludes))
             .map(Fold::Inside);
     }
     let mut folded = Folded {
@@ -98,12 +103,15 @@ pub(super) fn fold(paths: Vec<PathBuf>, selected: Vec<Selected>, excludes: &[Str
 /// an `--exclude` pattern, which compares the path below the walk's argument like this. a path that
 /// cannot be told apart this way is not reached.
 fn reaches(dir: &Selected, entry: &Selected, excludes: &[String]) -> bool {
-    if excludes.is_empty() {
-        return true;
-    }
     let Ok(below) = entry.real().strip_prefix(dir.real()) else {
         return false;
     };
+    if below.as_os_str().is_empty() {
+        return false;
+    }
+    if excludes.is_empty() {
+        return true;
+    }
     !below
         .ancestors()
         .filter(|step| !step.as_os_str().is_empty())
@@ -247,6 +255,35 @@ mod tests {
         let folded = folded(&paths, &["sub"]);
         assert_eq!(folded.paths, [dir.clone(), dir.join("sub")]);
         assert_eq!(folded.inside, [(dir.join("sub/b.txt"), dir.join("sub"))]);
+    }
+
+    #[test]
+    fn a_folded_directory_cannot_take_a_target_its_parent_excludes() {
+        let (_root, dir) = tree();
+        let file = dir.join("sub/b.txt");
+        let mut paths = [dir.clone(), dir.join("sub"), file.clone()];
+        for expected in [[&dir, &file], [&file, &dir]] {
+            let result = folded(&paths, &["sub/b.txt"]);
+            assert_eq!(result.paths, expected.map(Clone::clone));
+            assert_eq!(result.inside, [(dir.join("sub"), dir.clone())]);
+            paths.reverse();
+        }
+    }
+
+    #[test]
+    fn only_targets_within_the_retained_walk_depth_are_folded() {
+        let (_root, dir) = tree();
+        let mut last = dir.clone();
+        for _ in 0..crate::erase::MAX_DEPTH {
+            last.push("d");
+        }
+        fs::create_dir_all(&last).unwrap();
+        let deeper = last.join("file");
+        fs::write(&deeper, b"data").unwrap();
+        let paths = [deeper.clone(), last.clone(), dir.clone()];
+        let result = folded(&paths, &[]);
+        assert_eq!(result.paths, [deeper, dir.clone()]);
+        assert_eq!(result.inside, [(last, dir)]);
     }
 
     #[test]

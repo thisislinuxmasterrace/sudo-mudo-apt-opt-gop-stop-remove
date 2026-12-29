@@ -281,3 +281,34 @@ fn files_from_dash_without_force_is_an_argument_error() {
     assert!(file.exists());
     assert!(String::from_utf8_lossy(&out.stderr).contains("needs -y or -n"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_find_list_keeps_explicit_targets_excluded_from_the_outer_walk() {
+    for reversed in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("dir");
+        let sub = dir.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let file = write_file(&sub, "named.txt");
+        let other = write_file(&sub, "keep.txt");
+        let mut paths = [path_str(&dir), path_str(&sub), path_str(&file)];
+        if reversed {
+            paths.reverse();
+        }
+        let list = paths.join("\n");
+        let args = ["-r", "--exclude", "sub/*.txt", "--files-from", "-"];
+        let dry = run(&[&["-n", "--json"][..], &args].concat(), &list);
+        assert_exit(&dry, 0);
+        let json: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+        let targets = json["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 2);
+        assert!(targets.iter().any(|t| t["path"] == path_str(&file)));
+        assert!(file.exists() && other.exists());
+
+        let out = run(&[&["-y"][..], &args].concat(), &list);
+        assert_exit(&out, 0);
+        assert!(!file.exists());
+        assert!(other.exists());
+    }
+}

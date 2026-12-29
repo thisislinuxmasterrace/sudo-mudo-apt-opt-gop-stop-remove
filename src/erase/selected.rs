@@ -67,7 +67,7 @@ impl Selected {
         let mut owned: Option<File> = None;
         // the entry is one level below the first directory, so the last one listed is still within
         // the depth limit of a walk from it.
-        for _ in 1..super::MAX_DEPTH {
+        for _ in 1..=super::MAX_DEPTH {
             found.push(identity);
             let dir = owned.as_ref().unwrap_or(&self.dir);
             let Ok(parent) = crate::platform::unix::open_parent(dir) else {
